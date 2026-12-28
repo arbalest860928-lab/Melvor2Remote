@@ -2,7 +2,7 @@
 
 Clean-room, MIT-licensed mobile browser remote control mod for **Melvor Idle 2** (tested against Early Access v0.11.9).
 
-> **繁體中文簡介**：專為《Melvor Idle 2》打造的全新開源（MIT）手機遠端操作模組。從零獨立撰寫，不夾帶任何遊戲原始檔或第三方模組程式碼。支援家用 Wi-Fi 與 Tailscale，可安裝至 iPhone 主畫面全螢幕開啟。
+> **繁體中文簡介**：專為《Melvor Idle 2》打造的全新開源（MIT）手機遠端操作模組，支援家用 Wi-Fi 與 Tailscale，可安裝至 iPhone 主畫面全螢幕開啟。
 
 ## Features
 
