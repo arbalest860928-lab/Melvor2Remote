@@ -22,6 +22,7 @@ public sealed class ModLoaderEntry : IMod
     {
         var config = new RemoteConfig(ctx.Directory);
         var auth = new AuthManager(config);
+        var discord = new DiscordAlertNotifier(config, log: ctx.Log);
         _dispatcher = new MainThreadDispatcher();
 
         _bridge = new MelvorGameBridge(
@@ -29,10 +30,11 @@ public sealed class ModLoaderEntry : IMod
             config,
             () => GameAccess.CurrentGame,
             () => GameAccess.IsComputingOffline,
-            ctx.Log);
+            ctx.Log,
+            discord);
 
-        _server = new RemoteHttpServer(_bridge, auth, config, ctx.Log);
-        _panel = new ControlPanelWindow(ctx.Tree, config, auth, _server, ctx.Log);
+        _server = new RemoteHttpServer(_bridge, auth, config, ctx.Log, discord);
+        _panel = new ControlPanelWindow(ctx.Tree, config, auth, _server, ctx.Log, discord);
 
         try
         {

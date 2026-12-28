@@ -19,6 +19,12 @@ public sealed class RemoteConfigData
     public string AutoEatMode { get; set; } = "default";
     public int CustomAutoEatPercent { get; set; } = 25;
     public int GainsWindowMinutes { get; set; } = 60;
+    public bool DiscordEnabled { get; set; } = false;
+    public string DiscordWebhookUrl { get; set; } = "";
+    public bool DiscordNotifyCombat { get; set; } = true;
+    public bool DiscordNotifyIdle { get; set; } = true;
+    public bool DiscordNotifyBankFull { get; set; } = true;
+    public bool DiscordNotifyFarming { get; set; } = true;
     public List<PairedDeviceEntry> PairedDevices { get; set; } = new();
 }
 
@@ -57,6 +63,7 @@ public sealed class RemoteConfig
                     if (loaded.Port is <= 0 or > 65535) loaded.Port = 17842;
                     loaded.CustomAutoEatPercent = Math.Clamp(loaded.CustomAutoEatPercent, 5, 95);
                     loaded.GainsWindowMinutes = Math.Clamp(loaded.GainsWindowMinutes, 1, 1440);
+                    loaded.DiscordWebhookUrl ??= "";
                     return loaded;
                 }
             }
@@ -82,6 +89,12 @@ public sealed class RemoteConfig
                 AutoEatMode = _data.AutoEatMode,
                 CustomAutoEatPercent = _data.CustomAutoEatPercent,
                 GainsWindowMinutes = _data.GainsWindowMinutes,
+                DiscordEnabled = _data.DiscordEnabled,
+                DiscordWebhookUrl = _data.DiscordWebhookUrl,
+                DiscordNotifyCombat = _data.DiscordNotifyCombat,
+                DiscordNotifyIdle = _data.DiscordNotifyIdle,
+                DiscordNotifyBankFull = _data.DiscordNotifyBankFull,
+                DiscordNotifyFarming = _data.DiscordNotifyFarming,
                 PairedDevices = _data.PairedDevices.Select(d => new PairedDeviceEntry
                 {
                     TokenHash = d.TokenHash,
@@ -99,6 +112,7 @@ public sealed class RemoteConfig
             mutate(_data);
             _data.CustomAutoEatPercent = Math.Clamp(_data.CustomAutoEatPercent, 5, 95);
             _data.GainsWindowMinutes = Math.Clamp(_data.GainsWindowMinutes, 1, 1440);
+            _data.DiscordWebhookUrl ??= "";
             SaveInternal();
         }
     }
@@ -115,6 +129,12 @@ public sealed class RemoteConfig
             AutoEatMode = _data.AutoEatMode,
             CustomAutoEatPercent = _data.CustomAutoEatPercent,
             GainsWindowMinutes = _data.GainsWindowMinutes,
+            DiscordEnabled = _data.DiscordEnabled,
+            DiscordWebhookUrl = _data.DiscordWebhookUrl,
+            DiscordNotifyCombat = _data.DiscordNotifyCombat,
+            DiscordNotifyIdle = _data.DiscordNotifyIdle,
+            DiscordNotifyBankFull = _data.DiscordNotifyBankFull,
+            DiscordNotifyFarming = _data.DiscordNotifyFarming,
             PairedDevices = _data.KeepPairedAndControlsOnRestart
                 ? _data.PairedDevices
                 : new List<PairedDeviceEntry>()

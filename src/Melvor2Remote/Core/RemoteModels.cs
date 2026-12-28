@@ -70,6 +70,23 @@ public sealed class CommandRequest
     public string? EatMode { get; set; }
     public int CustomPercent { get; set; } = 25;
     public int WindowMinutes { get; set; } = 60;
+    public string? WebhookUrl { get; set; }
+    public bool ClearWebhook { get; set; }
+    public bool NotifyCombat { get; set; } = true;
+    public bool NotifyIdle { get; set; } = true;
+    public bool NotifyBankFull { get; set; } = true;
+    public bool NotifyFarming { get; set; } = true;
+}
+
+public sealed class DiscordSettingsDto
+{
+    public bool Enabled { get; set; }
+    public bool HasWebhook { get; set; }
+    public string MaskedWebhook { get; set; } = "";
+    public bool NotifyCombat { get; set; } = true;
+    public bool NotifyIdle { get; set; } = true;
+    public bool NotifyBankFull { get; set; } = true;
+    public bool NotifyFarming { get; set; } = true;
 }
 
 public sealed class RemoteSnapshot
@@ -87,6 +104,7 @@ public sealed class RemoteSnapshot
     public BankSummaryDto BankSummary { get; set; } = new();
     public FarmingSummaryDto FarmingSummary { get; set; } = new();
     public GainsSnapshotDto Gains { get; set; } = new();
+    public DiscordSettingsDto Discord { get; set; } = new();
 }
 
 public sealed class AlertDto

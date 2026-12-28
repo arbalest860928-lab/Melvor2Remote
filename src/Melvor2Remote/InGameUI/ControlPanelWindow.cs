@@ -15,6 +15,7 @@ public sealed class ControlPanelWindow
     private readonly RemoteConfig _config;
     private readonly AuthManager _auth;
     private readonly RemoteHttpServer _server;
+    private readonly DiscordAlertNotifier _discord;
     private readonly Action<string> _log;
 
     private CanvasLayer? _layer;
@@ -27,24 +28,31 @@ public sealed class ControlPanelWindow
     private CheckBox? _allowControlsBox;
     private CheckBox? _autoStartBox;
     private CheckBox? _keepPairedBox;
+    private CheckBox? _discordEnableBox;
+    private LineEdit? _discordUrlEdit;
+    private Button? _discordSaveBtn;
+    private Button? _discordTestBtn;
     private Button? _closeBtn;
 
     private List<NetworkEndpointOption> _endpoints = new();
     private string _keyLabel = "F4";
     private bool _refreshQueued;
+    private volatile string? _pendingDiscordStatus;
 
     public ControlPanelWindow(
         SceneTree tree,
         RemoteConfig config,
         AuthManager auth,
         RemoteHttpServer server,
-        Action<string> log)
+        Action<string> log,
+        DiscordAlertNotifier? discord = null)
     {
         _tree = tree;
         _config = config;
         _auth = auth;
         _server = server;
         _log = log;
+        _discord = discord ?? new DiscordAlertNotifier(config, log: log);
         _server.StateChanged += () => _refreshQueued = true;
     }
 
@@ -71,6 +79,13 @@ public sealed class ControlPanelWindow
 
     public void OnMainThreadFrame()
     {
+        string? status = _pendingDiscordStatus;
+        if (status != null)
+        {
+            _pendingDiscordStatus = null;
+            if (_statusLabel != null && GodotObject.IsInstanceValid(_statusLabel))
+                _statusLabel.Text = status;
+        }
         if (_refreshQueued)
         {
             _refreshQueued = false;
@@ -203,6 +218,73 @@ public sealed class ControlPanelWindow
         };
         root.AddChild(_keepPairedBox);
 
+        root.AddChild(new HSeparator());
+
+        var dcRow1 = new HBoxContainer();
+        dcRow1.AddThemeConstantOverride("separation", 8);
+        root.AddChild(dcRow1);
+
+        _discordEnableBox = CreateCompactCheckBox("Discord background alerts / Discord 背景推播");
+        _discordEnableBox.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        _discordEnableBox.Toggled += on =>
+        {
+            bool hasValid = DiscordAlertNotifier.IsValidDiscordWebhookUrl(_config.Snapshot().DiscordWebhookUrl, out _);
+            if (on && !hasValid)
+            {
+                _discordEnableBox.SetPressedNoSignal(false);
+                if (_statusLabel != null) _statusLabel.Text = "Please save a valid Discord webhook URL first.";
+                return;
+            }
+            _config.Update(c => c.DiscordEnabled = on);
+            RefreshUi();
+        };
+        dcRow1.AddChild(_discordEnableBox);
+
+        _discordTestBtn = new Button { Text = "Test / 測試" };
+        _discordTestBtn.Pressed += () =>
+        {
+            string? overrideUrl = string.IsNullOrWhiteSpace(_discordUrlEdit?.Text) ? null : _discordUrlEdit!.Text.Trim();
+            if (_statusLabel != null) _statusLabel.Text = "Sending Discord test...";
+            _ = Task.Run(async () =>
+            {
+                var res = await _discord.SendTestAsync(overrideUrl, "Melvor2", true).ConfigureAwait(false);
+                _pendingDiscordStatus = res.Ok ? (res.Message ?? "Test notification sent!") : (res.Error ?? "Test failed.");
+            });
+        };
+        dcRow1.AddChild(_discordTestBtn);
+
+        var dcRow2 = new HBoxContainer();
+        dcRow2.AddThemeConstantOverride("separation", 8);
+        root.AddChild(dcRow2);
+
+        _discordUrlEdit = new LineEdit
+        {
+            PlaceholderText = "https://discord.com/api/webhooks/...",
+            Secret = true,
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
+        };
+        dcRow2.AddChild(_discordUrlEdit);
+
+        _discordSaveBtn = new Button { Text = "Save" };
+        _discordSaveBtn.Pressed += () =>
+        {
+            string raw = _discordUrlEdit?.Text.Trim() ?? "";
+            if (!DiscordAlertNotifier.IsValidDiscordWebhookUrl(raw, out Uri? normalized) || normalized == null)
+            {
+                if (_statusLabel != null) _statusLabel.Text = "Invalid Discord webhook URL.";
+                return;
+            }
+            _config.Update(c =>
+            {
+                c.DiscordWebhookUrl = normalized.ToString();
+                c.DiscordEnabled = true;
+            });
+            if (_discordUrlEdit != null) _discordUrlEdit.Text = "";
+            RefreshUi();
+            if (_statusLabel != null) _statusLabel.Text = "Discord webhook saved & enabled.";
+        };
+        dcRow2.AddChild(_discordSaveBtn);
+
         var btnRow = new HBoxContainer();
         btnRow.AddThemeConstantOverride("separation", 8);
         root.AddChild(btnRow);
@@ -292,6 +374,15 @@ public sealed class ControlPanelWindow
         if (_allowControlsBox != null) _allowControlsBox.SetPressedNoSignal(snap.AllowControls);
         if (_autoStartBox != null) _autoStartBox.SetPressedNoSignal(snap.AutoStart);
         if (_keepPairedBox != null) _keepPairedBox.SetPressedNoSignal(snap.KeepPairedAndControlsOnRestart);
+        if (_discordEnableBox != null)
+        {
+            bool hasValidDc = DiscordAlertNotifier.IsValidDiscordWebhookUrl(snap.DiscordWebhookUrl, out _);
+            _discordEnableBox.SetPressedNoSignal(hasValidDc && snap.DiscordEnabled);
+            if (_discordUrlEdit != null)
+                _discordUrlEdit.PlaceholderText = hasValidDc
+                    ? DiscordAlertNotifier.MaskWebhookUrl(snap.DiscordWebhookUrl)
+                    : "https://discord.com/api/webhooks/...";
+        }
 
         if (_statusLabel != null)
         {

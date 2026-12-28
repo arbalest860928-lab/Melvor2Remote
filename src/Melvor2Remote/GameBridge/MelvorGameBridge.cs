@@ -72,6 +72,7 @@ public sealed class MelvorGameBridge : IGameBridge
     private readonly GainsTracker _gains = new();
     private readonly AutoEatController _autoEat = new();
     private readonly IconCache _icons = new();
+    private readonly DiscordAlertNotifier _discord;
 
     private Game? _boundGame;
     private BankEntity? _bank;
@@ -87,6 +88,7 @@ public sealed class MelvorGameBridge : IGameBridge
     private Dictionary<string, List<ItemClassification>>? _itemClassIndex;
     private string _cachedIndexLocale = "";
     private ulong _lastAutoEatTickMs;
+    private ulong _lastDiscordCheckMs;
     private int _lastKnownEnemyMaxHit;
     private double _lastKnownEnemyCritChance;
     private double _lastKnownEnemyCritMultiplier = 1.0;
@@ -96,13 +98,15 @@ public sealed class MelvorGameBridge : IGameBridge
         RemoteConfig config,
         Func<Game?> getGame,
         Func<bool> isComputingOffline,
-        Action<string> log)
+        Action<string> log,
+        DiscordAlertNotifier? discord = null)
     {
         _dispatcher = dispatcher;
         _config = config;
         _getGame = getGame;
         _isComputingOffline = isComputingOffline;
         _log = log;
+        _discord = discord ?? new DiscordAlertNotifier(config, log: log);
     }
 
     public void OnMainThreadFrame()
@@ -117,6 +121,7 @@ public sealed class MelvorGameBridge : IGameBridge
             if (_boundGame != null)
             {
                 _autoEat.Restore(_boundGame);
+                _discord.ResetState();
                 _boundGame = null;
                 ClearEntityCache();
             }
@@ -126,6 +131,7 @@ public sealed class MelvorGameBridge : IGameBridge
         if (!ReferenceEquals(game, _boundGame))
         {
             if (_boundGame != null) _autoEat.Restore(_boundGame);
+            _discord.ResetState();
             BindGame(game);
         }
 
@@ -135,6 +141,13 @@ public sealed class MelvorGameBridge : IGameBridge
         {
             _lastAutoEatTickMs = nowMs;
             TickAutoEat(game);
+        }
+
+        // Check alerts for Discord background push notifications every 3 seconds.
+        if (nowMs - _lastDiscordCheckMs >= 3000)
+        {
+            _lastDiscordCheckMs = nowMs;
+            EvaluateBackgroundAlerts(game);
         }
     }
 
@@ -294,6 +307,66 @@ public sealed class MelvorGameBridge : IGameBridge
         }
     }
 
+    private void EvaluateBackgroundAlerts(Game game)
+    {
+        try
+        {
+            bool zh = IsChinese(GetLocale());
+            var alerts = new List<AlertDto>();
+
+            if (_combat != null && _combat.Action.IsStarted && _combat.Areas.CurrentArea != null)
+            {
+                var selFood = _combat.Food.SelectedFood;
+                int foodQty = selFood?.Item != null ? GetItemQty(selFood.Item) : 0;
+                if (selFood == null || foodQty <= 0)
+                {
+                    alerts.Add(new AlertDto { Id = "no_food", Severity = "danger", Title = zh ? "食物已耗盡" : "Out of food", Detail = zh ? "戰鬥中沒有可用食物" : "No food equipped during combat", ActionTab = "combat" });
+                }
+                else if (foodQty < 10)
+                {
+                    string fName = SafePlural(selFood.Item.DisplayName, foodQty);
+                    alerts.Add(new AlertDto { Id = "low_food", Severity = "warn", Title = zh ? "食物數量偏低" : "Low food", Detail = $"{fName} ×{foodQty}", ActionTab = "combat" });
+                }
+
+                ReadEnemyDamageProfile(_combat, out int maxHit, out double critChance, out double critMult);
+                bool canCrit = critChance > 0.0001 && critMult > 1.0001;
+                int maxHitInclCrit = canCrit ? (int)Math.Ceiling(maxHit * critMult) : maxHit;
+                int playerMaxHp = Math.Max(1, _combat.Player.Health.Max);
+                if (maxHitInclCrit >= playerMaxHp)
+                {
+                    alerts.Add(new AlertDto { Id = "oneshot", Severity = "danger", Title = zh ? "單擊致死警告" : "One-shot risk", Detail = zh ? $"敵人最大傷害 {maxHitInclCrit} ≥ 最大血量 {playerMaxHp}" : $"Enemy hit {maxHitInclCrit} ≥ Max HP {playerMaxHp}", ActionTab = "combat" });
+                }
+            }
+
+            if (game.ActionManager.ActiveActions.Count == 0)
+            {
+                alerts.Add(new AlertDto { Id = "idle", Severity = "warn", Title = zh ? "角色目前閒置" : "Character is idle", Detail = zh ? "前往技能或戰鬥開始活動" : "Start a skill or fight", ActionTab = "skills" });
+            }
+
+            var bank = BuildBankSummary();
+            if (bank.MaxSlots > 0 && bank.UsedSlots >= bank.MaxSlots)
+            {
+                alerts.Add(new AlertDto { Id = "bank_full", Severity = "danger", Title = zh ? "倉庫已滿" : "Bank is full", Detail = $"{bank.UsedSlots}/{bank.MaxSlots}", ActionTab = "hub" });
+            }
+
+            var farm = BuildFarmingSummary();
+            if (farm.ReadyCount > 0)
+            {
+                alerts.Add(new AlertDto { Id = "crops_ready", Severity = "info", Title = zh ? $"{farm.ReadyCount} 塊農田可收成" : $"{farm.ReadyCount} plots ready", Detail = zh ? "前往農耕一鍵收成" : "Open Farming to harvest all", ActionTab = "skills", ActionCommand = "farm_harvest_all" });
+            }
+
+            _discord.EvaluateAndEnqueue(
+                string.IsNullOrWhiteSpace(game.CharacterName) ? "Melvor2" : game.CharacterName,
+                alerts,
+                _config.Snapshot(),
+                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        }
+        catch (Exception ex)
+        {
+            _log($"Discord alert check skipped: {ex.Message}");
+        }
+    }
+
     public RemoteSnapshot GetSnapshot(int gainsWindowMinutes)
     {
         return _dispatcher.Invoke(() =>
@@ -308,7 +381,8 @@ public sealed class MelvorGameBridge : IGameBridge
                     HasActiveCharacter = false,
                     IsComputingOffline = true,
                     Locale = locale,
-                    ServerTimeMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+                    ServerTimeMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                    Discord = DiscordAlertNotifier.BuildSettingsDto(_config.Snapshot())
                 };
             }
 
@@ -320,7 +394,8 @@ public sealed class MelvorGameBridge : IGameBridge
                     HasActiveCharacter = false,
                     IsComputingOffline = false,
                     Locale = locale,
-                    ServerTimeMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+                    ServerTimeMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                    Discord = DiscordAlertNotifier.BuildSettingsDto(_config.Snapshot())
                 };
             }
 
@@ -333,7 +408,8 @@ public sealed class MelvorGameBridge : IGameBridge
                 ServerTimeMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
                 BankSummary = BuildBankSummary(),
                 FarmingSummary = BuildFarmingSummary(),
-                Gains = _gains.BuildSnapshot(gainsWindowMinutes)
+                Gains = _gains.BuildSnapshot(gainsWindowMinutes),
+                Discord = DiscordAlertNotifier.BuildSettingsDto(_config.Snapshot())
             };
 
             BuildActiveActivities(game, snap.ActiveActivities);

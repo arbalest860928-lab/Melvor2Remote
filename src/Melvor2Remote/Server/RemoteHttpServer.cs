@@ -18,6 +18,7 @@ public sealed class RemoteHttpServer : IDisposable
     private readonly IGameBridge _bridge;
     private readonly AuthManager _auth;
     private readonly RemoteConfig _config;
+    private readonly DiscordAlertNotifier _discord;
     private readonly Action<string> _log;
 
     private TcpListener? _listener;
@@ -37,12 +38,13 @@ public sealed class RemoteHttpServer : IDisposable
 
     public event Action? StateChanged;
 
-    public RemoteHttpServer(IGameBridge bridge, AuthManager auth, RemoteConfig config, Action<string>? log = null)
+    public RemoteHttpServer(IGameBridge bridge, AuthManager auth, RemoteConfig config, Action<string>? log = null, DiscordAlertNotifier? discord = null)
     {
         _bridge = bridge;
         _auth = auth;
         _config = config;
         _log = log ?? (_ => { });
+        _discord = discord ?? new DiscordAlertNotifier(config, log: _log);
 
         _indexHtml = LoadEmbeddedResource("Melvor2Remote.WebUI.index.html");
         _stylesCss = LoadEmbeddedResource("Melvor2Remote.WebUI.styles.css");
@@ -293,11 +295,13 @@ public sealed class RemoteHttpServer : IDisposable
 
         if (req.Method == "GET" && path == "/api/snapshot")
         {
-            int win = _config.Snapshot().GainsWindowMinutes;
+            var cfgSnap = _config.Snapshot();
+            int win = cfgSnap.GainsWindowMinutes;
             if (req.Query.TryGetValue("window", out var wStr) && int.TryParse(wStr, out int parsed))
                 win = Math.Clamp(parsed, 1, 1440);
             var snap = _bridge.GetSnapshot(win);
-            snap.AllowControls = _config.Snapshot().AllowControls;
+            snap.AllowControls = cfgSnap.AllowControls;
+            snap.Discord = DiscordAlertNotifier.BuildSettingsDto(cfgSnap);
             await WriteJsonAsync(stream, 200, snap, ct).ConfigureAwait(false);
             return;
         }
@@ -349,8 +353,7 @@ public sealed class RemoteHttpServer : IDisposable
             }
 
             // Read-only preference updates are allowed even when AllowControls is off?
-            // Keep strict: only gains_window / gains_reset / eat_mode? No, eat_mode & combat actions modify gameplay,
-            // so gate ALL gameplay mutations behind AllowControls.
+            // Keep strict: gate ALL gameplay & notification mutations behind AllowControls.
             bool isViewPreferenceOnly = cmd.Action is "gains_window" or "gains_reset";
             if (!isViewPreferenceOnly && !_config.Snapshot().AllowControls)
             {
@@ -367,6 +370,55 @@ public sealed class RemoteHttpServer : IDisposable
                     await WriteJsonAsync(stream, 400, CommandResult.Fail("Command expired."), ct).ConfigureAwait(false);
                     return;
                 }
+            }
+
+            if (cmd.Action == "save_discord_settings")
+            {
+                string? newUrl = null;
+                if (!cmd.ClearWebhook && !string.IsNullOrWhiteSpace(cmd.WebhookUrl))
+                {
+                    if (!DiscordAlertNotifier.IsValidDiscordWebhookUrl(cmd.WebhookUrl, out Uri? normalized) || normalized == null)
+                    {
+                        await WriteJsonAsync(stream, 400, CommandResult.Fail("無效的 Discord Webhook 網址（需為 https://discord.com/api/webhooks/...）"), ct).ConfigureAwait(false);
+                        return;
+                    }
+                    newUrl = normalized.ToString();
+                }
+
+                _config.Update(c =>
+                {
+                    if (cmd.ClearWebhook)
+                    {
+                        c.DiscordWebhookUrl = "";
+                        c.DiscordEnabled = false;
+                    }
+                    else if (newUrl != null)
+                    {
+                        c.DiscordWebhookUrl = newUrl;
+                    }
+
+                    bool hasValid = DiscordAlertNotifier.IsValidDiscordWebhookUrl(c.DiscordWebhookUrl, out _);
+                    c.DiscordEnabled = !cmd.ClearWebhook && hasValid && cmd.Flag;
+                    c.DiscordNotifyCombat = cmd.NotifyCombat;
+                    c.DiscordNotifyIdle = cmd.NotifyIdle;
+                    c.DiscordNotifyBankFull = cmd.NotifyBankFull;
+                    c.DiscordNotifyFarming = cmd.NotifyFarming;
+                });
+
+                StateChanged?.Invoke();
+                string msg = cmd.ClearWebhook ? "已清除 Discord Webhook" : "已儲存 Discord 通知設定";
+                await WriteJsonAsync(stream, 200, CommandResult.Success(msg, DiscordAlertNotifier.BuildSettingsDto(_config.Snapshot())), ct).ConfigureAwait(false);
+                return;
+            }
+
+            if (cmd.Action == "test_discord")
+            {
+                var snap = _bridge.GetSnapshot(60);
+                bool zh = string.IsNullOrEmpty(snap.Locale) || snap.Locale.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+                string charName = string.IsNullOrWhiteSpace(snap.CharacterName) ? "Melvor2" : snap.CharacterName;
+                var testRes = await _discord.SendTestAsync(cmd.WebhookUrl, charName, zh, ct).ConfigureAwait(false);
+                await WriteJsonAsync(stream, testRes.Ok ? 200 : 400, testRes, ct).ConfigureAwait(false);
+                return;
             }
 
             var res = _bridge.ExecuteCommand(cmd);

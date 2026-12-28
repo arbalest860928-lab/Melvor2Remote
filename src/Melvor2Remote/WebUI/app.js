@@ -1395,15 +1395,36 @@
     });
   }
 
-  // ---- TAB 5: 更多 (More - minimal) ----
+  // ---- TAB 5: 更多 (More - minimal + Discord background alerts) ----
   function renderMore() {
     const el = document.getElementById('tab-more');
     const s = state.snapshot;
+    const d = s?.discord || { enabled: false, hasWebhook: false, maskedWebhook: '', notifyCombat: true, notifyIdle: true, notifyBankFull: true, notifyFarming: true };
+    const dcStatusClass = !d.hasWebhook ? 'muted' : (d.enabled ? 'green' : 'amber');
+    const dcStatusText = !d.hasWebhook ? T('未設定', 'Not set') : (d.enabled ? T('已啟用', 'Enabled') : T('已暫停', 'Paused'));
+
     el.innerHTML = `
       <div class="card">
         <strong>${T('加入主畫面 App', 'Install Home Screen App')}</strong>
         <div class="small muted" style="margin:6px 0 10px">${T('產生專屬綁定票證後，透過 Safari「分享 → 加入主畫面」即可全螢幕開啟，不需重新掃 QR Code。', 'Generates a one-time install ticket so your Home Screen app pairs automatically.')}</div>
         <button type="button" class="pill-btn primary full" id="pwa-install-btn">${T('產生安裝票證與教學', 'Install as App')}</button>
+      </div>
+      <div class="card" id="discord-card">
+        <div class="row-between">
+          <strong>${T('Discord 背景通知', 'Discord Alerts')}</strong>
+          <span class="dc-status-pill ${dcStatusClass}" id="discord-status-badge">${esc(dcStatusText)}</span>
+        </div>
+        <div class="small muted" style="margin:6px 0 10px">
+          ${d.hasWebhook
+            ? `${T('已綁定', 'Webhook')}: <span style="font-family:monospace">${esc(d.maskedWebhook)}</span>`
+            : T('關掉手機頁面也能收到戰鬥危險、角色閒置、倉庫已滿與農田收成提醒。', 'Receive alerts on your phone even when this page is closed.')}
+        </div>
+        <div class="row" style="gap:8px">
+          ${d.hasWebhook
+            ? `<button type="button" class="pill-btn sm ${d.enabled ? 'good' : ''}" id="discord-quick-toggle">${d.enabled ? 'ON' : 'OFF'}</button>
+               <button type="button" class="pill-btn sm primary grow" id="discord-config-btn">${T('設定', 'Configure')}</button>`
+            : `<button type="button" class="pill-btn primary full" id="discord-config-btn">${T('設定 Webhook', 'Set Up Webhook')}</button>`}
+        </div>
       </div>
       <div class="card row-between">
         <div>
@@ -1436,12 +1457,91 @@
         }
       } catch { }
     });
+    const dcQuick = document.getElementById('discord-quick-toggle');
+    if (dcQuick) {
+      dcQuick.addEventListener('click', async () => {
+        await sendCommand({
+          action: 'save_discord_settings',
+          flag: !d.enabled,
+          notifyCombat: d.notifyCombat,
+          notifyIdle: d.notifyIdle,
+          notifyBankFull: d.notifyBankFull,
+          notifyFarming: d.notifyFarming,
+        });
+      });
+    }
+    const dcCfg = document.getElementById('discord-config-btn');
+    if (dcCfg) dcCfg.addEventListener('click', openDiscordModal);
     document.getElementById('sound-toggle').addEventListener('click', () => {
       state.soundEnabled = !state.soundEnabled;
       localStorage.setItem(STORAGE_SOUND, state.soundEnabled ? '1' : '0');
       renderMore();
     });
     document.getElementById('reload-btn').addEventListener('click', () => location.reload());
+  }
+
+  function openDiscordModal() {
+    const d = state.snapshot?.discord || { enabled: false, hasWebhook: false, maskedWebhook: '', notifyCombat: true, notifyIdle: true, notifyBankFull: true, notifyFarming: true };
+    const placeholder = d.hasWebhook
+      ? `${d.maskedWebhook}（${T('留空代表不修改', 'leave blank to keep')}）`
+      : 'https://discord.com/api/webhooks/...';
+
+    const body = `
+      <ol class="small muted" style="margin:0 0 12px;padding-left:18px;line-height:1.6">
+        <li>${T('在 Discord 建立自己的私人頻道（或使用現有頻道）。', 'Open a private Discord channel.')}</li>
+        <li>${T('點「編輯頻道 → 整合 → Webhook → 新建 Webhook」。', 'Go to Edit Channel → Integrations → Webhooks → New Webhook.')}</li>
+        <li>${T('按下「複製 Webhook 網址」並貼到下方欄位。', 'Copy Webhook URL and paste it below.')}</li>
+      </ol>
+      <input id="dc-url-input" class="dc-url-input" type="url" autocomplete="off" spellcheck="false" placeholder="${esc(placeholder)}" />
+      <label class="dc-check-row"><input type="checkbox" id="dc-enable" ${d.hasWebhook ? (d.enabled ? 'checked' : '') : 'checked'} /><span>${T('啟用 Discord 背景推播', 'Enable Discord background alerts')}</span></label>
+      <div class="section-label" style="margin-top:10px">${T('通知項目', 'Alert Categories')}</div>
+      <label class="dc-check-row"><input type="checkbox" id="dc-combat" ${d.notifyCombat ? 'checked' : ''} /><span>${T('戰鬥危險（缺食物、食物低於 10、單擊致死）', 'Combat danger (no/low food, one-shot risk)')}</span></label>
+      <label class="dc-check-row"><input type="checkbox" id="dc-idle" ${d.notifyIdle ? 'checked' : ''} /><span>${T('角色閒置超過 6 秒（材料用完或停止）', 'Character idle > 6s')}</span></label>
+      <label class="dc-check-row"><input type="checkbox" id="dc-bank" ${d.notifyBankFull ? 'checked' : ''} /><span>${T('倉庫空間已滿', 'Bank full')}</span></label>
+      <label class="dc-check-row"><input type="checkbox" id="dc-farm" ${d.notifyFarming ? 'checked' : ''} /><span>${T('農田作物成熟可收成', 'Farming plots ready')}</span></label>
+      <div class="row" style="margin-top:12px;gap:8px;flex-wrap:wrap">
+        <button type="button" class="pill-btn primary grow" id="dc-save-btn">${T('儲存設定', 'Save')}</button>
+        <button type="button" class="pill-btn grow" id="dc-test-btn">${T('發送測試通知', 'Send Test')}</button>
+      </div>
+      ${d.hasWebhook ? `<button type="button" class="pill-btn danger full" id="dc-clear-btn" style="margin-top:8px">${T('清除網址', 'Clear Webhook')}</button>` : ''}`;
+
+    openModal(T('Discord 背景通知設定', 'Discord Alert Settings'), body);
+
+    const readForm = () => ({
+      webhookUrl: (document.getElementById('dc-url-input')?.value || '').trim(),
+      flag: !!document.getElementById('dc-enable')?.checked,
+      notifyCombat: !!document.getElementById('dc-combat')?.checked,
+      notifyIdle: !!document.getElementById('dc-idle')?.checked,
+      notifyBankFull: !!document.getElementById('dc-bank')?.checked,
+      notifyFarming: !!document.getElementById('dc-farm')?.checked,
+    });
+
+    document.getElementById('dc-save-btn').addEventListener('click', async () => {
+      const form = readForm();
+      const ok = await sendCommand(Object.assign({ action: 'save_discord_settings' }, form));
+      if (ok) closeModal();
+    });
+
+    document.getElementById('dc-test-btn').addEventListener('click', async () => {
+      const form = readForm();
+      await sendCommand({ action: 'test_discord', webhookUrl: form.webhookUrl || undefined });
+    });
+
+    const clearBtn = document.getElementById('dc-clear-btn');
+    if (clearBtn) {
+      clearBtn.addEventListener('click', async () => {
+        const ok = await sendCommand({
+          action: 'save_discord_settings',
+          clearWebhook: true,
+          flag: false,
+          notifyCombat: true,
+          notifyIdle: true,
+          notifyBankFull: true,
+          notifyFarming: true,
+        });
+        if (ok) closeModal();
+      });
+    }
   }
 
   function wireCommonButtons(container) {

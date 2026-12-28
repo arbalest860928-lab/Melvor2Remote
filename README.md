@@ -17,7 +17,7 @@ Clean-room, MIT-licensed mobile browser remote control mod for **Melvor Idle 2**
   - **技能 / Skills**: Native subcategories only, 2-line owned/craftable/ingredient counts, full Farming controls.
   - **戰鬥 / Combat**: Dual HP bars (Enemy top, Player bottom, Max-Hit left, Auto-Eat right), `Eat ▼` split selector, full-width Stance rows with skill icons & XP %, collapsible Combat XP (trained skills first in gold), native area categories, lazy-loaded Gear comparison, Buffs, Slayer.
   - **總管 / Hub**: Output-classified dynamic Bank (no Ingredients/Quests tabs; empty tabs vanish), Shop, Quests (with delivery confirm), Completion (6 categories; undefeated first; unknown pets `?`), cumulative Sell/Buy modals (`−`/`+`, hold-to-repeat, `+10`..`+10,000`, `Clear`, `All but one`, `All`/`Max`).
-  - **更多 / More**: Home Screen App install guide, alert vibration toggle, Reload, connection info.
+  - **更多 / More**: Home Screen App install guide, **Discord Webhook background alerts** (works even when the phone page is closed), alert vibration toggle, Reload, connection info.
 
 ## Requirements
 

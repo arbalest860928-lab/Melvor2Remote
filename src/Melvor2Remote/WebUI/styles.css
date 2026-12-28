@@ -859,3 +859,49 @@ html, body {
   accent-color: var(--gold);
   margin-top: 8px;
 }
+
+/* ---- Discord Background Alerts ---- */
+.dc-status-pill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: var(--pill);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-muted);
+}
+.dc-status-pill.green {
+  background: var(--green-soft);
+  border-color: rgba(74, 222, 128, 0.35);
+  color: var(--green);
+}
+.dc-status-pill.amber {
+  background: var(--gold-soft);
+  border-color: var(--gold-btn-border);
+  color: var(--amber);
+}
+.dc-url-input {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13px;
+  margin-bottom: 10px;
+}
+.dc-check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 2px;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+}
+.dc-check-row input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--gold);
+  flex: 0 0 auto;
+}
