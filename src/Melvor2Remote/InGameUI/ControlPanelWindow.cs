@@ -1,0 +1,346 @@
+using Godot;
+using Melvor2Remote.Core;
+using Melvor2Remote.QrCode;
+using Melvor2Remote.Server;
+
+namespace Melvor2Remote.InGameUI;
+
+/// <summary>
+/// Dark + gold Godot CanvasLayer window for configuring Melvor2Remote inside the game.
+/// Registered with the loader's Mods menu (F1) so players can rebind or disable its hotkey.
+/// </summary>
+public sealed class ControlPanelWindow
+{
+    private readonly SceneTree _tree;
+    private readonly RemoteConfig _config;
+    private readonly AuthManager _auth;
+    private readonly RemoteHttpServer _server;
+    private readonly Action<string> _log;
+
+    private CanvasLayer? _layer;
+    private OptionButton? _networkSelect;
+    private Button? _startStopBtn;
+    private TextureRect? _qrRect;
+    private Label? _urlLabel;
+    private Label? _codeLabel;
+    private Label? _statusLabel;
+    private CheckBox? _allowControlsBox;
+    private CheckBox? _autoStartBox;
+    private CheckBox? _keepPairedBox;
+    private Button? _closeBtn;
+
+    private List<NetworkEndpointOption> _endpoints = new();
+    private string _keyLabel = "F4";
+    private bool _refreshQueued;
+
+    public ControlPanelWindow(
+        SceneTree tree,
+        RemoteConfig config,
+        AuthManager auth,
+        RemoteHttpServer server,
+        Action<string> log)
+    {
+        _tree = tree;
+        _config = config;
+        _auth = auth;
+        _server = server;
+        _log = log;
+        _server.StateChanged += () => _refreshQueued = true;
+    }
+
+    public void SetKeyLabel(string keyLabel)
+    {
+        _keyLabel = keyLabel ?? "";
+        if (_closeBtn != null && GodotObject.IsInstanceValid(_closeBtn))
+            _closeBtn.Text = string.IsNullOrEmpty(_keyLabel) ? "Close" : $"Close ({_keyLabel})";
+    }
+
+    public void Toggle()
+    {
+        if (_layer == null || !GodotObject.IsInstanceValid(_layer))
+            BuildWindow();
+
+        if (_layer == null) return;
+        _layer.Visible = !_layer.Visible;
+        if (_layer.Visible)
+        {
+            PopulateNetworks();
+            RefreshUi();
+        }
+    }
+
+    public void OnMainThreadFrame()
+    {
+        if (_refreshQueued)
+        {
+            _refreshQueued = false;
+            if (_layer != null && GodotObject.IsInstanceValid(_layer) && _layer.Visible)
+                RefreshUi();
+        }
+    }
+
+    public void AutoStartIfEnabled()
+    {
+        var snap = _config.Snapshot();
+        if (!snap.AutoStart) return;
+        PopulateNetworks();
+        string ip = snap.SelectedInterfaceIp;
+        if (string.IsNullOrEmpty(ip) || !_endpoints.Any(e => e.Ip == ip))
+            ip = _endpoints.FirstOrDefault()?.Ip ?? "127.0.0.1";
+        try
+        {
+            _server.Start(ip, snap.Port);
+        }
+        catch (Exception ex)
+        {
+            _log($"Auto-start failed: {ex.Message}");
+        }
+    }
+
+    private void BuildWindow()
+    {
+        _layer = new CanvasLayer { Layer = 112, Visible = false, Name = "Melvor2RemotePanel" };
+
+        var center = new CenterContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        center.SetAnchorsPreset(Control.LayoutPreset.FullRect);
+        _layer.AddChild(center);
+
+        var panel = new PanelContainer { CustomMinimumSize = new Vector2(460, 0) };
+        var style = new StyleBoxFlat
+        {
+            BgColor = new Color(0.067f, 0.075f, 0.094f, 0.98f),
+            BorderColor = new Color(0.898f, 0.722f, 0.294f, 0.85f)
+        };
+        style.SetBorderWidthAll(1);
+        style.SetCornerRadiusAll(16);
+        style.SetContentMarginAll(20);
+        panel.AddThemeStyleboxOverride("panel", style);
+        center.AddChild(panel);
+
+        var root = new VBoxContainer();
+        root.AddThemeConstantOverride("separation", 10);
+        panel.AddChild(root);
+
+        var title = new Label { Text = "Melvor2Remote" };
+        title.AddThemeFontSizeOverride("font_size", 22);
+        title.AddThemeColorOverride("font_color", new Color(0.898f, 0.722f, 0.294f));
+        root.AddChild(title);
+
+        _statusLabel = new Label { Text = "Stopped" };
+        _statusLabel.AddThemeFontSizeOverride("font_size", 13);
+        _statusLabel.AddThemeColorOverride("font_color", new Color(0.75f, 0.78f, 0.84f));
+        root.AddChild(_statusLabel);
+
+        var netRow = new HBoxContainer();
+        netRow.AddThemeConstantOverride("separation", 8);
+        root.AddChild(netRow);
+
+        _networkSelect = new OptionButton { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        _networkSelect.ItemSelected += OnNetworkSelected;
+        netRow.AddChild(_networkSelect);
+
+        _startStopBtn = new Button { Text = "Start", CustomMinimumSize = new Vector2(90, 0) };
+        _startStopBtn.Pressed += OnStartStopPressed;
+        netRow.AddChild(_startStopBtn);
+
+        var qrCenter = new CenterContainer();
+        root.AddChild(qrCenter);
+
+        var qrBg = new PanelContainer { CustomMinimumSize = new Vector2(216, 216) };
+        var qrStyle = new StyleBoxFlat { BgColor = Colors.White };
+        qrStyle.SetCornerRadiusAll(12);
+        qrStyle.SetContentMarginAll(8);
+        qrBg.AddThemeStyleboxOverride("panel", qrStyle);
+        qrCenter.AddChild(qrBg);
+
+        _qrRect = new TextureRect
+        {
+            CustomMinimumSize = new Vector2(200, 200),
+            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+            StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+            TextureFilter = CanvasItem.TextureFilterEnum.Nearest
+        };
+        qrBg.AddChild(_qrRect);
+
+        _urlLabel = new Label
+        {
+            Text = "Press Start to generate pairing URL & QR code",
+            HorizontalAlignment = HorizontalAlignment.Center,
+            AutowrapMode = TextServer.AutowrapMode.WordSmart
+        };
+        _urlLabel.AddThemeFontSizeOverride("font_size", 13);
+        root.AddChild(_urlLabel);
+
+        _codeLabel = new Label
+        {
+            Text = "Code: ------",
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+        _codeLabel.AddThemeFontSizeOverride("font_size", 20);
+        _codeLabel.AddThemeColorOverride("font_color", new Color(0.898f, 0.722f, 0.294f));
+        root.AddChild(_codeLabel);
+
+        var sep = new HSeparator();
+        root.AddChild(sep);
+
+        _allowControlsBox = CreateCompactCheckBox("Allow phone controls / 允許手機控制");
+        _allowControlsBox.Toggled += on =>
+        {
+            _config.Update(c => c.AllowControls = on);
+            RefreshUi();
+        };
+        root.AddChild(_allowControlsBox);
+
+        _autoStartBox = CreateCompactCheckBox("Auto-start when game launches / 開啟遊戲時自動啟動");
+        _autoStartBox.Toggled += on => _config.Update(c => c.AutoStart = on);
+        root.AddChild(_autoStartBox);
+
+        _keepPairedBox = CreateCompactCheckBox("Keep controls & paired devices on restart / 重開保留權限與配對");
+        _keepPairedBox.Toggled += on =>
+        {
+            _config.Update(c => c.KeepPairedAndControlsOnRestart = on);
+            if (on) _auth.PersistCurrentTokensIfEnabled();
+        };
+        root.AddChild(_keepPairedBox);
+
+        var btnRow = new HBoxContainer();
+        btnRow.AddThemeConstantOverride("separation", 8);
+        root.AddChild(btnRow);
+
+        var signOutBtn = new Button { Text = "Sign out all devices / 登出所有裝置", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        signOutBtn.Pressed += () =>
+        {
+            _auth.SignOutAllDevices();
+            RefreshUi();
+        };
+        btnRow.AddChild(signOutBtn);
+
+        _closeBtn = new Button { Text = string.IsNullOrEmpty(_keyLabel) ? "Close" : $"Close ({_keyLabel})" };
+        _closeBtn.Pressed += () => { if (_layer != null) _layer.Visible = false; };
+        btnRow.AddChild(_closeBtn);
+
+        _tree.Root.AddChild(_layer);
+        PopulateNetworks();
+        RefreshUi();
+    }
+
+    private static CheckBox CreateCompactCheckBox(string text)
+    {
+        var cb = new CheckBox { Text = text };
+        cb.AddThemeFontSizeOverride("font_size", 13);
+        return cb;
+    }
+
+    private void PopulateNetworks()
+    {
+        if (_networkSelect == null) return;
+        _endpoints = NetworkDiscovery.GetAvailableEndpoints();
+        _networkSelect.Clear();
+        var savedIp = _config.Snapshot().SelectedInterfaceIp;
+        int selectedIdx = 0;
+
+        for (int i = 0; i < _endpoints.Count; i++)
+        {
+            _networkSelect.AddItem(_endpoints[i].Label, i);
+            if (!string.IsNullOrEmpty(savedIp) && _endpoints[i].Ip == savedIp)
+                selectedIdx = i;
+        }
+        if (_endpoints.Count > 0)
+            _networkSelect.Select(selectedIdx);
+    }
+
+    private void OnNetworkSelected(long index)
+    {
+        if (index < 0 || index >= _endpoints.Count) return;
+        string ip = _endpoints[(int)index].Ip;
+        _config.Update(c => c.SelectedInterfaceIp = ip);
+    }
+
+    private void OnStartStopPressed()
+    {
+        if (_server.IsRunning)
+        {
+            _server.Stop();
+            RefreshUi();
+            return;
+        }
+
+        if (_networkSelect == null || _endpoints.Count == 0) PopulateNetworks();
+        int idx = _networkSelect != null ? Math.Clamp(_networkSelect.Selected, 0, Math.Max(0, _endpoints.Count - 1)) : 0;
+        string ip = _endpoints.Count > 0 ? _endpoints[idx].Ip : "127.0.0.1";
+        _config.Update(c => c.SelectedInterfaceIp = ip);
+        try
+        {
+            _server.Start(ip, _config.Snapshot().Port);
+        }
+        catch (Exception ex)
+        {
+            _log($"Failed to start server: {ex.Message}");
+            if (_statusLabel != null) _statusLabel.Text = $"Start failed: {ex.Message}";
+        }
+        RefreshUi();
+    }
+
+    private void RefreshUi()
+    {
+        var snap = _config.Snapshot();
+        bool running = _server.IsRunning;
+
+        if (_networkSelect != null) _networkSelect.Disabled = running;
+        if (_startStopBtn != null) _startStopBtn.Text = running ? "Stop" : "Start";
+
+        if (_allowControlsBox != null) _allowControlsBox.SetPressedNoSignal(snap.AllowControls);
+        if (_autoStartBox != null) _autoStartBox.SetPressedNoSignal(snap.AutoStart);
+        if (_keepPairedBox != null) _keepPairedBox.SetPressedNoSignal(snap.KeepPairedAndControlsOnRestart);
+
+        if (_statusLabel != null)
+        {
+            string modeTxt = snap.AllowControls ? "Controls ON" : "View Only";
+            _statusLabel.Text = running
+                ? $"Running · {modeTxt} · Paired devices: {_auth.PairedDeviceCount}"
+                : $"Stopped · Paired devices: {_auth.PairedDeviceCount}";
+        }
+
+        if (running)
+        {
+            string pairUrl = _server.GetPairingUrl();
+            if (_urlLabel != null) _urlLabel.Text = $"http://{_server.BoundIp}:{_server.Port}/";
+            if (_codeLabel != null) _codeLabel.Text = $"Code: {_auth.CurrentPairingCode}";
+            if (_qrRect != null) _qrRect.Texture = RenderQrTexture(pairUrl);
+        }
+        else
+        {
+            if (_urlLabel != null) _urlLabel.Text = "Press Start to generate pairing URL & QR code";
+            if (_codeLabel != null) _codeLabel.Text = "Code: ------";
+            if (_qrRect != null) _qrRect.Texture = null;
+        }
+    }
+
+    private static ImageTexture? RenderQrTexture(string content)
+    {
+        try
+        {
+            bool[,] matrix = QrEncoder.Encode(content);
+            int n = matrix.GetLength(0);
+            int quiet = 4;
+            int scale = 6;
+            int side = (n + quiet * 2) * scale;
+            using Image img = Image.CreateEmpty(side, side, false, Image.Format.Rgb8);
+            img.Fill(Colors.White);
+            var dark = new Color(0.067f, 0.075f, 0.094f);
+            for (int r = 0; r < n; r++)
+            {
+                for (int c = 0; c < n; c++)
+                {
+                    if (!matrix[r, c]) continue;
+                    img.FillRect(new Rect2I((c + quiet) * scale, (r + quiet) * scale, scale, scale), dark);
+                }
+            }
+            return ImageTexture.CreateFromImage(img);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+}

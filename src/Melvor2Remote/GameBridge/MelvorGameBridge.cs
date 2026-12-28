@@ -1,0 +1,2595 @@
+using System.Text.RegularExpressions;
+using GamesByMalcs.Melvor2;
+using GamesByMalcs.Melvor2.Components.Actions;
+using GamesByMalcs.Melvor2.Components.ArtisanAction;
+using GamesByMalcs.Melvor2.Components.CategorizedCraftingAction;
+using GamesByMalcs.Melvor2.Components.Characters;
+using GamesByMalcs.Melvor2.Components.CombatAreas;
+using GamesByMalcs.Melvor2.Components.CombatFood;
+using GamesByMalcs.Melvor2.Components.Completion;
+using GamesByMalcs.Melvor2.Components.CraftingAction;
+using GamesByMalcs.Melvor2.Components.Equipment;
+using GamesByMalcs.Melvor2.Components.Experience;
+using GamesByMalcs.Melvor2.Components.Inventories;
+using GamesByMalcs.Melvor2.Components.ItemSales;
+using GamesByMalcs.Melvor2.Components.Loadouts;
+using GamesByMalcs.Melvor2.Components.MagicSpells;
+using GamesByMalcs.Melvor2.Components.MasteryGuild;
+using GamesByMalcs.Melvor2.Components.Pets;
+using GamesByMalcs.Melvor2.Components.Prayers;
+using GamesByMalcs.Melvor2.Components.Shop;
+using GamesByMalcs.Melvor2.Components.SlayerTasks;
+using GamesByMalcs.Melvor2.Components.Toolbelt;
+using GamesByMalcs.Melvor2.Conditions;
+using GamesByMalcs.Melvor2.Data;
+using GamesByMalcs.Melvor2.Data.Currencies;
+using GamesByMalcs.Melvor2.Data.Items;
+using GamesByMalcs.Melvor2.Data.Recipes;
+using GamesByMalcs.Melvor2.Data.Rewards;
+using GamesByMalcs.Melvor2.Entities;
+using GamesByMalcs.Melvor2.Entities.Agility;
+using GamesByMalcs.Melvor2.Entities.Astrology;
+using GamesByMalcs.Melvor2.Entities.Bank;
+using GamesByMalcs.Melvor2.Entities.Combat;
+using GamesByMalcs.Melvor2.Entities.CompletionLog;
+using GamesByMalcs.Melvor2.Entities.Cooking;
+using GamesByMalcs.Melvor2.Entities.Farming;
+using GamesByMalcs.Melvor2.Entities.Firemaking;
+using GamesByMalcs.Melvor2.Entities.Fishing;
+using GamesByMalcs.Melvor2.Entities.Herblore;
+using GamesByMalcs.Melvor2.Entities.Hunting;
+using GamesByMalcs.Melvor2.Entities.Layout;
+using GamesByMalcs.Melvor2.Entities.Mining;
+using GamesByMalcs.Melvor2.Entities.Quests;
+using GamesByMalcs.Melvor2.Entities.Shop;
+using GamesByMalcs.Melvor2.Entities.Slayer;
+using GamesByMalcs.Melvor2.Entities.Thieving;
+using GamesByMalcs.Melvor2.Entities.Woodcutting;
+using GamesByMalcs.Melvor2.GameMenus.Pages;
+using GamesByMalcs.Melvor2.ItemCapabilities;
+using GamesByMalcs.Melvor2.Modifiers;
+using GamesByMalcs.Melvor2.Settings;
+using Godot;
+using Melvor2Remote.Core;
+
+namespace Melvor2Remote.GameBridge;
+
+/// <summary>
+/// Live implementation of IGameBridge interacting directly with GamesByMalcs.Melvor2.dll (v0.11.9).
+/// Discovers entities by component type so it stays resilient across game updates.
+/// All game access runs on the Godot main thread via MainThreadDispatcher.
+/// </summary>
+public sealed class MelvorGameBridge : IGameBridge
+{
+    private static readonly Regex BbCodeRegex = new(@"\[/?[a-zA-Z0-9_=#""'., ]+\]", RegexOptions.Compiled);
+
+    private readonly MainThreadDispatcher _dispatcher;
+    private readonly RemoteConfig _config;
+    private readonly Func<Game?> _getGame;
+    private readonly Func<bool> _isComputingOffline;
+    private readonly Action<string> _log;
+
+    private readonly GainsTracker _gains = new();
+    private readonly AutoEatController _autoEat = new();
+    private readonly IconCache _icons = new();
+
+    private Game? _boundGame;
+    private BankEntity? _bank;
+    private CombatEntity? _combat;
+    private FarmingEntity? _farming;
+    private ShopEntity? _shop;
+    private QuestsEntity? _quests;
+    private CompletionLogEntity? _completion;
+    private SlayerEntity? _slayer;
+    private readonly List<GameEntity> _skillEntities = new();
+    private readonly Dictionary<string, PageNavigationOption> _skillNavOptions = new(StringComparer.Ordinal);
+
+    private Dictionary<string, List<ItemClassification>>? _itemClassIndex;
+    private string _cachedIndexLocale = "";
+    private ulong _lastAutoEatTickMs;
+    private int _lastKnownEnemyMaxHit;
+    private double _lastKnownEnemyCritChance;
+    private double _lastKnownEnemyCritMultiplier = 1.0;
+
+    public MelvorGameBridge(
+        MainThreadDispatcher dispatcher,
+        RemoteConfig config,
+        Func<Game?> getGame,
+        Func<bool> isComputingOffline,
+        Action<string> log)
+    {
+        _dispatcher = dispatcher;
+        _config = config;
+        _getGame = getGame;
+        _isComputingOffline = isComputingOffline;
+        _log = log;
+    }
+
+    public void OnMainThreadFrame()
+    {
+        _dispatcher.Drain();
+
+        if (_isComputingOffline()) return;
+
+        Game? game = _getGame();
+        if (game is not { IsSaveLoaded: true })
+        {
+            if (_boundGame != null)
+            {
+                _autoEat.Restore(_boundGame);
+                _boundGame = null;
+                ClearEntityCache();
+            }
+            return;
+        }
+
+        if (!ReferenceEquals(game, _boundGame))
+        {
+            if (_boundGame != null) _autoEat.Restore(_boundGame);
+            BindGame(game);
+        }
+
+        // Run auto-eat controller ~10 times per second while fighting.
+        ulong nowMs = Time.GetTicksMsec();
+        if (nowMs - _lastAutoEatTickMs >= 100)
+        {
+            _lastAutoEatTickMs = nowMs;
+            TickAutoEat(game);
+        }
+    }
+
+    public void Shutdown()
+    {
+        if (_boundGame != null)
+        {
+            _autoEat.Restore(_boundGame);
+            _boundGame = null;
+        }
+        ClearEntityCache();
+    }
+
+    private void ClearEntityCache()
+    {
+        if (_bank != null)
+        {
+            try { _bank.Inventory.ItemQuantityChanged -= OnBankItemQuantityChanged; } catch { }
+        }
+        if (_combat != null)
+        {
+            try { _combat.Player.Health.Damaged -= OnPlayerDamaged; } catch { }
+        }
+
+        _bank = null;
+        _combat = null;
+        _farming = null;
+        _shop = null;
+        _quests = null;
+        _completion = null;
+        _slayer = null;
+        _skillEntities.Clear();
+        _skillNavOptions.Clear();
+        _itemClassIndex = null;
+    }
+
+    private void BindGame(Game game)
+    {
+        ClearEntityCache();
+        _boundGame = game;
+        _gains.Reset();
+
+        try
+        {
+            var navOrder = new Dictionary<string, int>(StringComparer.Ordinal);
+            if (game.Layout?.Sidebar?.Options != null)
+            {
+                int idx = 0;
+                foreach (var opt in game.Layout.Sidebar.Options)
+                {
+                    if (opt.Entity == null) continue;
+                    _skillNavOptions[opt.Entity.Id] = opt;
+                    navOrder.TryAdd(opt.Entity.Id, idx++);
+                }
+            }
+
+            foreach (var entity in game.Entities.GetAllObjects())
+            {
+                switch (entity)
+                {
+                    case BankEntity b: _bank = b; break;
+                    case CombatEntity c: _combat = c; break;
+                    case FarmingEntity f: _farming = f; break;
+                    case ShopEntity s: _shop = s; break;
+                    case QuestsEntity q: _quests = q; break;
+                    case CompletionLogEntity cl: _completion = cl; break;
+                    case SlayerEntity sl: _slayer = sl; break;
+                }
+
+                if (HasActiveSkillAction(entity) || entity is FarmingEntity)
+                    _skillEntities.Add(entity);
+            }
+
+            if (navOrder.Count > 0)
+            {
+                _skillEntities.Sort((a, b) =>
+                {
+                    int oa = navOrder.TryGetValue(a.Id, out int va) ? va : int.MaxValue;
+                    int ob = navOrder.TryGetValue(b.Id, out int vb) ? vb : int.MaxValue;
+                    return oa.CompareTo(ob);
+                });
+            }
+
+            if (_bank != null)
+                _bank.Inventory.ItemQuantityChanged += OnBankItemQuantityChanged;
+            if (_combat != null)
+                _combat.Player.Health.Damaged += OnPlayerDamaged;
+        }
+        catch (Exception ex)
+        {
+            _log($"Error binding game entities: {ex.Message}");
+        }
+    }
+
+    private void OnPlayerDamaged(object? sender, HealthDamagedEventArgs e)
+    {
+        if (_isComputingOffline() || _boundGame == null) return;
+        TickAutoEat(_boundGame);
+    }
+
+    private void OnBankItemQuantityChanged(object? sender, ItemQuantityChangedEventArgs e)
+    {
+        try
+        {
+            if (e.Item == null || e.QuantityChange == 0) return;
+            string? iconUrl = _icons.Register("item_" + e.Item.Id, e.Item.Icon);
+            _gains.RecordDelta(e.Item.Id, SafePlural(e.Item.DisplayName, 1), iconUrl, e.QuantityChange);
+        }
+        catch
+        {
+            // Event can fire during offline progress background thread: never throw or touch UI.
+        }
+    }
+
+    private void TickAutoEat(Game game)
+    {
+        if (_combat == null) return;
+        try
+        {
+            bool fighting = _combat.Action.IsStarted && _combat.Areas.CurrentArea != null;
+            var cfg = _config.Snapshot();
+            AutoEatMode mode = ParseEatMode(cfg.AutoEatMode);
+            if (!fighting || mode == AutoEatMode.Default)
+            {
+                _autoEat.Restore(game);
+                return;
+            }
+
+            ReadEnemyDamageProfile(_combat, out int maxHit, out double critChance, out double critMult);
+            _lastKnownEnemyMaxHit = maxHit;
+            _lastKnownEnemyCritChance = critChance;
+            _lastKnownEnemyCritMultiplier = critMult;
+
+            int foodHeal = 0;
+            if (_combat.Food.SelectedFood != null)
+            {
+                var fs = _combat.Food.CreateStats(_combat.Food.SelectedFood);
+                try { foodHeal = fs.Healing.Value; }
+                finally { fs.Destroy(); }
+            }
+
+            _autoEat.Tick(
+                game,
+                _combat,
+                mode,
+                cfg.CustomAutoEatPercent,
+                maxHit,
+                critChance,
+                critMult,
+                foodHeal,
+                GetLocale(),
+                fighting);
+        }
+        catch (Exception ex)
+        {
+            _log($"AutoEat tick skipped: {ex.Message}");
+        }
+    }
+
+    public RemoteSnapshot GetSnapshot(int gainsWindowMinutes)
+    {
+        return _dispatcher.Invoke(() =>
+        {
+            string locale = GetLocale();
+            bool zh = IsChinese(locale);
+
+            if (_isComputingOffline())
+            {
+                return new RemoteSnapshot
+                {
+                    HasActiveCharacter = false,
+                    IsComputingOffline = true,
+                    Locale = locale,
+                    ServerTimeMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+                };
+            }
+
+            Game? game = _getGame();
+            if (game is not { IsSaveLoaded: true } || !ReferenceEquals(game, _boundGame))
+            {
+                return new RemoteSnapshot
+                {
+                    HasActiveCharacter = false,
+                    IsComputingOffline = false,
+                    Locale = locale,
+                    ServerTimeMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+                };
+            }
+
+            var snap = new RemoteSnapshot
+            {
+                HasActiveCharacter = true,
+                IsComputingOffline = false,
+                Locale = locale,
+                CharacterName = game.CharacterName ?? "",
+                ServerTimeMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                BankSummary = BuildBankSummary(),
+                FarmingSummary = BuildFarmingSummary(),
+                Gains = _gains.BuildSnapshot(gainsWindowMinutes)
+            };
+
+            BuildActiveActivities(game, snap.ActiveActivities);
+            snap.Combat = BuildCombatSnapshot(game, zh);
+            BuildAlerts(snap, zh);
+            return snap;
+        });
+    }
+
+    public SkillsSnapshotDto GetSkillsSnapshot()
+    {
+        return _dispatcher.Invoke(() =>
+        {
+            var result = new SkillsSnapshotDto();
+            Game? game = _getGame();
+            if (game is not { IsSaveLoaded: true } || _isComputingOffline()) return result;
+            bool zh = IsChinese(GetLocale());
+
+            foreach (var entity in _skillEntities)
+            {
+                if (!IsSkillDisplayed(entity)) continue;
+                if (entity is FarmingEntity)
+                {
+                    result.Skills.Add(BuildFarmingSkillEntry(entity, zh));
+                    continue;
+                }
+
+                var entry = BuildSkillListEntry(game, entity, zh);
+                if (entry != null) result.Skills.Add(entry);
+            }
+
+            result.Farming = BuildFarmingDetail(zh);
+            return result;
+        });
+    }
+
+    public BankSnapshotDto GetBankSnapshot()
+    {
+        return _dispatcher.Invoke(() =>
+        {
+            var result = new BankSnapshotDto { Summary = BuildBankSummary() };
+            if (_bank == null || _isComputingOffline()) return result;
+            string locale = GetLocale();
+            bool zh = IsChinese(locale);
+
+            EnsureRecipeClassIndex(locale, zh);
+
+            string gpName = zh ? "金幣" : "GP";
+            var owned = new List<BankItemDto>();
+            foreach (var stack in _bank.Inventory.Stacks)
+            {
+                if (stack.Quantity <= 0 || stack.Item == null) continue;
+                var stats = _bank.ItemSales.GetItemStats(stack.Item);
+                long unitPrice = 0;
+                try { unitPrice = stats.PricePerItem.Value; }
+                finally { stats.Destroy(); }
+
+                owned.Add(new BankItemDto
+                {
+                    ItemId = stack.Item.Id,
+                    Name = SafePlural(stack.Item.DisplayName, stack.Quantity),
+                    IconUrl = _icons.Register("item_" + stack.Item.Id, stack.Item.Icon),
+                    Quantity = stack.Quantity,
+                    UnitSellPrice = unitPrice,
+                    SellCurrencyName = gpName,
+                    IsLocked = stack.IsLocked,
+                    CanSell = !stack.IsLocked && unitPrice > 0
+                });
+            }
+
+            result.AllItems = owned;
+            var tabIcons = new Dictionary<string, string?>(StringComparer.Ordinal);
+            foreach (var s in _skillEntities)
+                tabIcons[s.Id] = _icons.Register("entity_" + s.Id, s.Icon);
+            if (_combat != null)
+                tabIcons[RecipeClassifier.CombatTabId] = _icons.Register("entity_" + _combat.Id, _combat.Icon);
+
+            result.Tabs = RecipeClassifier.BuildDynamicTabs(owned, _itemClassIndex!, tabIcons, zh);
+            return result;
+        });
+    }
+
+    public ShopSnapshotDto GetShopSnapshot()
+    {
+        return _dispatcher.Invoke(() =>
+        {
+            var result = new ShopSnapshotDto();
+            if (_shop == null || _bank == null || _isComputingOffline()) return result;
+            result.Gold = GetCurrencyQuantity("GoldPieces");
+            result.SlayerCoins = GetCurrencyQuantity("SlayerCoins");
+
+            var shop = _shop.Shop;
+            var orderedCats = shop.GetOrderedCategories(ShopCategoryOrder.Default);
+            foreach (var cat in orderedCats)
+            {
+                bool catDisplayed = AreConditionsMet(cat.DisplayRequirements);
+                if (!catDisplayed) continue;
+                bool catUnlocked = AreConditionsMet(cat.Requirements);
+
+                var catDto = new ShopCategoryDto
+                {
+                    Id = cat.Id,
+                    Name = cat.DisplayName?.Text ?? cat.LocalId,
+                    IconUrl = _icons.Register("shopcat_" + cat.Id, cat.Icon),
+                    IsLocked = !catUnlocked,
+                    UnlockConditions = catUnlocked ? new() : ExtractConditions(cat.Requirements)
+                };
+
+                if (shop.PurchasesByCategory.TryGetValue(cat, out var purchases))
+                {
+                    foreach (var p in purchases)
+                    {
+                        if (!AreConditionsMet(p.DisplayRequirements)) continue;
+                        bool pUnlocked = catUnlocked && AreConditionsMet(p.Requirements);
+                        int bought = shop.GetUpgradesPurchased(p);
+                        bool isPurchased = shop.IsPurchased(p);
+                        int maxAff = pUnlocked && !isPurchased ? shop.CapPurchaseQuantity(p, 999999) : 0;
+
+                        var pDto = new ShopPurchaseDto
+                        {
+                            Id = p.Id,
+                            Name = p.DisplayName?.Text ?? p.LocalId,
+                            Description = StripBbCode(p.Description?.Text ?? ""),
+                            IconUrl = _icons.Register("shop_" + p.Id, p.Icon),
+                            IsUpgrade = p.IsUpgrade,
+                            IsPurchased = isPurchased,
+                            BuyLimit = p.DefaultBuyLimit,
+                            PurchasedCount = bought,
+                            MaxAffordable = Math.Max(0, maxAff),
+                            IsLocked = !pUnlocked,
+                            UnlockConditions = pUnlocked ? new() : (!catUnlocked ? catDto.UnlockConditions : ExtractConditions(p.Requirements)),
+                            UnitCosts = ExtractCosts(p.Costs)
+                        };
+                        catDto.Purchases.Add(pDto);
+                    }
+                }
+
+                if (catDto.Purchases.Count > 0 || catDto.IsLocked)
+                    result.Categories.Add(catDto);
+            }
+
+            return result;
+        });
+    }
+
+    public QuestsSnapshotDto GetQuestsSnapshot()
+    {
+        return _dispatcher.Invoke(() =>
+        {
+            var result = new QuestsSnapshotDto();
+            if (_quests == null || _isComputingOffline()) return result;
+
+            foreach (var q in _quests.Quests.ActiveQuests.Values)
+            {
+                bool displayed = AreConditionsMet(q.DisplayRequirements);
+                if (!displayed) continue;
+
+                var dto = new QuestEntryDto
+                {
+                    Id = q.Data.Id,
+                    Name = q.DisplayName?.Text ?? q.Data.LocalId,
+                    Description = StripBbCode(q.Description?.Text ?? ""),
+                    ProgressPercent = Math.Round(q.ProgressPercent * 100.0, 1),
+                    RewardTexts = ExtractRewards(q.Rewards)
+                };
+
+                if (q.State == QuestState.Claimed)
+                {
+                    dto.State = "completed";
+                    result.Completed.Add(dto);
+                }
+                else if (q.State == QuestState.Completed)
+                {
+                    dto.State = "claimable";
+                    result.Claimable.Add(dto);
+                }
+                else if (q.State == QuestState.InProgress)
+                {
+                    dto.State = "in_progress";
+                    foreach (var step in q.ActiveSteps)
+                    {
+                        if (step.State != QuestStepState.Active) continue;
+                        foreach (var task in step.ActiveTasks)
+                        {
+                            if (!task.TaskVisible) continue;
+                            var costs = task.Costs != null ? ExtractCosts(task.Costs) : new List<IngredientCostDto>();
+                            dto.ActiveTasks.Add(new QuestTaskDto
+                            {
+                                Id = task.Id,
+                                Description = StripBbCode(step.Description?.Text ?? q.DisplayName?.Text ?? ""),
+                                IsComplete = task.State == QuestStepState.Complete,
+                                NeedsConfirmation = task.ConditionGoals != null && task.ConditionGoals.Conditions.Count > 0 && !task.ConditionGoalsConfirmed && task.ConditionGoals.AreMet,
+                                HasDeliveryCosts = costs.Count > 0 && !task.CostsMet,
+                                CostsMet = costs.Count == 0 || costs.All(c => !c.Insufficient),
+                                DeliveryCosts = costs
+                            });
+                        }
+                    }
+                    result.InProgress.Add(dto);
+                }
+                else if (q.IsUnlocked)
+                {
+                    dto.State = "available";
+                    result.Available.Add(dto);
+                }
+                else
+                {
+                    dto.State = "locked";
+                    dto.UnlockConditions = ExtractConditions(q.Requirements);
+                    result.Locked.Add(dto);
+                }
+            }
+
+            return result;
+        });
+    }
+
+    public CompletionSnapshotDto GetCompletionSnapshot()
+    {
+        return _dispatcher.Invoke(() =>
+        {
+            var result = new CompletionSnapshotDto();
+            if (_completion == null || _isComputingOffline()) return result;
+            bool zh = IsChinese(GetLocale());
+
+            var comp = _completion.Completion;
+            result.TotalPercent = Math.Round(comp.TotalProgressBaseGame * 100.0, 2);
+
+            // 1. Skills
+            var sc = comp.SkillCompletion;
+            var skillCat = new CompletionCategoryDto
+            {
+                Id = "skills",
+                Name = zh ? "技能" : "Skills",
+                Percent = Math.Round(sc.Progress.GetPercent("MelvorBase") * 100.0, 2),
+                HasDetails = true
+            };
+            foreach (var le in sc.CompletionLeveledEntities)
+            {
+                bool done = le.Experience.Level >= le.Experience.LevelCap;
+                skillCat.Entries.Add(new CompletionEntryDto
+                {
+                    Id = le.Id,
+                    Name = le.DisplayName?.Text ?? le.Id,
+                    IconUrl = _icons.Register("entity_" + le.Id, le.Icon),
+                    IsComplete = done,
+                    ValueText = $"Lv.{le.Experience.Level}/{le.Experience.LevelCap}",
+                    Percent = le.Experience.LevelCap > 0 ? Math.Round((double)le.Experience.Level / le.Experience.LevelCap * 100.0, 1) : 0
+                });
+            }
+            skillCat.Current = skillCat.Entries.Count(e => e.IsComplete);
+            skillCat.Maximum = skillCat.Entries.Count;
+            result.Categories.Add(skillCat);
+
+            // 2. Mastery Guild
+            var mc = comp.MasteryGuildCompletion;
+            var masteryCat = new CompletionCategoryDto
+            {
+                Id = "mastery",
+                Name = zh ? "精通公會" : "Mastery Guild",
+                Percent = Math.Round(mc.Progress.GetPercent("MelvorBase") * 100.0, 2),
+                HasDetails = true
+            };
+            foreach (var me in mc.MasteryGuildEntities)
+            {
+                var mg = me.MasteryGuild;
+                int done = mg.ActiveTasks.Values.Count(t => t.IsComplete);
+                int total = mg.ActiveTasks.Count;
+                masteryCat.Entries.Add(new CompletionEntryDto
+                {
+                    Id = me.Id,
+                    Name = me.DisplayName?.Text ?? me.Id,
+                    IconUrl = _icons.Register("entity_" + me.Id, me.Icon),
+                    IsComplete = total > 0 && done >= total,
+                    ValueText = $"{done}/{total}",
+                    Percent = total > 0 ? Math.Round((double)done / total * 100.0, 1) : 0
+                });
+            }
+            masteryCat.Current = masteryCat.Entries.Count(e => e.IsComplete);
+            masteryCat.Maximum = masteryCat.Entries.Count;
+            result.Categories.Add(masteryCat);
+
+            // 3. Monsters (undefeated first!)
+            var ec = comp.EnemyCompletion;
+            var enemyCat = new CompletionCategoryDto
+            {
+                Id = "enemies",
+                Name = zh ? "怪物" : "Monsters",
+                Percent = Math.Round(ec.Progress.GetPercent("MelvorBase") * 100.0, 2),
+                HasDetails = true
+            };
+            var enemyEntries = ec.EnemyDisplayOrder.Select(en =>
+            {
+                bool done = ec.IsEnemyComplete(en);
+                return new CompletionEntryDto
+                {
+                    Id = en.Id,
+                    Name = en.DisplayName?.Text ?? en.LocalId,
+                    IconUrl = _icons.Register("enemy_" + en.Id, en.Sprite),
+                    IsComplete = done,
+                    ValueText = done ? (zh ? "已擊敗" : "Defeated") : (zh ? "未擊敗" : "Undefeated"),
+                    Percent = done ? 100 : 0
+                };
+            }).OrderBy(x => x.IsComplete).ToList();
+            enemyCat.Entries = enemyEntries;
+            enemyCat.Current = enemyEntries.Count(x => x.IsComplete);
+            enemyCat.Maximum = enemyEntries.Count;
+            result.Categories.Add(enemyCat);
+
+            // 4. Pets (unobtained displayed as "?")
+            var pc = comp.PetsCompletion;
+            var petCat = new CompletionCategoryDto
+            {
+                Id = "pets",
+                Name = zh ? "寵物" : "Pets",
+                Percent = Math.Round(pc.Progress.GetPercent("MelvorBase") * 100.0, 2),
+                HasDetails = true
+            };
+            foreach (var pe in pc.PetEntities)
+            {
+                foreach (var ap in pe.Pets.ActivePets.Values)
+                {
+                    bool unlocked = ap.IsUnlocked;
+                    petCat.Entries.Add(new CompletionEntryDto
+                    {
+                        Id = ap.Pet.Id,
+                        Name = unlocked ? (ap.Pet.DisplayName?.Text ?? ap.Pet.LocalId) : "?",
+                        IconUrl = unlocked ? _icons.Register("pet_" + ap.Pet.Id, ap.Pet.Icon) : null,
+                        IsComplete = unlocked,
+                        IsUnknown = !unlocked,
+                        ValueText = unlocked ? (zh ? "已獲得" : "Unlocked") : "?",
+                        Percent = unlocked ? 100 : 0
+                    });
+                }
+            }
+            petCat.Current = petCat.Entries.Count(x => x.IsComplete);
+            petCat.Maximum = petCat.Entries.Count;
+            result.Categories.Add(petCat);
+
+            // 5. Items (progress bar & count only — no huge item dump)
+            var ic = comp.ItemCompletion;
+            int foundCount = ic.ItemDisplayOrder.Count(ic.IsItemFound);
+            result.Categories.Add(new CompletionCategoryDto
+            {
+                Id = "items",
+                Name = zh ? "物品" : "Items",
+                Current = foundCount,
+                Maximum = ic.ItemDisplayOrder.Count,
+                Percent = Math.Round(ic.Progress.GetPercent("MelvorBase") * 100.0, 2),
+                HasDetails = false
+            });
+
+            // 6. Quests
+            var qc = comp.QuestsCompletion;
+            int qDone = qc.Quests.ActiveQuests.Values.Count(qc.IsQuestComplete);
+            int qTotal = qc.Quests.ActiveQuests.Count;
+            result.Categories.Add(new CompletionCategoryDto
+            {
+                Id = "quests",
+                Name = zh ? "任務" : "Quests",
+                Current = qDone,
+                Maximum = qTotal,
+                Percent = Math.Round(qc.Progress.GetPercent("MelvorBase") * 100.0, 2),
+                HasDetails = false
+            });
+
+            return result;
+        });
+    }
+
+    public GearSlotDetailDto GetGearSlotDetail(string slotId)
+    {
+        return _dispatcher.Invoke(() =>
+        {
+            var dto = new GearSlotDetailDto { SlotId = slotId };
+            if (_combat == null || _bank == null || _isComputingOffline()) return dto;
+
+            ActiveEquipmentSlot? targetSlot = FindEquipmentSlot(_combat.Equipment, slotId);
+            if (targetSlot == null) return dto;
+
+            dto.SlotName = targetSlot.Slot.DisplayName?.Text ?? targetSlot.Slot.LocalId;
+            EquipmentItem? currentEquip = targetSlot.Equipped;
+            if (!targetSlot.IsEmpty && currentEquip != null)
+            {
+                dto.Equipped = BuildGearCandidate(currentEquip.Item, currentEquip.Equipment, targetSlot.Quantity, true, null);
+            }
+
+            foreach (var stack in _bank.Inventory.Stacks)
+            {
+                if (stack.Quantity <= 0 || stack.Item == null) continue;
+                if (!stack.Item.Capabilities.TryGet<EquipmentCapability>(out var eqCap) || eqCap == null) continue;
+                if (eqCap.OccupiesSlots == null || !eqCap.OccupiesSlots.Contains(targetSlot.Slot)) continue;
+
+                dto.Candidates.Add(BuildGearCandidate(stack.Item, eqCap, stack.Quantity, false, currentEquip?.Equipment));
+            }
+
+            return dto;
+        });
+    }
+
+    public CommandResult ExecuteCommand(CommandRequest req)
+    {
+        return _dispatcher.Invoke(() =>
+        {
+            if (_isComputingOffline())
+                return CommandResult.Fail("Game is computing offline progress.");
+
+            Game? game = _getGame();
+            if (game is not { IsSaveLoaded: true } || !ReferenceEquals(game, _boundGame))
+                return CommandResult.Fail("No active character loaded.");
+
+            if (!string.IsNullOrEmpty(req.CharacterName) &&
+                !string.Equals(req.CharacterName, game.CharacterName, StringComparison.Ordinal))
+            {
+                return CommandResult.Fail("Character mismatch.");
+            }
+
+            try
+            {
+                return req.Action switch
+                {
+                    "stop" => CmdStop(game),
+                    "eat_once" => CmdEatOnce(),
+                    "eat_mode" => CmdEatMode(req),
+                    "select_food" => CmdSelectFood(game, req.ItemId),
+                    "select_stance" => CmdSelectStance(req.StanceId),
+                    "start_fight" => CmdStartFight(req.AreaId, req.EnemyId, req.DungeonId),
+                    "start_skill" => CmdStartSkill(req.SkillId, req.CategoryId, req.RecipeId),
+                    "equip_item" => CmdEquipItem(game, req.SlotId, req.ItemId),
+                    "unequip_item" => CmdUnequipItem(game, req.ItemId),
+                    "swap_loadout" => CmdSwapLoadout(req.LoadoutId),
+                    "toggle_buff" => CmdToggleBuff(req.BuffType, req.BuffId),
+                    "slayer_action" => CmdSlayerAction(req.MasterId, req.BuffType),
+                    "farm_harvest_all" => CmdFarmHarvestAll(),
+                    "farm_harvest" => CmdFarmPlotAction(req.PlotId, "harvest"),
+                    "farm_water" => CmdFarmPlotAction(req.PlotId, "water"),
+                    "farm_buy" => CmdFarmPlotAction(req.PlotId, "buy"),
+                    "farm_plant" => CmdFarmPlant(req.PlotId, req.RecipeId, req.CompostId),
+                    "sell_item" => CmdSellItem(game, req.ItemId, req.Quantity),
+                    "buy_shop" => CmdBuyShop(req.PurchaseId, req.Quantity),
+                    "quest_accept" => CmdQuestAccept(req.QuestId),
+                    "quest_claim" => CmdQuestClaim(req.QuestId),
+                    "quest_deliver" => CmdQuestDeliver(req.QuestId, req.TaskId),
+                    "quest_confirm" => CmdQuestConfirm(req.QuestId, req.TaskId),
+                    "gains_window" => CmdGainsWindow(req.WindowMinutes),
+                    "gains_reset" => CmdGainsReset(),
+                    _ => CommandResult.Fail($"Unknown action: {req.Action}")
+                };
+            }
+            catch (Exception ex)
+            {
+                _log($"Command '{req.Action}' failed: {ex.Message}");
+                return CommandResult.Fail(ex.Message);
+            }
+        });
+    }
+
+    public (byte[] Bytes, string ContentType, string ETag)? GetIcon(string iconKey)
+    {
+        var cached = _icons.GetCached(iconKey);
+        if (cached != null) return cached;
+
+        bool ok = _dispatcher.Invoke(() =>
+        {
+            if (_isComputingOffline()) return false;
+            return _icons.TryMaterializeOnMainThread(iconKey);
+        });
+        return ok ? _icons.GetCached(iconKey) : null;
+    }
+
+    // ---- Command implementations ----
+
+    private CommandResult CmdStop(Game game)
+    {
+        game.ActionManager.TryStopActive(false);
+        _autoEat.Restore(game);
+        return CommandResult.Success("Stopped.");
+    }
+
+    private CommandResult CmdEatOnce()
+    {
+        if (_combat?.Food.SelectedFood == null) return CommandResult.Fail("No food equipped.");
+        _combat.Food.ManualEat();
+        return CommandResult.Success("Ate 1 food.");
+    }
+
+    private CommandResult CmdEatMode(CommandRequest req)
+    {
+        string mode = (req.EatMode ?? "default").ToLowerInvariant();
+        if (mode is not ("default" or "optimal" or "custom"))
+            return CommandResult.Fail("Invalid eat mode.");
+        _config.Update(c =>
+        {
+            c.AutoEatMode = mode;
+            if (req.CustomPercent is >= 5 and <= 95) c.CustomAutoEatPercent = req.CustomPercent;
+        });
+        if (mode == "default" && _boundGame != null) _autoEat.Restore(_boundGame);
+        return CommandResult.Success($"Eat mode set to {mode}.");
+    }
+
+    private CommandResult CmdSelectFood(Game game, string? itemId)
+    {
+        if (_combat == null || string.IsNullOrEmpty(itemId)) return CommandResult.Fail("Invalid food.");
+        if (!game.Data.GetDataRegistryOutput<Item>().TryGetObjectById(itemId, out var item) || item == null)
+            return CommandResult.Fail("Food item not found.");
+        _combat.Food.SelectFood(item);
+        return CommandResult.Success($"Selected {SafePlural(item.DisplayName, 1)}.");
+    }
+
+    private CommandResult CmdSelectStance(string? stanceId)
+    {
+        if (_combat == null || string.IsNullOrEmpty(stanceId)) return CommandResult.Fail("Invalid stance.");
+        var weaponType = _combat.Equipment.CurrentWeapon?.Weapon?.Type;
+        if (weaponType == null) return CommandResult.Fail("No weapon type available.");
+        var stance = weaponType.Stances.FirstOrDefault(s => s.Id == stanceId);
+        if (stance == null) return CommandResult.Fail("Stance not available for current weapon.");
+        _combat.Player.SetSelectedStance(weaponType, stance);
+        return CommandResult.Success($"Stance: {stance.DisplayName?.Text}");
+    }
+
+    private CommandResult CmdStartFight(string? areaId, string? enemyId, string? dungeonId)
+    {
+        if (_combat == null) return CommandResult.Fail("Combat unavailable.");
+        if (!string.IsNullOrEmpty(dungeonId))
+        {
+            var area = _combat.Areas.ActiveAreas.Values.FirstOrDefault(a => a.Area is Dungeon && a.Area.Id == dungeonId);
+            if (area?.Area is not Dungeon d) return CommandResult.Fail("Dungeon not found.");
+            if (!AreConditionsMet(d.UnlockRequirements)) return CommandResult.Fail("Dungeon is locked.");
+            _combat.Areas.SelectDungeon(d);
+            return CommandResult.Success($"Entered {d.DisplayName?.Text}.");
+        }
+
+        if (string.IsNullOrEmpty(areaId) || string.IsNullOrEmpty(enemyId))
+            return CommandResult.Fail("Missing area or enemy.");
+        var activeArea = _combat.Areas.ActiveAreas.Values.FirstOrDefault(a => a.Area.Id == areaId);
+        if (activeArea?.Area is not CombatArea ca) return CommandResult.Fail("Area not found.");
+        if (!AreConditionsMet(ca.UnlockRequirements)) return CommandResult.Fail("Area is locked.");
+        var enemy = ca.Enemies.FirstOrDefault(e => e.Id == enemyId);
+        if (enemy == null) return CommandResult.Fail("Enemy not found.");
+        if (!AreConditionsMet(enemy.Requirements)) return CommandResult.Fail("Enemy is locked.");
+
+        if (_combat.Action.IsStarted && _combat.Areas.CurrentArea?.Area == ca && _combat.Areas.SelectedEnemy == enemy)
+            return CommandResult.Success("Already fighting this enemy.");
+
+        _combat.Areas.SelectEnemy(ca, enemy);
+        return CommandResult.Success($"Fighting {enemy.DisplayName?.Text}.");
+    }
+
+    private CommandResult CmdStartSkill(string? skillId, string? categoryId, string? recipeId)
+    {
+        if (string.IsNullOrEmpty(skillId) || string.IsNullOrEmpty(recipeId))
+            return CommandResult.Fail("Missing skill or recipe.");
+
+        var entity = _skillEntities.FirstOrDefault(e => e.Id == skillId);
+        if (entity == null) return CommandResult.Fail("Skill not found.");
+        if (!IsSkillUnlocked(entity)) return CommandResult.Fail("Skill is locked.");
+
+        foreach (var comp in entity.Components.Values)
+        {
+            switch (comp)
+            {
+                case WoodcuttingActionComponent wc:
+                {
+                    var tree = wc.Trees.Values.FirstOrDefault(t => t.Recipe.Id == recipeId);
+                    if (tree == null) return CommandResult.Fail("Tree not found.");
+                    if (!AreConditionsMet(tree.Recipe.Requirements)) return CommandResult.Fail("Tree is locked.");
+                    if (!wc.IsStarted || wc.CuttingTree != tree) wc.SelectTree(tree);
+                    return CommandResult.Success($"Cutting {tree.Recipe.DisplayName?.Text}.");
+                }
+                case MiningActionComponent mn:
+                {
+                    var rock = mn.Rocks.Values.FirstOrDefault(r => r.Recipe.Id == recipeId);
+                    if (rock == null) return CommandResult.Fail("Rock not found.");
+                    if (!AreConditionsMet(rock.Recipe.Requirements)) return CommandResult.Fail("Rock is locked.");
+                    if (!mn.IsStarted || mn.CurrentRock != rock) mn.SelectRock(rock);
+                    return CommandResult.Success($"Mining {rock.Recipe.DisplayName?.Text}.");
+                }
+                case FishingActionComponent fi:
+                {
+                    var rec = fi.Recipes.Values.FirstOrDefault(r => r.Recipe.Id == recipeId);
+                    if (rec == null) return CommandResult.Fail("Fishing spot not found.");
+                    if (!AreConditionsMet(rec.Recipe.Requirements)) return CommandResult.Fail("Fishing recipe is locked.");
+                    if (fi.CurrentLocation != rec.ActiveLocation) fi.SetCurrentLocation(rec.ActiveLocation);
+                    if (!fi.IsStarted || fi.CurrentRecipe != rec) fi.SelectRecipe(rec);
+                    return CommandResult.Success($"Fishing {rec.Recipe.DisplayName?.Text}.");
+                }
+                case ArtisanActionComponent art:
+                    return StartCategorizedRecipe(art, recipeId, art.ActiveRecipes.Values);
+                case CookingActionComponent ck:
+                    return StartCategorizedRecipe(ck, recipeId, ck.ActiveRecipes.Values);
+                case FiremakingActionComponent fm:
+                    return StartCategorizedRecipe(fm, recipeId, fm.ActiveRecipes.Values);
+                case HerbloreActionComponent hb:
+                    return StartCategorizedRecipe(hb, recipeId, hb.ActiveRecipes.Values);
+                case ThievingActionComponent th:
+                {
+                    var rec = th.ActiveRecipes.Values.FirstOrDefault(r => r.Recipe.Id == recipeId);
+                    if (rec == null) return CommandResult.Fail("Target not found.");
+                    if (!AreConditionsMet(rec.Recipe.Requirements) || !AreConditionsMet(rec.Recipe.AccessRequirements))
+                        return CommandResult.Fail("Thieving target is locked.");
+                    if (!th.IsStarted || th.CurrentRecipe != rec) th.TryStartActiveRecipe(rec);
+                    return CommandResult.Success($"Thieving {rec.Recipe.DisplayName?.Text}.");
+                }
+                case AgilityActionComponent ag:
+                {
+                    var course = ag.Courses.Values.FirstOrDefault(c => c.Course.Id == recipeId);
+                    if (course == null) return CommandResult.Fail("Course not found.");
+                    if (!AreConditionsMet(course.Course.Requirements)) return CommandResult.Fail("Course is locked.");
+                    if (!ag.IsStarted || ag.CurrentCourse != course) ag.SelectCourse(course);
+                    return CommandResult.Success($"Running {course.Course.DisplayName?.Text}.");
+                }
+                case AstrologyActionComponent ast:
+                {
+                    var c = ast.ActiveConstellations.Values.FirstOrDefault(x => x.Constellation.Id == recipeId);
+                    if (c == null) return CommandResult.Fail("Constellation not found.");
+                    if (!AstrologyActionComponent.AreConstellationRequirementsMet(c)) return CommandResult.Fail("Constellation is locked.");
+                    if (!ast.IsStarted || ast.StudiedConstellation != c) ast.StudyConstellation(c);
+                    return CommandResult.Success($"Studying {c.Constellation.DisplayName?.Text}.");
+                }
+                case HuntingActionComponent hu:
+                {
+                    var animal = hu.Animals.Values.FirstOrDefault(a => a.Animal.Id == recipeId);
+                    if (animal == null) return CommandResult.Fail("Animal not found.");
+                    if (!HuntingActionComponent.AreAnimalRequirementsMet(animal)) return CommandResult.Fail("Animal is locked.");
+                    var loc = hu.Locations.Values.FirstOrDefault(l => l.Location == animal.Animal.Location);
+                    if (loc != null) hu.SelectLocation(loc);
+                    hu.SelectAnimal(animal);
+                    hu.StartTracking();
+                    return CommandResult.Success($"Hunting {animal.Animal.DisplayName?.Text}.");
+                }
+            }
+        }
+
+        return CommandResult.Fail("Unsupported skill action type.");
+    }
+
+    private CommandResult StartCategorizedRecipe<TCat, TActCat, TRec, TActRec>(
+        CategorizedCraftingActionComponent<TCat, TActCat, TRec, TActRec> comp,
+        string recipeId,
+        IEnumerable<TActRec> allRecipes)
+        where TCat : RecipeCategory, INamespacedDataClass<TCat>
+        where TActCat : ActiveRecipeCategory<TCat, TActRec>
+        where TRec : class, ICategorizedRecipe<TCat>, INamespacedDataClass<TRec>
+        where TActRec : class, IActiveCategorizedRecipe
+    {
+        var match = allRecipes.FirstOrDefault(r => (r.Recipe as INamespacedObject)?.Id == recipeId);
+        if (match == null) return CommandResult.Fail("Recipe not found.");
+        if (!AreConditionsMet(match.Category?.Requirements)) return CommandResult.Fail("Category is locked.");
+        if (!AreConditionsMet(match.Recipe.Requirements)) return CommandResult.Fail("Recipe is locked.");
+        if (comp.SelectedRecipe != match) comp.SelectRecipe(match);
+        if (!comp.IsStarted || comp.CreatingRecipe != match) comp.TryStart();
+        return CommandResult.Success($"Started {(match.Recipe as IDescribedObject)?.DisplayName?.Text ?? recipeId}.");
+    }
+
+    private CommandResult CmdEquipItem(Game game, string? slotId, string? itemId)
+    {
+        if (_combat == null || _bank == null || string.IsNullOrEmpty(slotId) || string.IsNullOrEmpty(itemId))
+            return CommandResult.Fail("Invalid equipment request.");
+        var slot = FindEquipmentSlot(_combat.Equipment, slotId);
+        if (slot == null) return CommandResult.Fail("Slot not found.");
+        if (!game.Data.GetDataRegistryOutput<Item>().TryGetObjectById(itemId, out var item) || item == null)
+            return CommandResult.Fail("Item not found.");
+        int qty = _bank.Inventory.GetQuantity(item);
+        if (qty <= 0) return CommandResult.Fail("Item not in bank.");
+        if (!item.Capabilities.TryGet<EquipmentCapability>(out var eqCap))
+            return CommandResult.Fail("Item cannot be equipped.");
+        if (!AreConditionsMet(eqCap.Requirements))
+            return CommandResult.Fail("Requirements not met.");
+
+        int equipQty = eqCap.CanEquipQuantity ? qty : 1;
+        bool ok = _combat.Equipment.TryEquipItem(item, equipQty, slot.Slot);
+        return ok ? CommandResult.Success($"Equipped {SafePlural(item.DisplayName, 1)}.") : CommandResult.Fail("Could not equip item.");
+    }
+
+    private CommandResult CmdUnequipItem(Game game, string? itemId)
+    {
+        if (_combat == null || string.IsNullOrEmpty(itemId)) return CommandResult.Fail("Invalid item.");
+        if (!game.Data.GetDataRegistryOutput<Item>().TryGetObjectById(itemId, out var item) || item == null)
+            return CommandResult.Fail("Item not found.");
+        bool ok = _combat.Equipment.TryUnequipItem(item);
+        return ok ? CommandResult.Success($"Unequipped {SafePlural(item.DisplayName, 1)}.") : CommandResult.Fail("Could not unequip item.");
+    }
+
+    private CommandResult CmdSwapLoadout(string? loadoutId)
+    {
+        if (_combat == null || string.IsNullOrEmpty(loadoutId)) return CommandResult.Fail("Invalid loadout.");
+        var slot = _combat.Loadouts.LoadoutDisplayOrder.FirstOrDefault(l => l.Data.Id == loadoutId);
+        if (slot == null) return CommandResult.Fail("Loadout not found.");
+        if (!AreConditionsMet(slot.Data.UnlockRequirements)) return CommandResult.Fail("Loadout is locked.");
+        _combat.Loadouts.SwapToLoadout(slot.Data);
+        return CommandResult.Success($"Switched to {slot.Data.DisplayName?.Text}.");
+    }
+
+    private CommandResult CmdToggleBuff(string? buffType, string? buffId)
+    {
+        if (_combat == null || string.IsNullOrEmpty(buffId)) return CommandResult.Fail("Invalid buff.");
+        switch (buffType)
+        {
+            case "prayer":
+                var ap = _combat.Prayer.ActivePrayers.Values.FirstOrDefault(p => p.Data.Id == buffId);
+                if (ap == null) return CommandResult.Fail("Prayer not found.");
+                if (!AreConditionsMet(ap.UnlockRequirements)) return CommandResult.Fail("Prayer is locked.");
+                _combat.Prayer.TogglePrayer(ap.Data);
+                return CommandResult.Success($"Toggled {ap.DisplayName?.Text}.");
+            case "spell":
+                var sp = _combat.MagicSpells.ActiveSpells.Values.FirstOrDefault(s => s.Data.Id == buffId);
+                if (sp == null) return CommandResult.Fail("Spell not found.");
+                if (!sp.IsAvailable) return CommandResult.Fail("Spell is unavailable.");
+                sp.Select();
+                return CommandResult.Success($"Selected {sp.Data.DisplayName?.Text}.");
+            case "imbuement":
+                var im = _combat.MagicSpells.ActiveImbuements.Values.FirstOrDefault(i => i.Data.Id == buffId);
+                if (im == null) return CommandResult.Fail("Imbuement not found.");
+                if (!im.IsAvailable) return CommandResult.Fail("Imbuement is unavailable.");
+                im.Toggle();
+                return CommandResult.Success($"Toggled {im.Data.DisplayName?.Text}.");
+            default:
+                return CommandResult.Fail("Unsupported buff type.");
+        }
+    }
+
+    private CommandResult CmdSlayerAction(string? masterId, string? action)
+    {
+        if (_slayer == null || _combat == null || string.IsNullOrEmpty(masterId))
+            return CommandResult.Fail("Slayer unavailable.");
+        var master = _slayer.Tasks.ActiveMasters.Values.FirstOrDefault(m => m.Data.Id == masterId);
+        if (master == null) return CommandResult.Fail("Slayer master not found.");
+        if (!AreConditionsMet(master.Data.UnlockRequirements)) return CommandResult.Fail("Slayer master is locked.");
+
+        switch (action)
+        {
+            case "get": master.StartInitialTask(); return CommandResult.Success("New task assigned.");
+            case "reroll": master.RerollTask(); return CommandResult.Success("Task rerolled.");
+            case "extend": master.ExtendTask(); return CommandResult.Success("Task extended.");
+            case "toggle_auto":
+                master.AutoSlayerEnabled = !master.AutoSlayerEnabled;
+                return CommandResult.Success(master.AutoSlayerEnabled ? "Auto Slayer ON" : "Auto Slayer OFF");
+            case "fight":
+                if (master.CurrentTask == null) return CommandResult.Fail("No active task.");
+                var area = master.GetCurrentTaskArea(master.CurrentTask);
+                if (area == null) return CommandResult.Fail("Task area not found.");
+                _combat.Areas.SelectEnemy(area, master.CurrentTask);
+                return CommandResult.Success($"Fighting {master.CurrentTask.DisplayName?.Text}.");
+            default: return CommandResult.Fail("Invalid slayer action.");
+        }
+    }
+
+    private CommandResult CmdFarmHarvestAll()
+    {
+        if (_farming == null) return CommandResult.Fail("Farming unavailable.");
+        if (!IsSkillUnlocked(_farming)) return CommandResult.Fail("Skill is locked.");
+        int count = 0;
+        foreach (var plot in _farming.Passive.ActivePlots.Values)
+        {
+            if (plot.IsPurchased && plot.CanHarvest)
+            {
+                plot.Harvest();
+                count++;
+            }
+        }
+        return CommandResult.Success($"Harvested {count} plot(s).");
+    }
+
+    private CommandResult CmdFarmPlotAction(string? plotId, string op)
+    {
+        if (_farming == null || string.IsNullOrEmpty(plotId)) return CommandResult.Fail("Plot not found.");
+        if (!IsSkillUnlocked(_farming)) return CommandResult.Fail("Skill is locked.");
+        var plot = _farming.Passive.ActivePlots.Values.FirstOrDefault(p => p.Plot.Id == plotId);
+        if (plot == null) return CommandResult.Fail("Plot not found.");
+        switch (op)
+        {
+            case "harvest": if (!plot.CanHarvest) return CommandResult.Fail("Nothing ready to harvest."); plot.Harvest(); return CommandResult.Success("Harvested.");
+            case "water": if (!plot.CanWater) return CommandResult.Fail("Cannot water."); plot.Water(); return CommandResult.Success("Watered.");
+            case "buy": if (plot.IsPurchased) return CommandResult.Fail("Already purchased."); plot.Purchase(); return CommandResult.Success("Plot purchased.");
+            default: return CommandResult.Fail("Invalid plot action.");
+        }
+    }
+
+    private CommandResult CmdFarmPlant(string? plotId, string? recipeId, string? compostId)
+    {
+        if (_farming == null || _boundGame == null || string.IsNullOrEmpty(plotId) || string.IsNullOrEmpty(recipeId))
+            return CommandResult.Fail("Invalid plant request.");
+        if (!IsSkillUnlocked(_farming)) return CommandResult.Fail("Skill is locked.");
+        var plot = _farming.Passive.ActivePlots.Values.FirstOrDefault(p => p.Plot.Id == plotId);
+        if (plot == null) return CommandResult.Fail("Plot not found.");
+        var cat = _farming.Passive.ActiveCategories.Values.FirstOrDefault(c => c.Data == plot.Plot.Category);
+        var recipe = cat?.Recipes.FirstOrDefault(r => r.Id == recipeId);
+        if (recipe == null) return CommandResult.Fail("Seed recipe not found.");
+        if (!AreConditionsMet(recipe.Requirements)) return CommandResult.Fail("Seed is locked.");
+
+        if (!string.IsNullOrEmpty(compostId) && _boundGame.Data.GetDataRegistryOutput<Item>().TryGetObjectById(compostId, out var compItem) && compItem != null)
+        {
+            plot.SelectCompost(compItem);
+            if (plot.CanCompost) plot.Compost();
+        }
+        plot.SelectRecipe(recipe);
+        if (!plot.CanAffordSelectedRecipe()) return CommandResult.Fail("Not enough seeds.");
+        plot.Plant();
+        return CommandResult.Success($"Planted {recipe.DisplayName?.Text}.");
+    }
+
+    private CommandResult CmdSellItem(Game game, string? itemId, int quantity)
+    {
+        if (_bank == null || string.IsNullOrEmpty(itemId) || quantity <= 0)
+            return CommandResult.Fail("Invalid sell request.");
+        var stack = _bank.Inventory.Stacks.FirstOrDefault(s => s.Item != null && s.Item.Id == itemId);
+        if (stack?.Item == null || stack.Quantity <= 0) return CommandResult.Fail("Item not in bank.");
+        if (stack.IsLocked) return CommandResult.Fail("Item is locked in bank.");
+
+        int sellQty = Math.Min(quantity, stack.Quantity);
+        var stats = _bank.ItemSales.GetItemStats(stack.Item);
+        long total = 0;
+        try
+        {
+            total = stats.PricePerItem.Value * sellQty;
+            _bank.ItemSales.SellItem(stack.Item, stats, sellQty);
+        }
+        finally { stats.Destroy(); }
+
+        string name = SafePlural(stack.Item.DisplayName, sellQty);
+        bool zh = IsChinese(GetLocale());
+        string msg = zh
+            ? $"已賣出 {sellQty:N0} {name}（+{total:N0} 金幣）"
+            : $"Sold {sellQty:N0} {name} (+{total:N0} GP)";
+        return CommandResult.Success(msg);
+    }
+
+    private CommandResult CmdBuyShop(string? purchaseId, int quantity)
+    {
+        if (_shop == null || string.IsNullOrEmpty(purchaseId) || quantity <= 0)
+            return CommandResult.Fail("Invalid purchase request.");
+        var purchase = _shop.Shop.Purchases.FirstOrDefault(p => p.Id == purchaseId);
+        if (purchase == null) return CommandResult.Fail("Shop item not found.");
+        if (!AreConditionsMet(purchase.Category?.Requirements) || !AreConditionsMet(purchase.Requirements))
+            return CommandResult.Fail("Shop item is locked.");
+
+        int capped = _shop.Shop.CapPurchaseQuantity(purchase, quantity);
+        if (capped <= 0) return CommandResult.Fail("Cannot afford or limit reached.");
+        _shop.Shop.ProcessPurchase(purchase, capped);
+
+        bool zh = IsChinese(GetLocale());
+        string name = purchase.DisplayName?.Text ?? purchase.LocalId;
+        string msg = zh ? $"已購買 {capped:N0} {name}" : $"Bought {capped:N0} {name}";
+        return CommandResult.Success(msg);
+    }
+
+    private CommandResult CmdQuestAccept(string? questId)
+    {
+        if (_quests == null || string.IsNullOrEmpty(questId)) return CommandResult.Fail("Quest not found.");
+        var q = _quests.Quests.ActiveQuests.Values.FirstOrDefault(x => x.Data.Id == questId);
+        if (q == null || !q.IsUnlocked) return CommandResult.Fail("Quest is locked.");
+        q.Start();
+        return CommandResult.Success($"Accepted {q.DisplayName?.Text}.");
+    }
+
+    private CommandResult CmdQuestClaim(string? questId)
+    {
+        if (_quests == null || string.IsNullOrEmpty(questId)) return CommandResult.Fail("Quest not found.");
+        var q = _quests.Quests.ActiveQuests.Values.FirstOrDefault(x => x.Data.Id == questId);
+        if (q == null || q.State != QuestState.Completed) return CommandResult.Fail("Quest not claimable.");
+        bool ok = _quests.Quests.ClaimRewards(q);
+        return ok ? CommandResult.Success($"Claimed {q.DisplayName?.Text}.") : CommandResult.Fail("Could not claim rewards (bank full?).");
+    }
+
+    private CommandResult CmdQuestDeliver(string? questId, string? taskId)
+    {
+        if (_quests == null || string.IsNullOrEmpty(questId) || string.IsNullOrEmpty(taskId))
+            return CommandResult.Fail("Task not found.");
+        var q = _quests.Quests.ActiveQuests.Values.FirstOrDefault(x => x.Data.Id == questId);
+        var task = q?.ActiveSteps.SelectMany(s => s.ActiveTasks).FirstOrDefault(t => t.Id == taskId);
+        if (task == null) return CommandResult.Fail("Task not found.");
+        bool ok = _quests.Quests.ExecuteTaskCosts(task);
+        return ok ? CommandResult.Success("Items delivered.") : CommandResult.Fail("Missing required items.");
+    }
+
+    private CommandResult CmdQuestConfirm(string? questId, string? taskId)
+    {
+        if (_quests == null || string.IsNullOrEmpty(questId) || string.IsNullOrEmpty(taskId))
+            return CommandResult.Fail("Task not found.");
+        var q = _quests.Quests.ActiveQuests.Values.FirstOrDefault(x => x.Data.Id == questId);
+        var task = q?.ActiveSteps.SelectMany(s => s.ActiveTasks).FirstOrDefault(t => t.Id == taskId);
+        if (task == null) return CommandResult.Fail("Task not found.");
+        task.ConfirmConditionGoals();
+        return CommandResult.Success("Task confirmed.");
+    }
+
+    private CommandResult CmdGainsWindow(int windowMinutes)
+    {
+        _config.Update(c => c.GainsWindowMinutes = Math.Clamp(windowMinutes, 1, 1440));
+        return CommandResult.Success("Updated gains window.");
+    }
+
+    private CommandResult CmdGainsReset()
+    {
+        _gains.Reset();
+        return CommandResult.Success("Gains tracker reset.");
+    }
+
+    // ---- Snapshot helpers ----
+
+    private void BuildAlerts(RemoteSnapshot snap, bool zh)
+    {
+        if (snap.Combat is { IsFighting: true } c)
+        {
+            if (c.SelectedFood == null || c.SelectedFood.Quantity <= 0)
+                snap.Alerts.Add(new AlertDto { Id = "no_food", Severity = "danger", Title = zh ? "食物已耗盡" : "Out of food", Detail = zh ? "戰鬥中沒有可用食物" : "No food equipped during combat", ActionTab = "combat" });
+            else if (c.SelectedFood.Quantity < 10)
+                snap.Alerts.Add(new AlertDto { Id = "low_food", Severity = "warn", Title = zh ? "食物數量偏低" : "Low food", Detail = $"{c.SelectedFood.Name} ×{c.SelectedFood.Quantity}", ActionTab = "combat" });
+            if (c.CanBeOneShot)
+                snap.Alerts.Add(new AlertDto { Id = "oneshot", Severity = "danger", Title = zh ? "單擊致死警告" : "One-shot risk", Detail = zh ? $"敵人最大傷害 {c.EnemyMaxHitInclCrit} ≥ 最大血量 {c.PlayerMaxHp}" : $"Enemy hit {c.EnemyMaxHitInclCrit} ≥ Max HP {c.PlayerMaxHp}", ActionTab = "combat" });
+        }
+
+        if (snap.ActiveActivities.Count == 0)
+            snap.Alerts.Add(new AlertDto { Id = "idle", Severity = "warn", Title = zh ? "角色目前閒置" : "Character is idle", Detail = zh ? "前往技能或戰鬥開始活動" : "Start a skill or fight", ActionTab = "skills" });
+
+        if (snap.BankSummary.MaxSlots > 0 && snap.BankSummary.UsedSlots >= snap.BankSummary.MaxSlots)
+            snap.Alerts.Add(new AlertDto { Id = "bank_full", Severity = "danger", Title = zh ? "倉庫已滿" : "Bank is full", Detail = $"{snap.BankSummary.UsedSlots}/{snap.BankSummary.MaxSlots}", ActionTab = "hub" });
+
+        if (snap.FarmingSummary.ReadyCount > 0)
+            snap.Alerts.Add(new AlertDto { Id = "crops_ready", Severity = "info", Title = zh ? $"{snap.FarmingSummary.ReadyCount} 塊農田可收成" : $"{snap.FarmingSummary.ReadyCount} plots ready", Detail = zh ? "點擊全部收成" : "Tap to harvest all", ActionTab = "skills", ActionCommand = "farm_harvest_all" });
+    }
+
+    private void BuildActiveActivities(Game game, List<ActiveActivityDto> list)
+    {
+        foreach (var act in game.ActionManager.ActiveActions)
+        {
+            if (act is CombatActionComponent && _combat != null)
+            {
+                var enemy = _combat.Enemy.Enemy ?? _combat.Areas.SelectedEnemy;
+                list.Add(new ActiveActivityDto
+                {
+                    Kind = "combat",
+                    EntityId = _combat.Id,
+                    EntityName = _combat.DisplayName?.Text ?? "Combat",
+                    TargetId = enemy?.Id ?? "",
+                    TargetName = enemy?.DisplayName?.Text ?? "",
+                    IconUrl = enemy != null ? _icons.Register("enemy_" + enemy.Id, enemy.Sprite) : null,
+                    Progress = 0
+                });
+                continue;
+            }
+
+            var entity = act.Entity;
+            int level = (entity as ILeveledEntity<ExperienceComponent>)?.Experience.Level ?? 0;
+            double progress = act.ActionTimer?.Progress ?? 0;
+            double waitSec = (act.ActionTimer?.WaitTime ?? 0) / 1000.0;
+            double remSec = Math.Max(0, waitSec * (1.0 - progress));
+            var desc = act.CurrentDescription;
+            RecipeCountInfoDto? itemInfo = BuildActiveSkillItemInfo(act);
+
+            list.Add(new ActiveActivityDto
+            {
+                Kind = "skill",
+                EntityId = entity.Id,
+                EntityName = entity.DisplayName?.Text ?? entity.LocalId,
+                TargetId = desc?.Id ?? "",
+                TargetName = desc?.DisplayName?.Text ?? "",
+                IconUrl = _icons.Register("act_" + entity.Id + "_" + (desc?.Id ?? ""), desc?.Icon ?? entity.Icon),
+                Level = level,
+                Progress = Math.Clamp(progress, 0, 1),
+                RemainingSeconds = Math.Round(remSec, 1),
+                IntervalSeconds = Math.Round(waitSec, 2),
+                ItemInfo = itemInfo
+            });
+        }
+    }
+
+    private RecipeCountInfoDto? BuildActiveSkillItemInfo(ActionComponent act)
+    {
+        if (_bank == null) return null;
+        bool zh = IsChinese(GetLocale());
+        return act switch
+        {
+            WoodcuttingActionComponent wc when wc.CuttingTree != null =>
+                new RecipeCountInfoDto { Owned = GetItemQty(wc.CuttingTree.Recipe.Product?.Item) },
+            MiningActionComponent mn when mn.CurrentRock != null =>
+                new RecipeCountInfoDto { Owned = GetItemQty(mn.CurrentRock.Recipe.Product?.Item) },
+            FishingActionComponent fi when fi.CurrentRecipe != null =>
+                BuildFishingItemInfo(fi.Entity, fi.CurrentRecipe, zh),
+            HuntingActionComponent hu when hu.CurrentAnimal != null =>
+                BuildHuntingItemInfo(hu, hu.CurrentAnimal, zh),
+            ArtisanActionComponent art when art.CreatingRecipe != null =>
+                BuildRecipeCountInfo(art.CreatingRecipe.Recipe.Products.FirstOrDefault()?.Item,
+                    art.CreatingRecipe.Recipe.Products.FirstOrDefault()?.Quantity ?? 1,
+                    art.CreatingRecipe.Stats.ItemCost.Values.Select(n => n.Value),
+                    art.CreatingRecipe.Stats.CurrencyCost.Values.Select(n => n.Value)),
+            CookingActionComponent ck when ck.CreatingRecipe != null =>
+                BuildRecipeCountInfo(ck.CreatingRecipe.Recipe.Products.FirstOrDefault()?.Item,
+                    ck.CreatingRecipe.Recipe.Products.FirstOrDefault()?.Quantity ?? 1,
+                    ck.CreatingRecipe.Stats.ItemCost.Values.Select(n => n.Value),
+                    ck.CreatingRecipe.Stats.CurrencyCost.Values.Select(n => n.Value)),
+            FiremakingActionComponent fm when fm.CreatingRecipe != null =>
+                BuildRecipeCountInfo(null, 1,
+                    fm.CreatingRecipe.Stats.ItemCost.Values.Select(n => n.Value),
+                    fm.CreatingRecipe.Stats.CurrencyCost.Values.Select(n => n.Value)),
+            HerbloreActionComponent hb when hb.CreatingRecipe != null =>
+                BuildRecipeCountInfo(hb.CreatingRecipe.Recipe.Products.FirstOrDefault()?.Item,
+                    hb.CreatingRecipe.Recipe.Products.FirstOrDefault()?.Quantity ?? 1,
+                    hb.CreatingRecipe.Stats.ItemCost.Values.Select(n => n.Value),
+                    hb.CreatingRecipe.Stats.CurrencyCost.Values.Select(n => n.Value)),
+            _ => null
+        };
+    }
+
+    private CombatSnapshotDto? BuildCombatSnapshot(Game game, bool zh)
+    {
+        if (_combat == null) return null;
+        var cfg = _config.Snapshot();
+        var mode = ParseEatMode(cfg.AutoEatMode);
+
+        bool fighting = _combat.Action.IsStarted && _combat.Areas.CurrentArea != null;
+        bool spawning = fighting && (_combat.Action.State == CombatActionState.Spawning || _combat.Enemy.Enemy == null);
+        var enemyData = _combat.Enemy.Enemy ?? _combat.Areas.SelectedEnemy;
+
+        int playerHp = _combat.Player.Health.Current;
+        int playerMaxHp = Math.Max(1, _combat.Player.Health.Max);
+        int playerMaxHit = _combat.Player.Stats?.MaxHit.Value ?? 0;
+
+        int enemyHp = spawning ? 0 : _combat.Enemy.Health.Current;
+        int enemyMaxHp = enemyData?.BaseMaxHitpoints ?? _combat.Enemy.Health.Max;
+        if (!spawning && _combat.Enemy.Health.Max > 0) enemyMaxHp = _combat.Enemy.Health.Max;
+
+        ReadEnemyDamageProfile(_combat, out int enemyMaxHit, out double critChance, out double critMult);
+        bool canCrit = critChance > 0.0001 && critMult > 1.0001;
+        int enemyMaxHitInclCrit = canCrit ? (int)Math.Ceiling(enemyMaxHit * critMult) : enemyMaxHit;
+
+        // Build foods list
+        FoodSlotDto? selectedFood = null;
+        var foods = new List<FoodSlotDto>();
+        if (_bank != null)
+        {
+            foreach (var stack in _bank.Inventory.Stacks)
+            {
+                if (stack.Quantity <= 0 || stack.Item == null) continue;
+                if (!stack.Item.Capabilities.TryGet<FoodCapability>(out var fc)) continue;
+                var fs = _combat.Food.CreateStats(new FoodItem(stack.Item, fc));
+                int heal = fc.BaseHealing;
+                int autoHeal = fc.BaseHealing;
+                try { heal = fs.Healing.Value; autoHeal = fs.AutoEatHealing.Value; }
+                finally { fs.Destroy(); }
+
+                var slotDto = new FoodSlotDto
+                {
+                    ItemId = stack.Item.Id,
+                    Name = SafePlural(stack.Item.DisplayName, stack.Quantity),
+                    IconUrl = _icons.Register("item_" + stack.Item.Id, stack.Item.Icon),
+                    Quantity = stack.Quantity,
+                    HealAmount = heal,
+                    AutoEatHealAmount = autoHeal,
+                    Effects = ExtractModifierDescriptions(fc.Bonuses?.Modifiers)
+                };
+                foods.Add(slotDto);
+                if (_combat.Food.SelectedFood?.Item == stack.Item) selectedFood = slotDto;
+            }
+        }
+
+        double vanillaThreshold = _combat.Food.BaseAutoEatThreshold;
+        double vanillaLimit = _combat.Food.BaseAutoEatLimit;
+        double autoEff = _combat.Food.Stats?.AutoEatEfficiency.Value ?? 1.0;
+
+        var plan = AutoEatPlanner.Compute(
+            mode,
+            cfg.CustomAutoEatPercent,
+            playerHp,
+            playerMaxHp,
+            enemyMaxHit,
+            critChance,
+            critMult,
+            selectedFood?.HealAmount ?? 0,
+            vanillaThreshold,
+            vanillaLimit,
+            autoEff,
+            GetLocale());
+
+        var dto = new CombatSnapshotDto
+        {
+            IsFighting = fighting,
+            IsSpawning = spawning,
+            StateLabel = spawning ? (zh ? "等待下一隻..." : "Waiting for next...") : (fighting ? (zh ? "戰鬥中" : "Fighting") : (zh ? "待機中" : "Idle")),
+            AreaId = _combat.Areas.CurrentArea?.Area.Id ?? "",
+            AreaName = _combat.Areas.CurrentArea?.DisplayName?.Text ?? "",
+            EnemyId = enemyData?.Id ?? "",
+            EnemyName = spawning ? (zh ? "等待下一隻..." : "Waiting for next...") : (enemyData?.DisplayName?.Text ?? ""),
+            EnemyIconUrl = (!spawning && enemyData != null) ? _icons.Register("enemy_" + enemyData.Id, enemyData.Sprite) : null,
+            EnemyHp = enemyHp,
+            EnemyMaxHp = Math.Max(1, enemyMaxHp),
+            EnemyMaxHit = enemyMaxHit,
+            EnemyMaxHitInclCrit = enemyMaxHitInclCrit,
+            EnemyCanCrit = canCrit,
+            PlayerHp = playerHp,
+            PlayerMaxHp = playerMaxHp,
+            PlayerMaxHit = playerMaxHit,
+            AutoEatThresholdHp = plan.TriggerHp,
+            AutoEatThresholdPercent = Math.Round(plan.TriggerPercent, 1),
+            IsAutoEatRisky = fighting && enemyMaxHitInclCrit > plan.TriggerHp,
+            CanBeOneShot = fighting && plan.OneShotWarning,
+            AutoEat = new AutoEatStatusDto
+            {
+                Mode = cfg.AutoEatMode,
+                CustomPercent = cfg.CustomAutoEatPercent,
+                TriggerHp = plan.TriggerHp,
+                TriggerPercent = Math.Round(plan.TriggerPercent, 1),
+                FoodCountPerTrigger = plan.FoodCountTypical,
+                HealTargetHp = plan.ProjectedHpAfterEat,
+                IncludesCrit = plan.IncludesCrit,
+                BelowVanillaOverride = plan.OverridesVanillaThreshold,
+                OneShotWarning = plan.OneShotWarning,
+                Summary = plan.Summary
+            },
+            SelectedFood = selectedFood,
+            AvailableFoods = foods
+        };
+
+        // Stances & Combat Skill XP
+        var trainedSkillIds = new HashSet<string>(StringComparer.Ordinal);
+        var weaponType = _combat.Equipment.CurrentWeapon?.Weapon?.Type;
+        if (weaponType != null)
+        {
+            var currentStance = _combat.Player.GetSelectedStance(weaponType);
+            foreach (var st in weaponType.Stances)
+            {
+                bool isSel = st == currentStance;
+                double totalRatio = st.ExperienceGain.Sum(x => Math.Max(0, x.ExperiencePerDamage));
+                if (totalRatio <= 0) totalRatio = 1;
+                var shares = new List<StanceXpShareDto>();
+                foreach (var g in st.ExperienceGain)
+                {
+                    if (g.ExperiencePerDamage <= 0) continue;
+                    var skillEnt = g.Component?.Entity;
+                    if (skillEnt != null && isSel) trainedSkillIds.Add(skillEnt.Id);
+                    shares.Add(new StanceXpShareDto
+                    {
+                        SkillId = skillEnt?.Id ?? "",
+                        SkillName = skillEnt?.DisplayName?.Text ?? "",
+                        IconUrl = skillEnt != null ? _icons.Register("entity_" + skillEnt.Id, skillEnt.Icon) : null,
+                        Percent = Math.Round(g.ExperiencePerDamage / totalRatio * 100.0, 1)
+                    });
+                }
+
+                dto.Stances.Add(new StanceDto
+                {
+                    Id = st.Id,
+                    Name = st.DisplayName?.Text ?? st.LocalId,
+                    IsSelected = isSel,
+                    XpShares = shares,
+                    BonusEffects = ExtractModifierValues(st.Bonuses)
+                });
+            }
+        }
+
+        // Combat Skill XP list (trained by current stance sorted first!)
+        foreach (var comp in _combat.CombatExperienceComponents.Values)
+        {
+            var ent = comp.Entity;
+            double currXp = comp.Xp;
+            long curLvXp = comp.Level > 0 ? (long)comp.Table.GetXpForLevel(comp.Level) : 0;
+            long nextLvXp = comp.Level < comp.LevelCap ? (long)comp.Table.GetXpForLevel(comp.Level + 1) : (long)currXp;
+            double prog = nextLvXp > curLvXp ? (currXp - curLvXp) / (nextLvXp - curLvXp) : 1.0;
+
+            dto.CombatSkills.Add(new CombatSkillXpDto
+            {
+                Id = ent.Id,
+                Name = ent.DisplayName?.Text ?? ent.LocalId,
+                IconUrl = _icons.Register("entity_" + ent.Id, ent.Icon),
+                Level = comp.Level,
+                LevelCap = comp.LevelCap,
+                Progress = Math.Clamp(prog, 0, 1),
+                XpToNext = Math.Max(0, nextLvXp - (long)currXp),
+                IsTrainedByStance = trainedSkillIds.Contains(ent.Id)
+            });
+        }
+        dto.CombatSkills = dto.CombatSkills.OrderByDescending(s => s.IsTrainedByStance).ToList();
+
+        // Loadouts & Equipment slots
+        foreach (var lo in _combat.Loadouts.LoadoutDisplayOrder)
+        {
+            bool unlocked = AreConditionsMet(lo.Data.UnlockRequirements);
+            dto.Loadouts.Add(new LoadoutDto
+            {
+                Id = lo.Data.Id,
+                Name = string.IsNullOrEmpty(lo.Name) ? (lo.Data.DisplayName?.Text ?? lo.Data.LocalId) : lo.Name,
+                IsSelected = lo == _combat.Loadouts.CurrentLoadout,
+                IsUnlocked = unlocked,
+                UnlockConditions = unlocked ? new() : ExtractConditions(lo.Data.UnlockRequirements)
+            });
+        }
+
+        foreach (var slot in EnumerateEquipmentSlots(_combat.Equipment))
+        {
+            var eq = slot.Equipped;
+            dto.EquipmentSlots.Add(new EquipmentSlotSummaryDto
+            {
+                SlotId = slot.Slot.Id,
+                SlotName = slot.Slot.DisplayName?.Text ?? slot.Slot.LocalId,
+                EquippedItemId = eq?.Item.Id,
+                EquippedItemName = eq != null ? SafePlural(eq.Item.DisplayName, slot.Quantity) : null,
+                IconUrl = eq != null ? _icons.Register("item_" + eq.Item.Id, eq.Item.Icon) : null,
+                Quantity = slot.Quantity,
+                IsOccupied = slot.IsOccupied
+            });
+        }
+
+        // Buffs (Prayers, Spells, Imbuements)
+        var prayers = new BuffGroupDto { Type = "prayer", Title = zh ? "祈禱" : "Prayers" };
+        foreach (var ap in _combat.Prayer.ActivePrayers.Values)
+        {
+            bool unlocked = AreConditionsMet(ap.UnlockRequirements);
+            prayers.Entries.Add(new BuffEntryDto
+            {
+                Id = ap.Data.Id,
+                Name = ap.DisplayName?.Text ?? ap.Data.LocalId,
+                IconUrl = _icons.Register("prayer_" + ap.Data.Id, ap.Icon),
+                IsActive = _combat.Prayer.IsPrayerActive(ap.Data),
+                IsLocked = !unlocked,
+                UnlockConditions = unlocked ? new() : ExtractConditions(ap.UnlockRequirements),
+                Effects = ExtractModifierValues(ap.Bonuses)
+            });
+        }
+        if (prayers.Entries.Count > 0) dto.BuffGroups.Add(prayers);
+
+        var spells = new BuffGroupDto { Type = "spell", Title = zh ? "攻擊法術" : "Attack Spells" };
+        foreach (var sp in _combat.MagicSpells.ActiveSpells.Values)
+        {
+            spells.Entries.Add(new BuffEntryDto
+            {
+                Id = sp.Data.Id,
+                Name = sp.Data.DisplayName?.Text ?? sp.Data.LocalId,
+                IconUrl = _icons.Register("spell_" + sp.Data.Id, sp.Data.Icon),
+                IsActive = sp.IsSelected,
+                IsLocked = !sp.IsAvailable,
+                UnlockConditions = sp.IsAvailable ? new() : new List<string> { zh ? "條件尚未滿足" : "Requirements not met" }
+            });
+        }
+        if (spells.Entries.Count > 0) dto.BuffGroups.Add(spells);
+
+        var imbuements = new BuffGroupDto { Type = "imbuement", Title = zh ? "附魔" : "Imbuements" };
+        foreach (var im in _combat.MagicSpells.ActiveImbuements.Values)
+        {
+            imbuements.Entries.Add(new BuffEntryDto
+            {
+                Id = im.Data.Id,
+                Name = im.Data.DisplayName?.Text ?? im.Data.LocalId,
+                IconUrl = _icons.Register("imb_" + im.Data.Id, im.Data.Icon),
+                IsActive = im.IsSelected,
+                IsLocked = !im.IsAvailable,
+                UnlockConditions = im.IsAvailable ? new() : new List<string> { zh ? "條件尚未滿足" : "Requirements not met" },
+                Effects = ExtractModifierValues(im.Bonuses)
+            });
+        }
+        if (imbuements.Entries.Count > 0) dto.BuffGroups.Add(imbuements);
+
+        // Slayer masters
+        if (_slayer != null)
+        {
+            foreach (var sm in _slayer.Tasks.ActiveMasters.Values)
+            {
+                bool unlocked = AreConditionsMet(sm.Data.UnlockRequirements);
+                var task = sm.CurrentTask;
+                string rerollText = $"{sm.Data.RerollCost?.Quantity ?? 0:N0}";
+                long slayerCoins = GetCurrencyQuantity("SlayerCoins");
+                long extCost = sm.Stats?.ExtensionCost.Value.Quantity ?? 0;
+
+                dto.SlayerMasters.Add(new SlayerMasterDto
+                {
+                    Id = sm.Data.Id,
+                    Name = sm.Data.DisplayName?.Text ?? sm.Data.LocalId,
+                    IconUrl = _icons.Register("slayer_" + sm.Data.Id, sm.Data.Icon),
+                    IsLocked = !unlocked,
+                    UnlockConditions = unlocked ? new() : ExtractConditions(sm.Data.UnlockRequirements),
+                    AutoSlayerEnabled = sm.AutoSlayerEnabled,
+                    TaskEnemyId = task?.Id,
+                    TaskEnemyName = task?.DisplayName?.Text,
+                    TaskEnemyIconUrl = task != null ? _icons.Register("enemy_" + task.Id, task.Sprite) : null,
+                    TaskAreaId = task != null ? sm.GetCurrentTaskArea(task)?.Id : null,
+                    KillsRemaining = Math.Max(0, sm.TaskLength - sm.TaskProgress),
+                    TaskLength = sm.TaskLength,
+                    IsExtended = sm.IsTaskExtended,
+                    RerollCostText = rerollText,
+                    ExtendCostText = $"{extCost:N0}",
+                    CanAffordReroll = slayerCoins >= (sm.Data.RerollCost?.Quantity ?? 0),
+                    CanAffordExtend = !sm.IsTaskExtended && slayerCoins >= extCost
+                });
+            }
+        }
+
+        // Combat Areas by native categories (excluding Slayer tasks duplicate; honoring locked states)
+        foreach (var cat in _combat.Areas.ActiveCategories.Values)
+        {
+            if (cat.Category.Id.Contains("Slayer", StringComparison.OrdinalIgnoreCase)) continue;
+            var catDto = new CombatAreaCategoryDto
+            {
+                Id = cat.Category.Id,
+                Name = cat.Category.DisplayName?.Text ?? cat.Category.LocalId
+            };
+
+            foreach (var area in cat.Areas)
+            {
+                if (!AreConditionsMet(area.DisplayRequirements)) continue;
+                bool areaUnlocked = AreConditionsMet(area.UnlockRequirements);
+                var areaDto = new CombatAreaDto
+                {
+                    Id = area.Area.Id,
+                    Name = area.DisplayName?.Text ?? area.Area.LocalId,
+                    IconUrl = _icons.Register("area_" + area.Area.Id, area.Icon),
+                    IsDungeon = area.Area is Dungeon,
+                    IsLocked = !areaUnlocked,
+                    UnlockConditions = areaUnlocked ? new() : ExtractConditions(area.UnlockRequirements)
+                };
+
+                if (area.Area is CombatArea ca)
+                {
+                    foreach (var en in ca.Enemies)
+                    {
+                        if (!AreConditionsMet(en.DisplayRequirements)) continue;
+                        bool enUnlocked = areaUnlocked && AreConditionsMet(en.Requirements);
+                        areaDto.Enemies.Add(new CombatEnemyDto
+                        {
+                            Id = en.Id,
+                            Name = en.DisplayName?.Text ?? en.LocalId,
+                            IconUrl = _icons.Register("enemy_" + en.Id, en.Sprite),
+                            CombatLevel = en.CombatLevel,
+                            MaxHp = en.BaseMaxHitpoints,
+                            IsFighting = fighting && _combat.Areas.CurrentArea?.Area == ca && _combat.Areas.SelectedEnemy == en,
+                            IsLocked = !enUnlocked,
+                            UnlockConditions = enUnlocked ? new() : (!areaUnlocked ? areaDto.UnlockConditions : ExtractConditions(en.Requirements))
+                        });
+                    }
+                }
+                catDto.Areas.Add(areaDto);
+            }
+
+            if (catDto.Areas.Count > 0) dto.AreaCategories.Add(catDto);
+        }
+
+        return dto;
+    }
+
+    private SkillListEntryDto BuildFarmingSkillEntry(GameEntity entity, bool zh)
+    {
+        var xp = (entity as ILeveledEntity<ExperienceComponent>)?.Experience;
+        bool unlocked = IsSkillUnlocked(entity);
+        return new SkillListEntryDto
+        {
+            Id = entity.Id,
+            Name = entity.DisplayName?.Text ?? (zh ? "農業" : "Farming"),
+            IconUrl = _icons.Register("entity_" + entity.Id, entity.Icon),
+            Level = xp?.Level ?? 1,
+            LevelCap = xp?.LevelCap ?? 120,
+            Progress = ComputeLevelProgress(xp),
+            IsFarming = true,
+            IsLocked = !unlocked,
+            UnlockConditions = unlocked ? new() : GetSkillUnlockConditions(entity)
+        };
+    }
+
+    private SkillListEntryDto? BuildSkillListEntry(Game game, GameEntity entity, bool zh)
+    {
+        var xp = (entity as ILeveledEntity<ExperienceComponent>)?.Experience;
+        bool skillUnlocked = IsSkillUnlocked(entity);
+        var entry = new SkillListEntryDto
+        {
+            Id = entity.Id,
+            Name = entity.DisplayName?.Text ?? entity.LocalId,
+            IconUrl = _icons.Register("entity_" + entity.Id, entity.Icon),
+            Level = xp?.Level ?? 1,
+            LevelCap = xp?.LevelCap ?? 120,
+            Progress = ComputeLevelProgress(xp),
+            IsLocked = !skillUnlocked,
+            UnlockConditions = skillUnlocked ? new() : GetSkillUnlockConditions(entity)
+        };
+
+        foreach (var comp in entity.Components.Values)
+        {
+            switch (comp)
+            {
+                case WoodcuttingActionComponent wc:
+                    entry.IsActive = wc.IsStarted;
+                    BuildSimpleSkillCategories(entry, wc.Trees.Values.Where(t => !t.IsHidden),
+                        t => (t.Category?.Id ?? "trees", t.Category?.DisplayName?.Text ?? (zh ? "伐木" : "Trees"), t.Subcategory?.Id ?? "default", t.Subcategory?.DisplayName?.Text ?? ""),
+                        t => new SkillRecipeDto
+                        {
+                            Id = t.Recipe.Id,
+                            CategoryId = t.Category?.Id ?? "trees",
+                            Name = t.Recipe.DisplayName?.Text ?? t.Recipe.LocalId,
+                            IconUrl = _icons.Register("rec_" + t.Recipe.Id, t.Recipe.Icon),
+                            IsActive = wc.IsStarted && wc.CuttingTree == t,
+                            IsLocked = !AreConditionsMet(t.Recipe.Requirements),
+                            CanStart = AreConditionsMet(t.Recipe.Requirements),
+                            UnlockConditions = ExtractConditions(t.Recipe.Requirements),
+                            IntervalSeconds = Math.Round(t.Stats.Interval.Value / 1000.0, 2),
+                            ItemInfo = new RecipeCountInfoDto { Owned = GetItemQty(t.Recipe.Product?.Item) }
+                        },
+                        wc.CuttingTree?.Category?.Id);
+                    return entry;
+
+                case MiningActionComponent mn:
+                    entry.IsActive = mn.IsStarted;
+                    BuildSimpleSkillCategories(entry, mn.Rocks.Values.Where(r => !r.IsHidden),
+                        r => (r.Category?.Id ?? "rocks", r.Category?.DisplayName?.Text ?? (zh ? "採礦" : "Mining"), r.Subcategory?.Id ?? "default", r.Subcategory?.DisplayName?.Text ?? ""),
+                        r => new SkillRecipeDto
+                        {
+                            Id = r.Recipe.Id,
+                            CategoryId = r.Category?.Id ?? "rocks",
+                            Name = r.Recipe.DisplayName?.Text ?? r.Recipe.LocalId,
+                            IconUrl = _icons.Register("rec_" + r.Recipe.Id, r.Recipe.Icon),
+                            IsActive = mn.IsStarted && mn.CurrentRock == r,
+                            IsLocked = !AreConditionsMet(r.Recipe.Requirements),
+                            CanStart = AreConditionsMet(r.Recipe.Requirements),
+                            UnlockConditions = ExtractConditions(r.Recipe.Requirements),
+                            IntervalSeconds = Math.Round(r.Stats.Interval.Value / 1000.0, 2),
+                            ItemInfo = new RecipeCountInfoDto { Owned = GetItemQty(r.Recipe.Product?.Item) }
+                        },
+                        mn.CurrentRock?.Category?.Id);
+                    return entry;
+
+                case FishingActionComponent fi:
+                    entry.IsActive = fi.IsStarted;
+                    BuildSimpleSkillCategories(entry, fi.Recipes.Values.Where(r => AreConditionsMet(r.Recipe.DisplayRequirements)),
+                        r => (r.Location.Id, r.Location.DisplayName?.Text ?? r.Location.LocalId, r.Subcategory?.Id ?? "default", r.Subcategory?.DisplayName?.Text ?? ""),
+                        r => new SkillRecipeDto
+                        {
+                            Id = r.Recipe.Id,
+                            CategoryId = r.Location.Id,
+                            Name = r.Recipe.DisplayName?.Text ?? r.Recipe.LocalId,
+                            IconUrl = _icons.Register("rec_" + r.Recipe.Id, r.Recipe.Icon),
+                            IsActive = fi.IsStarted && fi.CurrentRecipe == r,
+                            IsLocked = !AreConditionsMet(r.Recipe.Requirements),
+                            CanStart = AreConditionsMet(r.Recipe.Requirements),
+                            UnlockConditions = ExtractConditions(r.Recipe.Requirements),
+                            ItemInfo = BuildFishingItemInfo(entity, r, zh)
+                        },
+                        fi.CurrentRecipe?.Location.Id);
+                    return entry;
+
+                case ArtisanActionComponent art:
+                    entry.IsActive = art.IsStarted;
+                    PopulateCategorizedSkill<RecipeCategory, ActiveArtisanCategory, ActiveArtisanRecipe>(entry, art.ActiveCategories.Values, art.CreatingRecipe,
+                        r => r.Recipe.Products.FirstOrDefault()?.Item,
+                        r => r.Recipe.Products.FirstOrDefault()?.Quantity ?? 1,
+                        r => r.Stats.ItemCost.Values.Select(n => n.Value),
+                        r => r.Stats.CurrencyCost.Values.Select(n => n.Value),
+                        r => r.Stats.Interval.Value / 1000.0);
+                    return entry;
+
+                case CookingActionComponent ck:
+                    entry.IsActive = ck.IsStarted;
+                    PopulateCategorizedSkill<RecipeCategory, ActiveCookingCategory, ActiveCookingRecipe>(entry, ck.ActiveCategories.Values, ck.CreatingRecipe,
+                        r => r.Recipe.Products.FirstOrDefault()?.Item,
+                        r => r.Recipe.Products.FirstOrDefault()?.Quantity ?? 1,
+                        r => r.Stats.ItemCost.Values.Select(n => n.Value),
+                        r => r.Stats.CurrencyCost.Values.Select(n => n.Value),
+                        r => r.Stats.Interval.Value / 1000.0);
+                    return entry;
+
+                case FiremakingActionComponent fm:
+                    entry.IsActive = fm.IsStarted;
+                    PopulateCategorizedSkill<RecipeCategory, ActiveFiremakingCategory, ActiveFiremakingRecipe>(entry, fm.ActiveCategories.Values, fm.CreatingRecipe,
+                        _ => null,
+                        _ => 1,
+                        r => r.Stats.ItemCost.Values.Select(n => n.Value),
+                        r => r.Stats.CurrencyCost.Values.Select(n => n.Value),
+                        r => r.Stats.Interval.Value / 1000.0);
+                    return entry;
+
+                case HerbloreActionComponent hb:
+                    entry.IsActive = hb.IsStarted;
+                    PopulateCategorizedSkill<RecipeCategory, ActiveHerbloreCategory, ActiveHerbloreRecipe>(entry, hb.ActiveCategories.Values, hb.CreatingRecipe,
+                        r => r.Recipe.Products.FirstOrDefault()?.Item,
+                        r => r.Recipe.Products.FirstOrDefault()?.Quantity ?? 1,
+                        r => r.Stats.ItemCost.Values.Select(n => n.Value),
+                        r => r.Stats.CurrencyCost.Values.Select(n => n.Value),
+                        r => r.Stats.Interval.Value / 1000.0);
+                    return entry;
+
+                case ThievingActionComponent th:
+                    entry.IsActive = th.IsStarted;
+                    BuildSimpleSkillCategories(entry, th.ActiveRecipes.Values.Where(r => AreConditionsMet(r.Recipe.DisplayRequirements)),
+                        r => (r.Recipe.Category?.Id ?? "thieving", r.Recipe.Category?.DisplayName?.Text ?? "Thieving", r.Recipe.Subcategory?.Id ?? "default", r.Recipe.Subcategory?.DisplayName?.Text ?? ""),
+                        r =>
+                        {
+                            bool ok = AreConditionsMet(r.Recipe.Requirements) && AreConditionsMet(r.Recipe.AccessRequirements);
+                            var conds = ExtractConditions(r.Recipe.Requirements);
+                            conds.AddRange(ExtractConditions(r.Recipe.AccessRequirements));
+                            return new SkillRecipeDto
+                            {
+                                Id = r.Recipe.Id,
+                                CategoryId = r.Recipe.Category?.Id ?? "thieving",
+                                Name = r.Recipe.DisplayName?.Text ?? r.Recipe.LocalId,
+                                IconUrl = _icons.Register("rec_" + r.Recipe.Id, r.Recipe.Icon),
+                                IsActive = th.IsStarted && th.CurrentRecipe == r,
+                                IsLocked = !ok,
+                                CanStart = ok,
+                                UnlockConditions = conds
+                            };
+                        },
+                        th.CurrentRecipe?.Recipe.Category?.Id);
+                    return entry;
+
+                case AgilityActionComponent ag:
+                    entry.IsActive = ag.IsStarted;
+                    BuildSimpleSkillCategories(entry, ag.Courses.Values.Where(c => AreConditionsMet(c.Course.DisplayRequirements)),
+                        c => (c.Course.Location?.Id ?? "agility", c.Course.Location?.DisplayName?.Text ?? "Agility", "default", ""),
+                        c => new SkillRecipeDto
+                        {
+                            Id = c.Course.Id,
+                            CategoryId = c.Course.Location?.Id ?? "agility",
+                            Name = c.Course.DisplayName?.Text ?? c.Course.LocalId,
+                            IconUrl = _icons.Register("rec_" + c.Course.Id, c.Course.Icon),
+                            IsActive = ag.IsStarted && ag.CurrentCourse == c,
+                            IsLocked = !AreConditionsMet(c.Course.Requirements),
+                            CanStart = AreConditionsMet(c.Course.Requirements),
+                            UnlockConditions = ExtractConditions(c.Course.Requirements)
+                        },
+                        ag.CurrentCourse?.Course.Location?.Id);
+                    return entry;
+
+                case AstrologyActionComponent ast:
+                    entry.IsActive = ast.IsStarted;
+                    BuildSimpleSkillCategories(entry, ast.ActiveConstellations.Values.Where(c => AreConditionsMet(c.Constellation.DisplayRequirements)),
+                        c => (c.Constellation.Category?.Id ?? "astrology", c.Constellation.Category?.DisplayName?.Text ?? "Astrology", "default", ""),
+                        c =>
+                        {
+                            bool ok = AstrologyActionComponent.AreConstellationRequirementsMet(c);
+                            return new SkillRecipeDto
+                            {
+                                Id = c.Constellation.Id,
+                                CategoryId = c.Constellation.Category?.Id ?? "astrology",
+                                Name = c.Constellation.DisplayName?.Text ?? c.Constellation.LocalId,
+                                IconUrl = _icons.Register("rec_" + c.Constellation.Id, c.Constellation.Icon),
+                                IsActive = ast.IsStarted && ast.StudiedConstellation == c,
+                                IsLocked = !ok,
+                                CanStart = ok,
+                                UnlockConditions = ExtractConditions(c.Constellation.Requirements)
+                            };
+                        },
+                        ast.StudiedConstellation?.Constellation.Category?.Id);
+                    return entry;
+
+                case HuntingActionComponent hu:
+                    entry.IsActive = hu.IsStarted;
+                    BuildSimpleSkillCategories(entry, hu.Animals.Values.Where(a => AreConditionsMet(a.Animal.DisplayRequirements)),
+                        a => (a.Animal.Location?.Id ?? "hunting", a.Animal.Location?.DisplayName?.Text ?? "Hunting", a.Animal.Subcategory?.Id ?? "default", a.Animal.Subcategory?.DisplayName?.Text ?? ""),
+                        a =>
+                        {
+                            bool ok = HuntingActionComponent.AreAnimalRequirementsMet(a);
+                            return new SkillRecipeDto
+                            {
+                                Id = a.Animal.Id,
+                                CategoryId = a.Animal.Location?.Id ?? "hunting",
+                                Name = a.Animal.DisplayName?.Text ?? a.Animal.LocalId,
+                                IconUrl = _icons.Register("rec_" + a.Animal.Id, a.Animal.Icon),
+                                IsActive = hu.IsStarted && hu.CurrentAnimal == a,
+                                IsLocked = !ok,
+                                CanStart = ok,
+                                UnlockConditions = ExtractConditions(a.Animal.Requirements),
+                                ItemInfo = BuildHuntingItemInfo(hu, a, zh)
+                            };
+                        },
+                        hu.CurrentAnimal?.Animal.Location?.Id);
+                    return entry;
+            }
+        }
+
+        return null;
+    }
+
+    private void PopulateCategorizedSkill<TCat, TActCat, TActRec>(
+        SkillListEntryDto entry,
+        IEnumerable<TActCat> categories,
+        TActRec? activeRecipe,
+        Func<TActRec, Item?> getProductItem,
+        Func<TActRec, int> getOutputQty,
+        Func<TActRec, IEnumerable<ItemQuantity>> getItemCosts,
+        Func<TActRec, IEnumerable<CurrencyQuantity>> getCurrCosts,
+        Func<TActRec, double> getIntervalSec)
+        where TCat : RecipeCategory, INamespacedDataClass<TCat>
+        where TActCat : ActiveRecipeCategory<TCat, TActRec>
+        where TActRec : class, IActiveCategorizedRecipe
+    {
+        foreach (var cat in categories)
+        {
+            if (!AreConditionsMet(cat.Data.DisplayRequirements)) continue;
+            bool catUnlocked = AreConditionsMet(cat.Data.Requirements);
+            var catDto = new SkillCategoryDto
+            {
+                Id = cat.Data.Id,
+                Name = cat.Data.DisplayName?.Text ?? cat.Data.LocalId,
+                IconUrl = _icons.Register("cat_" + cat.Data.Id, cat.Data.Icon),
+                IsLocked = !catUnlocked,
+                UnlockConditions = catUnlocked ? new() : ExtractConditions(cat.Data.Requirements)
+            };
+
+            var subMap = new Dictionary<string, SkillSubcategoryDto>(StringComparer.Ordinal);
+            foreach (var rec in cat.Recipes)
+            {
+                if (!AreConditionsMet(rec.Recipe.DisplayRequirements)) continue;
+                bool recUnlocked = catUnlocked && AreConditionsMet(rec.Recipe.Requirements);
+                string subId = rec.Recipe.Subcategory?.Id ?? "default";
+                string subName = rec.Recipe.Subcategory?.DisplayName?.Text ?? "";
+                if (!subMap.TryGetValue(subId, out var subDto))
+                {
+                    subDto = new SkillSubcategoryDto { Id = subId, Name = subName };
+                    subMap[subId] = subDto;
+                    catDto.Subcategories.Add(subDto);
+                }
+
+                var info = BuildRecipeCountInfo(getProductItem(rec), getOutputQty(rec), getItemCosts(rec), getCurrCosts(rec));
+                bool hasMaterials = info.Ingredients.All(i => !i.Insufficient);
+                string? blockedReason = null;
+                var conds = recUnlocked ? new List<string>() : (!catUnlocked ? catDto.UnlockConditions : ExtractConditions(rec.Recipe.Requirements));
+                if (!recUnlocked) blockedReason = string.Join(" · ", conds);
+                else if (!hasMaterials) blockedReason = IsChinese(GetLocale()) ? "材料不足" : "Insufficient materials";
+
+                string recId = (rec.Recipe as INamespacedObject)?.Id ?? "";
+                subDto.Recipes.Add(new SkillRecipeDto
+                {
+                    Id = recId,
+                    CategoryId = catDto.Id,
+                    Name = (rec.Recipe as IDescribedObject)?.DisplayName?.Text ?? recId,
+                    IconUrl = _icons.Register("rec_" + recId, (rec.Recipe as IDescribedObject)?.Icon),
+                    IsActive = ReferenceEquals(rec, activeRecipe),
+                    IsLocked = !recUnlocked,
+                    CanStart = recUnlocked && hasMaterials,
+                    UnlockConditions = conds,
+                    BlockedReason = blockedReason,
+                    IntervalSeconds = Math.Round(getIntervalSec(rec), 2),
+                    ItemInfo = info
+                });
+            }
+
+            if (catDto.Subcategories.Count > 0 || catDto.IsLocked)
+                entry.Categories.Add(catDto);
+        }
+
+        if (activeRecipe?.Category != null)
+            entry.ActiveCategoryId = activeRecipe.Category.Id;
+        else
+            entry.ActiveCategoryId = entry.Categories.FirstOrDefault(c => !c.IsLocked)?.Id ?? entry.Categories.FirstOrDefault()?.Id ?? "";
+    }
+
+    private void BuildSimpleSkillCategories<T>(
+        SkillListEntryDto entry,
+        IEnumerable<T> items,
+        Func<T, (string CatId, string CatName, string SubId, string SubName)> keys,
+        Func<T, SkillRecipeDto> map,
+        string? activeCatId)
+    {
+        var catMap = new Dictionary<string, (SkillCategoryDto Dto, Dictionary<string, SkillSubcategoryDto> Subs)>(StringComparer.Ordinal);
+        foreach (var item in items)
+        {
+            var (catId, catName, subId, subName) = keys(item);
+            if (!catMap.TryGetValue(catId, out var c))
+            {
+                c = (new SkillCategoryDto { Id = catId, Name = catName }, new());
+                catMap[catId] = c;
+                entry.Categories.Add(c.Dto);
+            }
+            if (!c.Subs.TryGetValue(subId, out var s))
+            {
+                s = new SkillSubcategoryDto { Id = subId, Name = subName };
+                c.Subs[subId] = s;
+                c.Dto.Subcategories.Add(s);
+            }
+            s.Recipes.Add(map(item));
+        }
+
+        entry.ActiveCategoryId = !string.IsNullOrEmpty(activeCatId)
+            ? activeCatId
+            : entry.Categories.FirstOrDefault()?.Id ?? "";
+    }
+
+    private RecipeCountInfoDto BuildRecipeCountInfo(
+        Item? productItem,
+        int outputQty,
+        IEnumerable<ItemQuantity> itemCosts,
+        IEnumerable<CurrencyQuantity> currencyCosts)
+    {
+        var info = new RecipeCountInfoDto
+        {
+            Owned = GetItemQty(productItem),
+            OutputQuantity = Math.Max(1, outputQty)
+        };
+
+        int? minTimes = null;
+        bool missingNonGold = false;
+        bool missingGold = false;
+
+        foreach (var ic in itemCosts)
+        {
+            if (ic.Item == null || ic.Quantity <= 0) continue;
+            int have = GetItemQty(ic.Item);
+            int times = have / ic.Quantity;
+            minTimes = minTimes.HasValue ? Math.Min(minTimes.Value, times) : times;
+            bool ins = have < ic.Quantity;
+            if (ins) missingNonGold = true;
+            info.Ingredients.Add(new IngredientCostDto
+            {
+                Id = ic.Item.Id,
+                Name = SafePlural(ic.Item.DisplayName, ic.Quantity),
+                IconUrl = _icons.Register("item_" + ic.Item.Id, ic.Item.Icon),
+                Required = ic.Quantity,
+                Available = have,
+                IsCurrency = false,
+                Insufficient = ins
+            });
+        }
+
+        foreach (var cc in currencyCosts)
+        {
+            if (cc.Currency == null || cc.Quantity <= 0) continue;
+            long have = _bank?.Wallet.GetQuantity(cc.Currency) ?? 0;
+            bool ins = have < cc.Quantity;
+            if (ins) missingGold = true;
+            else
+            {
+                int times = (int)Math.Min(int.MaxValue, have / cc.Quantity);
+                minTimes = minTimes.HasValue ? Math.Min(minTimes.Value, times) : times;
+            }
+            info.Ingredients.Add(new IngredientCostDto
+            {
+                Id = cc.Currency.Id,
+                Name = cc.Currency.DisplayName?.Text ?? cc.Currency.LocalId,
+                IconUrl = _icons.Register("cur_" + cc.Currency.Id, cc.Currency.Icon),
+                Required = cc.Quantity,
+                Available = have,
+                IsCurrency = true,
+                Insufficient = ins
+            });
+        }
+
+        info.MissingGoldOnly = missingGold && !missingNonGold;
+        info.CraftableTimes = info.MissingGoldOnly ? null : minTimes;
+        return info;
+    }
+
+    private FarmingSummaryDto BuildFarmingSummary()
+    {
+        var s = new FarmingSummaryDto();
+        if (_farming == null) return s;
+        foreach (var p in _farming.Passive.ActivePlots.Values)
+        {
+            if (!p.IsPurchased) continue;
+            s.TotalPlots++;
+            if (p.CanHarvest) s.ReadyCount++;
+            else if (p.PlantedRecipe != null) s.GrowingCount++;
+            else s.EmptyCount++;
+        }
+        return s;
+    }
+
+    private FarmingDetailDto BuildFarmingDetail(bool zh)
+    {
+        var dto = new FarmingDetailDto();
+        if (_farming == null) return dto;
+        dto.Level = _farming.Experience.Level;
+        bool farmUnlocked = IsSkillUnlocked(_farming);
+        dto.IsLocked = !farmUnlocked;
+        dto.UnlockConditions = farmUnlocked ? new() : GetSkillUnlockConditions(_farming);
+
+        foreach (var item in _farming.Passive.CompostItems)
+        {
+            int qty = GetItemQty(item);
+            if (qty <= 0) continue;
+            dto.Composts.Add(new ItemChoiceDto
+            {
+                Id = item.Id,
+                Name = SafePlural(item.DisplayName, qty),
+                IconUrl = _icons.Register("item_" + item.Id, item.Icon),
+                Quantity = qty
+            });
+        }
+
+        foreach (var cat in _farming.Passive.ActiveCategories.Values)
+        {
+            var catDto = new FarmingCategoryDto
+            {
+                Id = cat.Data.Id,
+                Name = cat.Data.DisplayName?.Text ?? cat.Data.LocalId
+            };
+
+            foreach (var p in cat.Plots)
+            {
+                bool unlocked = AreConditionsMet(p.Plot.Requirements);
+                string state = !p.IsPurchased ? "locked"
+                    : p.CanHarvest ? "ready"
+                    : p.PlantedRecipe != null ? "growing"
+                    : "empty";
+                double rem = p.State?.Timer?.TicksLeft / 60.0 ?? 0;
+                double prog = p.State?.Timer?.Progress ?? 0;
+
+                catDto.Plots.Add(new FarmingPlotDto
+                {
+                    Id = p.Plot.Id,
+                    Name = p.Plot.DisplayName?.Text ?? p.Plot.LocalId,
+                    IsPurchased = p.IsPurchased,
+                    CanPurchase = !p.IsPurchased && unlocked,
+                    PurchaseCostText = p.Plot.Costs != null ? string.Join(", ", ExtractCosts(p.Plot.Costs).Select(c => $"{c.Required:N0} {c.Name}")) : null,
+                    IsLocked = !p.IsPurchased && !unlocked,
+                    UnlockConditions = unlocked ? new() : ExtractConditions(p.Plot.Requirements),
+                    State = state,
+                    RecipeName = p.PlantedRecipe?.DisplayName?.Text,
+                    RecipeIconUrl = p.PlantedRecipe != null ? _icons.Register("rec_" + p.PlantedRecipe.Recipe.Id, p.PlantedRecipe.Icon) : null,
+                    RemainingSeconds = Math.Max(0, Math.Round(rem, 0)),
+                    Progress = Math.Clamp(prog, 0, 1),
+                    CompostName = p.CurrentCompost?.Item1 != null ? SafePlural(p.CurrentCompost.Value.Item1.DisplayName, 1) : null,
+                    CanHarvest = p.CanHarvest,
+                    CanPlant = p.CanPlant,
+                    CanWater = p.CanWater
+                });
+            }
+
+            foreach (var r in cat.Recipes)
+            {
+                if (!AreConditionsMet(r.DisplayRequirements)) continue;
+                bool rUnlocked = AreConditionsMet(r.Requirements);
+                var seedCost = r.Ingredients?.Items.FirstOrDefault();
+                catDto.Seeds.Add(new FarmingSeedDto
+                {
+                    Id = r.Id,
+                    Name = r.DisplayName?.Text ?? r.LocalId,
+                    IconUrl = _icons.Register("rec_" + r.Id, r.Icon),
+                    Owned = seedCost?.Item != null ? GetItemQty(seedCost.Item) : 0,
+                    SeedCost = seedCost?.Quantity ?? 1,
+                    IsLocked = !rUnlocked,
+                    UnlockConditions = rUnlocked ? new() : ExtractConditions(r.Requirements)
+                });
+            }
+
+            dto.Categories.Add(catDto);
+        }
+
+        return dto;
+    }
+
+    private BankSummaryDto BuildBankSummary()
+    {
+        if (_bank == null) return new BankSummaryDto();
+        return new BankSummaryDto
+        {
+            Gold = GetCurrencyQuantity("GoldPieces"),
+            SlayerCoins = GetCurrencyQuantity("SlayerCoins"),
+            UsedSlots = _bank.Inventory.StackCount,
+            MaxSlots = _bank.Inventory.MaxStacks
+        };
+    }
+
+    private void EnsureRecipeClassIndex(string locale, bool zh)
+    {
+        if (_itemClassIndex != null && _cachedIndexLocale == locale) return;
+        _cachedIndexLocale = locale;
+        var entries = new List<BankClassificationInput>();
+
+        var producedBy = new Dictionary<string, (string SkillId, string SkillName, string SubId, string SubName)>(StringComparer.Ordinal);
+        var bonusBy = new Dictionary<string, (string SkillId, string SkillName)>(StringComparer.Ordinal);
+
+        foreach (var entity in _skillEntities)
+        {
+            string sName = entity.DisplayName?.Text ?? entity.LocalId;
+            foreach (var comp in entity.Components.Values)
+            {
+                switch (comp)
+                {
+                    case WoodcuttingActionComponent wc:
+                        foreach (var t in wc.Trees.Values)
+                        {
+                            if (t.Recipe.Product?.Item != null)
+                                producedBy.TryAdd(t.Recipe.Product.Item.Id, (entity.Id, sName, t.Subcategory?.Id ?? "logs", t.Subcategory?.DisplayName?.Text ?? sName));
+                            foreach (var r in t.Recipe.RandomProductsPerCut.Concat(t.Recipe.RandomProductsPerHit))
+                                if (r.Item != null) bonusBy.TryAdd(r.Item.Id, (entity.Id, sName));
+                        }
+                        break;
+                    case MiningActionComponent mn:
+                        foreach (var rk in mn.Rocks.Values)
+                        {
+                            if (rk.Recipe.Product?.Item != null)
+                                producedBy.TryAdd(rk.Recipe.Product.Item.Id, (entity.Id, sName, rk.Subcategory?.Id ?? "ore", rk.Subcategory?.DisplayName?.Text ?? sName));
+                            foreach (var r in rk.Recipe.RandomProductsPerHit)
+                                if (r.Item != null) bonusBy.TryAdd(r.Item.Id, (entity.Id, sName));
+                        }
+                        break;
+                    case FishingActionComponent fi:
+                        foreach (var fr in fi.Recipes.Values)
+                        {
+                            if (fr.Recipe.JunkItem != null) bonusBy.TryAdd(fr.Recipe.JunkItem.Id, (entity.Id, sName));
+                            foreach (var sp in fr.Recipe.SpecialProducts)
+                                if (sp.Item != null) bonusBy.TryAdd(sp.Item.Id, (entity.Id, sName));
+                            if (fr.Recipe.RandomProducts != null)
+                            {
+                                foreach (var wp in fr.Recipe.RandomProducts.Items)
+                                    if (wp.Item != null) producedBy.TryAdd(wp.Item.Id, (entity.Id, sName, fr.Subcategory?.Id ?? "fish", fr.Subcategory?.DisplayName?.Text ?? sName));
+                            }
+                        }
+                        break;
+                    case ArtisanActionComponent art:
+                        foreach (var ar in art.ActiveRecipes.Values)
+                            foreach (var p in ar.Recipe.Products)
+                                if (p.Item != null) producedBy.TryAdd(p.Item.Id, (entity.Id, sName, ar.Subcategory?.Id ?? "crafted", ar.Subcategory?.DisplayName?.Text ?? ar.Category?.DisplayName?.Text ?? sName));
+                        break;
+                    case CookingActionComponent ck:
+                        foreach (var cr in ck.ActiveRecipes.Values)
+                            foreach (var p in cr.Recipe.Products)
+                                if (p.Item != null) producedBy.TryAdd(p.Item.Id, (entity.Id, sName, cr.Subcategory?.Id ?? "cooked", cr.Subcategory?.DisplayName?.Text ?? cr.Category?.DisplayName?.Text ?? sName));
+                        break;
+                    case HerbloreActionComponent hb:
+                        foreach (var hr in hb.ActiveRecipes.Values)
+                            foreach (var p in hr.Recipe.Products)
+                                if (p.Item != null) producedBy.TryAdd(p.Item.Id, (entity.Id, sName, hr.Subcategory?.Id ?? "potions", hr.Subcategory?.DisplayName?.Text ?? hr.Category?.DisplayName?.Text ?? sName));
+                        break;
+                }
+            }
+        }
+
+        if (_farming != null)
+        {
+            string fName = _farming.DisplayName?.Text ?? (zh ? "農業" : "Farming");
+            foreach (var cat in _farming.Passive.ActiveCategories.Values)
+            {
+                foreach (var r in cat.Recipes)
+                    if (r.Product?.Item != null)
+                        producedBy.TryAdd(r.Product.Item.Id, (_farming.Id, fName, cat.Data.Id, cat.Data.DisplayName?.Text ?? fName));
+            }
+        }
+
+        if (_boundGame != null)
+        {
+            foreach (var item in _boundGame.Data.GetDataRegistryOutput<Item>().GetAllObjects())
+            {
+                producedBy.TryGetValue(item.Id, out var prod);
+                bonusBy.TryGetValue(item.Id, out var bonus);
+                bool isEq = item.Capabilities.TryGet<EquipmentCapability>(out var eqCap) && eqCap != null;
+                string? slotName = isEq && eqCap?.OccupiesSlots != null ? eqCap.OccupiesSlots.FirstOrDefault()?.DisplayName?.Text : null;
+                string? otherSub = null;
+                if (string.IsNullOrEmpty(prod.SkillId) && string.IsNullOrEmpty(bonus.SkillId) && !isEq)
+                {
+                    if (item.Capabilities.TryGet<ToolbeltCapability>(out _)) otherSub = zh ? "工具與道具" : "Tools";
+                    else if (item.Capabilities.TryGet<FoodCapability>(out _)) otherSub = zh ? "食物" : "Food";
+                    else otherSub = zh ? "道具與其他" : "Misc & Openables";
+                }
+
+                entries.Add(new BankClassificationInput(
+                    item.Id,
+                    prod.SkillId,
+                    prod.SkillName,
+                    prod.SubId,
+                    prod.SubName,
+                    !string.IsNullOrEmpty(bonus.SkillId),
+                    bonus.SkillId,
+                    bonus.SkillName,
+                    isEq,
+                    slotName,
+                    false,
+                    otherSub));
+            }
+        }
+
+        _itemClassIndex = RecipeClassifier.IndexFromMetadata(entries, zh);
+    }
+
+    private GearCandidateDto BuildGearCandidate(Item item, EquipmentCapability eqCap, int qty, bool isEquipped, EquipmentCapability? compared)
+    {
+        var reqLines = new List<RequirementLineDto>();
+        bool reqMet = true;
+        if (eqCap.Requirements != null)
+        {
+            reqMet = eqCap.Requirements.AreMet;
+            foreach (var c in eqCap.Requirements.Conditions)
+            {
+                reqLines.Add(new RequirementLineDto
+                {
+                    Text = StripBbCode(c.GetDescription(false, false)),
+                    IsMet = c.IsMet
+                });
+            }
+        }
+
+        var stats = new List<StatComparisonDto>();
+        if (eqCap.Stats != null && _combat != null)
+        {
+            foreach (var sv in eqCap.Stats.Stats)
+            {
+                if (sv.Stat == null) continue;
+                double val = sv.Value;
+                double prev = compared?.Stats?.GetCombatStatTotal(sv.Stat) ?? 0;
+                double diff = isEquipped ? 0 : val - prev;
+                stats.Add(new StatComparisonDto
+                {
+                    Label = sv.Stat.DisplayName?.Text ?? sv.Stat.LocalId,
+                    Value = $"{val:0.#}",
+                    Delta = diff,
+                    DeltaText = (!isEquipped && Math.Abs(diff) > 0.001) ? (diff > 0 ? $"+{diff:0.#}" : $"{diff:0.#}") : null
+                });
+            }
+        }
+
+        var attacks = eqCap.Attacks?.Select(a => $"{a.Attack?.DisplayName?.Text} ({a.Chance * 100:0.#}%)").ToList() ?? new List<string>();
+        var setBonuses = new List<string>();
+        if (_combat != null && _combat.Equipment.TryGetSetBonusesForItem(item, out var sbl) && sbl != null)
+        {
+            foreach (var sb in sbl) setBonuses.Add(sb.DisplayName?.Text ?? sb.LocalId);
+        }
+
+        return new GearCandidateDto
+        {
+            ItemId = item.Id,
+            Name = SafePlural(item.DisplayName, qty),
+            IconUrl = _icons.Register("item_" + item.Id, item.Icon),
+            Quantity = qty,
+            IsEquipped = isEquipped,
+            RequirementsMet = reqMet,
+            Requirements = reqLines,
+            Stats = stats,
+            Effects = ExtractModifierValues(eqCap.Bonuses),
+            SpecialAttacks = attacks,
+            SetBonuses = setBonuses
+        };
+    }
+
+    private static void ReadEnemyDamageProfile(CombatEntity combat, out int maxHit, out double critChance, out double critMult)
+    {
+        maxHit = 0;
+        critChance = 0;
+        critMult = 1.0;
+        var st = combat.Enemy.Stats;
+        if (st == null) return;
+        maxHit = Math.Max(0, st.MaxHit.Value);
+        critChance = Math.Max(0, st.CriticalHitChance.Value);
+        critMult = Math.Max(1.0, st.CriticalHitMultiplier.Value);
+    }
+
+    private static IEnumerable<ActiveEquipmentSlot> EnumerateEquipmentSlots(EquipmentComponent eq)
+    {
+        var seen = new HashSet<EquipmentSlot>();
+        for (int x = eq.GridRangeX.Item1; x <= eq.GridRangeX.Item2; x++)
+        {
+            for (int y = eq.GridRangeY.Item1; y <= eq.GridRangeY.Item2; y++)
+            {
+                if (eq.TryGetSlotAtPosition(x, y, out var iface) && iface is ActiveEquipmentSlot active && seen.Add(active.Slot))
+                    yield return active;
+            }
+        }
+    }
+
+    private static ActiveEquipmentSlot? FindEquipmentSlot(EquipmentComponent eq, string slotId) =>
+        EnumerateEquipmentSlots(eq).FirstOrDefault(s => s.Slot.Id == slotId);
+
+    private List<IngredientCostDto> ExtractCosts(RecipeIngredients? costs)
+    {
+        var list = new List<IngredientCostDto>();
+        if (costs == null) return list;
+        foreach (var ic in costs.Items)
+        {
+            if (ic.Item == null) continue;
+            int have = GetItemQty(ic.Item);
+            list.Add(new IngredientCostDto
+            {
+                Id = ic.Item.Id,
+                Name = SafePlural(ic.Item.DisplayName, ic.Quantity),
+                IconUrl = _icons.Register("item_" + ic.Item.Id, ic.Item.Icon),
+                Required = ic.Quantity,
+                Available = have,
+                IsCurrency = false,
+                Insufficient = have < ic.Quantity
+            });
+        }
+        foreach (var cc in costs.Currencies)
+        {
+            if (cc.Currency == null) continue;
+            long have = _bank?.Wallet.GetQuantity(cc.Currency) ?? 0;
+            list.Add(new IngredientCostDto
+            {
+                Id = cc.Currency.Id,
+                Name = cc.Currency.DisplayName?.Text ?? cc.Currency.LocalId,
+                IconUrl = _icons.Register("cur_" + cc.Currency.Id, cc.Currency.Icon),
+                Required = cc.Quantity,
+                Available = have,
+                IsCurrency = true,
+                Insufficient = have < cc.Quantity
+            });
+        }
+        return list;
+    }
+
+    private static List<string> ExtractRewards(Rewards? r)
+    {
+        var list = new List<string>();
+        if (r == null) return list;
+        foreach (var i in r.Items) if (i.Item != null) list.Add($"{i.Quantity:N0} {SafePlural(i.Item.DisplayName, i.Quantity)}");
+        foreach (var c in r.Currency) if (c.Currency != null) list.Add($"{c.Quantity:N0} {c.Currency.DisplayName?.Text ?? c.Currency.LocalId}");
+        if (!string.IsNullOrWhiteSpace(r.CustomRewards?.Text)) list.Add(StripBbCode(r.CustomRewards.Text));
+        return list;
+    }
+
+    private static List<string> ExtractModifierValues(ModifierValues? mv)
+    {
+        var list = new List<string>();
+        if (mv == null) return list;
+        foreach (var cm in mv.Component)
+        {
+            try { list.Add(StripBbCode(cm.GetDescription(1.0))); } catch { }
+        }
+        foreach (var gm in mv.Global)
+        {
+            try { list.Add(StripBbCode(gm.GetDescription(1.0))); } catch { }
+        }
+        return list.Where(s => !string.IsNullOrWhiteSpace(s)).ToList();
+    }
+
+    private static List<string> ExtractModifierDescriptions(ModifierValues? mv) => ExtractModifierValues(mv);
+
+    private int GetItemQty(Item? item) => (item != null && _bank != null) ? _bank.Inventory.GetQuantity(item) : 0;
+
+    private long GetCurrencyQuantity(string localId)
+    {
+        if (_bank == null || _boundGame == null) return 0;
+        var cur = _boundGame.Data.GetDataRegistryOutput<Currency>().GetAllObjects()
+            .FirstOrDefault(c => c.LocalId == localId || c.Id.EndsWith(":" + localId, StringComparison.Ordinal));
+        return cur != null ? _bank.Wallet.GetQuantity(cur) : 0;
+    }
+
+    private static bool AreConditionsMet(ConditionGroup? cg) => cg == null || cg.AreMet;
+
+    private static List<string> ExtractConditions(ConditionGroup? cg)
+    {
+        var list = new List<string>();
+        if (cg == null) return list;
+        foreach (var c in cg.Conditions)
+        {
+            if (c.IsMet) continue;
+            string txt = StripBbCode(c.GetDescription(false, false));
+            if (!string.IsNullOrWhiteSpace(txt)) list.Add(txt);
+        }
+        return list;
+    }
+
+    private static double ComputeLevelProgress(ExperienceComponent? xp)
+    {
+        if (xp == null) return 0;
+        if (xp.Level >= xp.LevelCap) return 1;
+        double cur = xp.Table.GetXpForLevel(xp.Level);
+        double next = xp.Table.GetXpForLevel(xp.Level + 1);
+        return next > cur ? Math.Clamp((xp.Xp - cur) / (next - cur), 0, 1) : 1;
+    }
+
+    private static bool HasActiveSkillAction(GameEntity entity) =>
+        entity.Components.Values.Any(c => c is ActionComponent && c is not CombatActionComponent);
+
+    private static string SafePlural(GamesByMalcs.Melvor2.Localization.PluralString? ps, int count) =>
+        ps?.GetPluralText(count) ?? "";
+
+    private static string StripBbCode(string s) =>
+        string.IsNullOrEmpty(s) ? "" : BbCodeRegex.Replace(s, "").Trim();
+
+    private static string GetLocale()
+    {
+        try { return TranslationServer.GetLocale() ?? "en"; }
+        catch { return "en"; }
+    }
+
+    private static bool IsChinese(string locale) =>
+        locale.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+
+    private bool IsSkillDisplayed(GameEntity entity) =>
+        !_skillNavOptions.TryGetValue(entity.Id, out var opt) || AreConditionsMet(opt.DisplayRequirements);
+
+    private bool IsSkillUnlocked(GameEntity entity) =>
+        !_skillNavOptions.TryGetValue(entity.Id, out var opt) || AreConditionsMet(opt.Requirements);
+
+    private List<string> GetSkillUnlockConditions(GameEntity entity) =>
+        _skillNavOptions.TryGetValue(entity.Id, out var opt) ? ExtractConditions(opt.Requirements) : new List<string>();
+
+    private RecipeCountInfoDto BuildFishingItemInfo(GameEntity entity, ActiveFishingRecipe rec, bool zh)
+    {
+        int owned = 0;
+        if (rec.PriorityProduct != null)
+        {
+            owned = GetItemQty(rec.PriorityProduct);
+        }
+        else if (rec.Recipe.RandomProducts != null)
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var wp in rec.Recipe.RandomProducts.Items)
+            {
+                if (wp.Item != null && seen.Add(wp.Item.Id))
+                    owned += GetItemQty(wp.Item);
+            }
+        }
+
+        var info = new RecipeCountInfoDto { Owned = owned };
+        if (entity is FishingEntity fe && fe.BaitComponent?.SelectedBait != null)
+        {
+            int qty = GetItemQty(fe.BaitComponent.SelectedBait);
+            if (qty > 0)
+            {
+                info.EquippedSupplyLabel = zh ? $"魚餌 ({SafePlural(fe.BaitComponent.SelectedBait.DisplayName, qty)})" : $"Bait ({SafePlural(fe.BaitComponent.SelectedBait.DisplayName, qty)})";
+                info.EquippedSupplyCount = qty;
+            }
+        }
+        else if (entity is FishingEntity fe2)
+        {
+            var tbBait = FindToolbeltSupply(fe2.Toolbelt, cap => cap != null && cap.FitsInSlot?.Id?.Contains("Bait", StringComparison.OrdinalIgnoreCase) == true);
+            if (tbBait.HasValue && tbBait.Value.Quantity > 0)
+            {
+                info.EquippedSupplyLabel = zh ? $"魚餌 ({tbBait.Value.Name})" : $"Bait ({tbBait.Value.Name})";
+                info.EquippedSupplyCount = tbBait.Value.Quantity;
+            }
+        }
+        return info;
+    }
+
+    private RecipeCountInfoDto BuildHuntingItemInfo(HuntingActionComponent hu, ActiveHuntingAnimal animal, bool zh)
+    {
+        var firstProd = animal.Animal.Products.FirstOrDefault()?.Item;
+        var info = new RecipeCountInfoDto { Owned = GetItemQty(firstProd) };
+
+        if (hu.CurrentTrap != null)
+        {
+            int trapQty = GetItemQty(hu.CurrentTrap);
+            if (trapQty > 0)
+            {
+                info.EquippedSupplyLabel = zh ? $"陷阱 ({SafePlural(hu.CurrentTrap.DisplayName, trapQty)})" : $"Trap ({SafePlural(hu.CurrentTrap.DisplayName, trapQty)})";
+                info.EquippedSupplyCount = trapQty;
+            }
+        }
+        else if (hu.Entity is HuntingEntity he)
+        {
+            var tbTrap = FindToolbeltSupply(he.Toolbelt, cap => cap != null && cap.FitsInSlot?.Id?.Contains("Trap", StringComparison.OrdinalIgnoreCase) == true);
+            if (tbTrap.HasValue && tbTrap.Value.Quantity > 0)
+            {
+                info.EquippedSupplyLabel = zh ? $"陷阱 ({tbTrap.Value.Name})" : $"Trap ({tbTrap.Value.Name})";
+                info.EquippedSupplyCount = tbTrap.Value.Quantity;
+            }
+        }
+        return info;
+    }
+
+    private static (string Name, int Quantity)? FindToolbeltSupply(ToolbeltComponent? tb, Func<ToolbeltCapability?, bool> predicate)
+    {
+        if (tb == null) return null;
+        for (int x = tb.GridRangeX.Item1; x <= tb.GridRangeX.Item2; x++)
+        {
+            for (int y = tb.GridRangeY.Item1; y <= tb.GridRangeY.Item2; y++)
+            {
+                if (tb.TryGetSlotAtPosition(x, y, out var iface) && iface is ActiveToolbeltSlot active && active.Equipped != null && active.Quantity > 0)
+                {
+                    if (predicate(active.Equipped.Toolbelt))
+                        return (SafePlural(active.Equipped.Item.DisplayName, active.Quantity), active.Quantity);
+                }
+            }
+        }
+        return null;
+    }
+
+    private static AutoEatMode ParseEatMode(string s) => s.ToLowerInvariant() switch
+    {
+        "optimal" => AutoEatMode.Optimal,
+        "custom" => AutoEatMode.Custom,
+        _ => AutoEatMode.Default
+    };
+}

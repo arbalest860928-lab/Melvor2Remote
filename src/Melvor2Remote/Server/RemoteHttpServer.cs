@@ -1,0 +1,621 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Reflection;
+using System.Text;
+using System.Text.Json;
+using System.Web;
+using Melvor2Remote.Core;
+
+namespace Melvor2Remote.Server;
+
+/// <summary>
+/// Lightweight async HTTP/1.1 server built directly on TcpListener so Windows players
+/// never need Administrator rights or netsh urlacl reservations.
+/// Enforces remote IP filtering matching the selected interface (Tailscale or LAN).
+/// </summary>
+public sealed class RemoteHttpServer : IDisposable
+{
+    private readonly IGameBridge _bridge;
+    private readonly AuthManager _auth;
+    private readonly RemoteConfig _config;
+    private readonly Action<string> _log;
+
+    private TcpListener? _listener;
+    private CancellationTokenSource? _cts;
+    private IPAddress? _allowedInterfaceIp;
+    private int _port;
+    private readonly object _stateLock = new();
+
+    private readonly byte[] _indexHtml;
+    private readonly byte[] _stylesCss;
+    private readonly byte[] _appJs;
+    private readonly byte[] _appIconSvg;
+
+    public bool IsRunning { get { lock (_stateLock) return _listener != null; } }
+    public int Port { get { lock (_stateLock) return _port; } }
+    public string BoundIp { get { lock (_stateLock) return _allowedInterfaceIp?.ToString() ?? "127.0.0.1"; } }
+
+    public event Action? StateChanged;
+
+    public RemoteHttpServer(IGameBridge bridge, AuthManager auth, RemoteConfig config, Action<string>? log = null)
+    {
+        _bridge = bridge;
+        _auth = auth;
+        _config = config;
+        _log = log ?? (_ => { });
+
+        _indexHtml = LoadEmbeddedResource("Melvor2Remote.WebUI.index.html");
+        _stylesCss = LoadEmbeddedResource("Melvor2Remote.WebUI.styles.css");
+        _appJs = LoadEmbeddedResource("Melvor2Remote.WebUI.app.js");
+        _appIconSvg = Encoding.UTF8.GetBytes(BuildAppIconSvg());
+    }
+
+    public string GetPairingUrl()
+    {
+        string ip = BoundIp;
+        return $"http://{ip}:{Port}/?pair={_auth.CurrentPairingCode}";
+    }
+
+    public void Start(string interfaceIp, int port = 17842)
+    {
+        lock (_stateLock)
+        {
+            if (_listener != null) StopInternal();
+
+            if (!IPAddress.TryParse(interfaceIp, out IPAddress? parsedIp))
+                parsedIp = IPAddress.Loopback;
+
+            var listener = new TcpListener(IPAddress.Any, port);
+            listener.Server.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+            listener.Start(64);
+
+            _listener = listener;
+            _allowedInterfaceIp = parsedIp;
+            _port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            _cts = new CancellationTokenSource();
+
+            var token = _cts.Token;
+            _ = Task.Run(() => AcceptLoopAsync(listener, token), token);
+            _log($"Server started on http://{parsedIp}:{_port}/");
+        }
+        StateChanged?.Invoke();
+    }
+
+    public void Stop()
+    {
+        lock (_stateLock)
+        {
+            StopInternal();
+        }
+        StateChanged?.Invoke();
+    }
+
+    private void StopInternal()
+    {
+        if (_cts != null)
+        {
+            try { _cts.Cancel(); } catch { }
+            _cts.Dispose();
+            _cts = null;
+        }
+        if (_listener != null)
+        {
+            try { _listener.Stop(); } catch { }
+            _listener = null;
+            _log("Server stopped.");
+        }
+    }
+
+    private async Task AcceptLoopAsync(TcpListener listener, CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            TcpClient client;
+            try
+            {
+                client = await listener.AcceptTcpClientAsync(ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { break; }
+            catch (ObjectDisposedException) { break; }
+            catch (SocketException) { if (ct.IsCancellationRequested) break; continue; }
+
+            _ = Task.Run(() => HandleClientAsync(client, ct), ct);
+        }
+    }
+
+    private async Task HandleClientAsync(TcpClient client, CancellationToken ct)
+    {
+        using (client)
+        {
+            client.ReceiveTimeout = 10_000;
+            client.SendTimeout = 10_000;
+
+            var remoteIp = (client.Client.RemoteEndPoint as IPEndPoint)?.Address;
+            IPAddress? allowedIp;
+            lock (_stateLock) allowedIp = _allowedInterfaceIp;
+
+            if (remoteIp == null || !NetworkDiscovery.IsAllowedRemoteIp(remoteIp, allowedIp))
+            {
+                return;
+            }
+
+            using var stream = client.GetStream();
+            var req = await ReadHttpRequestAsync(stream, ct).ConfigureAwait(false);
+            if (req == null) return;
+
+            try
+            {
+                await RouteRequestAsync(stream, req, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _log($"HTTP error on {req.Method} {req.Path}: {ex.Message}");
+                await WriteJsonAsync(stream, 500, CommandResult.Fail("Internal server error."), ct).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private async Task RouteRequestAsync(NetworkStream stream, ParsedRequest req, CancellationToken ct)
+    {
+        string path = req.Path;
+
+        if (req.Method == "OPTIONS")
+        {
+            await WriteResponseAsync(stream, 204, "text/plain", Array.Empty<byte>(), null, ct).ConfigureAwait(false);
+            return;
+        }
+
+        // Static public assets (no auth required so browser & iOS Home Screen can bootstrap).
+        if (req.Method == "GET" && (path == "/" || path == "/index.html"))
+        {
+            await WriteResponseAsync(stream, 200, "text/html; charset=utf-8", _indexHtml,
+                new[] { "Cache-Control: no-store" }, ct).ConfigureAwait(false);
+            return;
+        }
+        if (req.Method == "GET" && path == "/styles.css")
+        {
+            await WriteResponseAsync(stream, 200, "text/css; charset=utf-8", _stylesCss,
+                new[] { "Cache-Control: no-store" }, ct).ConfigureAwait(false);
+            return;
+        }
+        if (req.Method == "GET" && path == "/app.js")
+        {
+            await WriteResponseAsync(stream, 200, "application/javascript; charset=utf-8", _appJs,
+                new[] { "Cache-Control: no-store" }, ct).ConfigureAwait(false);
+            return;
+        }
+        if (req.Method == "GET" && (path == "/icon.svg" || path == "/apple-touch-icon.png"))
+        {
+            await WriteResponseAsync(stream, 200, "image/svg+xml", _appIconSvg,
+                new[] { "Cache-Control: public, max-age=86400" }, ct).ConfigureAwait(false);
+            return;
+        }
+        if (req.Method == "GET" && path == "/manifest.webmanifest")
+        {
+            string? ticket = req.Query.TryGetValue("ticket", out var t) ? t : null;
+            bool validTicket = _auth.IsValidPwaTicket(ticket);
+            string startUrl = validTicket ? $"/?pwa_ticket={Uri.EscapeDataString(ticket!)}" : "/";
+            var manifest = new
+            {
+                name = "Melvor2Remote",
+                short_name = "Melvor2",
+                start_url = startUrl,
+                scope = "/",
+                display = "standalone",
+                background_color = "#111318",
+                theme_color = "#111318",
+                icons = new[]
+                {
+                    new { src = "/icon.svg", sizes = "any", type = "image/svg+xml", purpose = "any maskable" }
+                }
+            };
+            byte[] bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(manifest, RemoteJson.Options));
+            await WriteResponseAsync(stream, 200, "application/manifest+json; charset=utf-8", bytes,
+                new[] { "Cache-Control: no-store" }, ct).ConfigureAwait(false);
+            return;
+        }
+
+        // Auth endpoints
+        if (req.Method == "POST" && path == "/api/auth/pair")
+        {
+            var body = DeserializeBody<PairRequest>(req.Body);
+            string? token = _auth.ExchangePairingCode(body?.Code, body?.Label ?? "Phone");
+            if (token == null)
+            {
+                await WriteJsonAsync(stream, 401, CommandResult.Fail("Invalid or expired pairing code."), ct).ConfigureAwait(false);
+                return;
+            }
+            StateChanged?.Invoke(); // Code rotated on UI
+            await WriteJsonAsync(stream, 200, new { ok = true, token }, ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (req.Method == "POST" && path == "/api/auth/pwa-exchange")
+        {
+            var body = DeserializeBody<PwaTicketRequest>(req.Body);
+            string? token = _auth.ExchangePwaTicket(body?.Ticket, "Home Screen App");
+            if (token == null)
+            {
+                await WriteJsonAsync(stream, 401, CommandResult.Fail("Install ticket expired or already used."), ct).ConfigureAwait(false);
+                return;
+            }
+            await WriteJsonAsync(stream, 200, new { ok = true, token }, ct).ConfigureAwait(false);
+            return;
+        }
+
+        // Icons are requested via <img>, so allow either Bearer token or valid ?token= query param.
+        if (req.Method == "GET" && path.StartsWith("/api/icon/", StringComparison.Ordinal))
+        {
+            string? token = ExtractToken(req, allowQuery: true);
+            if (!_auth.ValidateBearerToken(token))
+            {
+                await WriteJsonAsync(stream, 401, CommandResult.Fail("Unauthorized"), ct).ConfigureAwait(false);
+                return;
+            }
+            string key = Uri.UnescapeDataString(path["/api/icon/".Length..]);
+            var icon = _bridge.GetIcon(key);
+            if (icon == null)
+            {
+                await WriteResponseAsync(stream, 404, "text/plain", Encoding.UTF8.GetBytes("Not found"), null, ct).ConfigureAwait(false);
+                return;
+            }
+            if (req.Headers.TryGetValue("if-none-match", out string? inm) && inm == icon.Value.ETag)
+            {
+                await WriteResponseAsync(stream, 304, icon.Value.ContentType, Array.Empty<byte>(),
+                    new[] { $"ETag: {icon.Value.ETag}", "Cache-Control: private, max-age=86400" }, ct).ConfigureAwait(false);
+                return;
+            }
+            await WriteResponseAsync(stream, 200, icon.Value.ContentType, icon.Value.Bytes,
+                new[] { $"ETag: {icon.Value.ETag}", "Cache-Control: private, max-age=86400" }, ct).ConfigureAwait(false);
+            return;
+        }
+
+        // All remaining /api/* routes strictly require Bearer Authorization header.
+        if (!path.StartsWith("/api/", StringComparison.Ordinal))
+        {
+            await WriteResponseAsync(stream, 404, "text/plain", Encoding.UTF8.GetBytes("Not found"), null, ct).ConfigureAwait(false);
+            return;
+        }
+
+        string? bearer = ExtractToken(req, allowQuery: false);
+        if (!_auth.ValidateBearerToken(bearer))
+        {
+            await WriteJsonAsync(stream, 401, CommandResult.Fail("Unauthorized"), ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (req.Method == "POST" && path == "/api/auth/pwa-ticket")
+        {
+            string ticket = _auth.CreatePwaInstallTicket(300);
+            await WriteJsonAsync(stream, 200, new { ok = true, ticket }, ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (req.Method == "GET" && path == "/api/snapshot")
+        {
+            int win = _config.Snapshot().GainsWindowMinutes;
+            if (req.Query.TryGetValue("window", out var wStr) && int.TryParse(wStr, out int parsed))
+                win = Math.Clamp(parsed, 1, 1440);
+            var snap = _bridge.GetSnapshot(win);
+            snap.AllowControls = _config.Snapshot().AllowControls;
+            await WriteJsonAsync(stream, 200, snap, ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (req.Method == "GET" && path == "/api/skills")
+        {
+            await WriteJsonAsync(stream, 200, _bridge.GetSkillsSnapshot(), ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (req.Method == "GET" && path == "/api/bank")
+        {
+            await WriteJsonAsync(stream, 200, _bridge.GetBankSnapshot(), ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (req.Method == "GET" && path == "/api/shop")
+        {
+            await WriteJsonAsync(stream, 200, _bridge.GetShopSnapshot(), ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (req.Method == "GET" && path == "/api/quests")
+        {
+            await WriteJsonAsync(stream, 200, _bridge.GetQuestsSnapshot(), ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (req.Method == "GET" && path == "/api/completion")
+        {
+            await WriteJsonAsync(stream, 200, _bridge.GetCompletionSnapshot(), ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (req.Method == "GET" && path == "/api/gear/slot")
+        {
+            string slotId = req.Query.TryGetValue("id", out var sid) ? sid : "";
+            await WriteJsonAsync(stream, 200, _bridge.GetGearSlotDetail(slotId), ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (req.Method == "POST" && path == "/api/command")
+        {
+            var cmd = DeserializeBody<CommandRequest>(req.Body);
+            if (cmd == null || string.IsNullOrWhiteSpace(cmd.Action))
+            {
+                await WriteJsonAsync(stream, 400, CommandResult.Fail("Missing command action."), ct).ConfigureAwait(false);
+                return;
+            }
+
+            // Read-only preference updates are allowed even when AllowControls is off?
+            // Keep strict: only gains_window / gains_reset / eat_mode? No, eat_mode & combat actions modify gameplay,
+            // so gate ALL gameplay mutations behind AllowControls.
+            bool isViewPreferenceOnly = cmd.Action is "gains_window" or "gains_reset";
+            if (!isViewPreferenceOnly && !_config.Snapshot().AllowControls)
+            {
+                await WriteJsonAsync(stream, 403, CommandResult.Fail("Controls are disabled on PC (view-only mode)."), ct).ConfigureAwait(false);
+                return;
+            }
+
+            // Reject stale commands older than 15 seconds if client sends a timestamp.
+            if (cmd.ClientTimestampMs.HasValue)
+            {
+                long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                if (Math.Abs(nowMs - cmd.ClientTimestampMs.Value) > 15_000)
+                {
+                    await WriteJsonAsync(stream, 400, CommandResult.Fail("Command expired."), ct).ConfigureAwait(false);
+                    return;
+                }
+            }
+
+            var res = _bridge.ExecuteCommand(cmd);
+            await WriteJsonAsync(stream, res.Ok ? 200 : 400, res, ct).ConfigureAwait(false);
+            return;
+        }
+
+        await WriteJsonAsync(stream, 404, CommandResult.Fail("Unknown endpoint."), ct).ConfigureAwait(false);
+    }
+
+    private static string? ExtractToken(ParsedRequest req, bool allowQuery)
+    {
+        if (req.Headers.TryGetValue("authorization", out string? auth) &&
+            auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+        {
+            return auth["Bearer ".Length..].Trim();
+        }
+        if (allowQuery && req.Query.TryGetValue("token", out string? qt))
+            return qt;
+        return null;
+    }
+
+    private static T? DeserializeBody<T>(byte[] body)
+    {
+        if (body.Length == 0) return default;
+        try { return JsonSerializer.Deserialize<T>(body, RemoteJson.Options); }
+        catch { return default; }
+    }
+
+    private static async Task WriteJsonAsync(NetworkStream stream, int status, object payload, CancellationToken ct)
+    {
+        byte[] bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(payload, RemoteJson.Options));
+        await WriteResponseAsync(stream, status, "application/json; charset=utf-8", bytes,
+            new[] { "Cache-Control: no-store" }, ct).ConfigureAwait(false);
+    }
+
+    private static async Task WriteResponseAsync(
+        NetworkStream stream,
+        int status,
+        string contentType,
+        byte[] body,
+        string[]? extraHeaders,
+        CancellationToken ct)
+    {
+        string reason = status switch
+        {
+            200 => "OK",
+            204 => "No Content",
+            304 => "Not Modified",
+            400 => "Bad Request",
+            401 => "Unauthorized",
+            403 => "Forbidden",
+            404 => "Not Found",
+            _ => "Error"
+        };
+
+        var sb = new StringBuilder();
+        sb.Append($"HTTP/1.1 {status} {reason}\r\n");
+        sb.Append($"Content-Type: {contentType}\r\n");
+        sb.Append($"Content-Length: {body.Length}\r\n");
+        sb.Append("X-Content-Type-Options: nosniff\r\n");
+        sb.Append("Connection: close\r\n");
+        if (extraHeaders != null)
+            foreach (var h in extraHeaders) sb.Append(h).Append("\r\n");
+        sb.Append("\r\n");
+
+        byte[] headerBytes = Encoding.ASCII.GetBytes(sb.ToString());
+        await stream.WriteAsync(headerBytes, ct).ConfigureAwait(false);
+        if (body.Length > 0)
+            await stream.WriteAsync(body, ct).ConfigureAwait(false);
+        await stream.FlushAsync(ct).ConfigureAwait(false);
+    }
+
+    private sealed record ParsedRequest(
+        string Method,
+        string Path,
+        Dictionary<string, string> Query,
+        Dictionary<string, string> Headers,
+        byte[] Body);
+
+    private static async Task<ParsedRequest?> ReadHttpRequestAsync(NetworkStream stream, CancellationToken ct)
+    {
+        var buffer = new byte[16 * 1024];
+        using var ms = new MemoryStream();
+        int headerEnd = -1;
+
+        while (ms.Length < 64 * 1024)
+        {
+            int read = await stream.ReadAsync(buffer, ct).ConfigureAwait(false);
+            if (read <= 0) return null;
+            ms.Write(buffer, 0, read);
+            byte[] data = ms.GetBuffer();
+            int len = (int)ms.Length;
+            headerEnd = IndexOfHeaderEnd(data, len);
+            if (headerEnd >= 0) break;
+        }
+        if (headerEnd < 0) return null;
+
+        byte[] raw = ms.ToArray();
+        string headerText = Encoding.ASCII.GetString(raw, 0, headerEnd);
+        string[] lines = headerText.Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+        if (lines.Length == 0) return null;
+
+        string[] reqLine = lines[0].Split(' ');
+        if (reqLine.Length < 2) return null;
+        string method = reqLine[0].ToUpperInvariant();
+        string target = reqLine[1];
+
+        string path = target;
+        var query = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        int qIdx = target.IndexOf('?');
+        if (qIdx >= 0)
+        {
+            path = target[..qIdx];
+            var parsed = HttpUtility.ParseQueryString(target[(qIdx + 1)..]);
+            foreach (string? k in parsed.AllKeys)
+                if (k != null) query[k] = parsed[k] ?? "";
+        }
+
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 1; i < lines.Length; i++)
+        {
+            int colon = lines[i].IndexOf(':');
+            if (colon <= 0) continue;
+            string name = lines[i][..colon].Trim().ToLowerInvariant();
+            string val = lines[i][(colon + 1)..].Trim();
+            headers[name] = val;
+        }
+
+        byte[] body;
+        int bodyOffset = headerEnd + 4;
+        int alreadyHave = Math.Max(0, raw.Length - bodyOffset);
+        bool isChunked = headers.TryGetValue("transfer-encoding", out string? te) &&
+                         te.Contains("chunked", StringComparison.OrdinalIgnoreCase);
+
+        if (isChunked)
+        {
+            body = await ReadChunkedBodyAsync(stream, raw, bodyOffset, alreadyHave, 256 * 1024, ct).ConfigureAwait(false);
+        }
+        else
+        {
+            int contentLength = 0;
+            if (headers.TryGetValue("content-length", out string? clStr))
+                int.TryParse(clStr, out contentLength);
+            contentLength = Math.Clamp(contentLength, 0, 256 * 1024);
+
+            body = new byte[contentLength];
+            if (alreadyHave > 0)
+                Array.Copy(raw, bodyOffset, body, 0, Math.Min(alreadyHave, contentLength));
+
+            int remaining = contentLength - Math.Min(alreadyHave, contentLength);
+            int pos = Math.Min(alreadyHave, contentLength);
+            while (remaining > 0)
+            {
+                int r = await stream.ReadAsync(body.AsMemory(pos, remaining), ct).ConfigureAwait(false);
+                if (r <= 0) break;
+                pos += r;
+                remaining -= r;
+            }
+        }
+
+        return new ParsedRequest(method, path, query, headers, body);
+    }
+
+    private static async Task<byte[]> ReadChunkedBodyAsync(
+        NetworkStream stream, byte[] initialRaw, int initialOffset, int initialLen, int maxBytes, CancellationToken ct)
+    {
+        var buf = new List<byte>(Math.Max(initialLen, 1024));
+        for (int i = 0; i < initialLen; i++) buf.Add(initialRaw[initialOffset + i]);
+
+        var readTmp = new byte[4096];
+        async Task<bool> FillMoreAsync()
+        {
+            int r = await stream.ReadAsync(readTmp, ct).ConfigureAwait(false);
+            if (r <= 0) return false;
+            for (int i = 0; i < r; i++) buf.Add(readTmp[i]);
+            return true;
+        }
+
+        using var outMs = new MemoryStream();
+        int cursor = 0;
+        while (outMs.Length <= maxBytes)
+        {
+            int lineEnd = -1;
+            while (true)
+            {
+                for (int i = cursor; i <= buf.Count - 2; i++)
+                {
+                    if (buf[i] == '\r' && buf[i + 1] == '\n') { lineEnd = i; break; }
+                }
+                if (lineEnd >= 0) break;
+                if (!await FillMoreAsync().ConfigureAwait(false)) return outMs.ToArray();
+            }
+
+            string sizeLine = Encoding.ASCII.GetString(buf.GetRange(cursor, lineEnd - cursor).ToArray());
+            cursor = lineEnd + 2;
+            int semi = sizeLine.IndexOf(';');
+            if (semi >= 0) sizeLine = sizeLine[..semi];
+            if (!int.TryParse(sizeLine.Trim(), System.Globalization.NumberStyles.HexNumber, null, out int chunkSize) || chunkSize <= 0)
+                break;
+
+            while (buf.Count - cursor < chunkSize + 2)
+            {
+                if (!await FillMoreAsync().ConfigureAwait(false)) break;
+            }
+
+            int take = Math.Min(chunkSize, Math.Max(0, buf.Count - cursor));
+            int allowed = Math.Min(take, maxBytes - (int)outMs.Length);
+            if (allowed > 0)
+                outMs.Write(buf.GetRange(cursor, allowed).ToArray(), 0, allowed);
+            cursor += take;
+            if (cursor + 2 <= buf.Count && buf[cursor] == '\r' && buf[cursor + 1] == '\n')
+                cursor += 2;
+        }
+        return outMs.ToArray();
+    }
+
+    private static int IndexOfHeaderEnd(byte[] data, int len)
+    {
+        for (int i = 0; i <= len - 4; i++)
+        {
+            if (data[i] == '\r' && data[i + 1] == '\n' && data[i + 2] == '\r' && data[i + 3] == '\n')
+                return i;
+        }
+        return -1;
+    }
+
+    private static byte[] LoadEmbeddedResource(string name)
+    {
+        var asm = Assembly.GetExecutingAssembly();
+        using var stream = asm.GetManifestResourceStream(name);
+        if (stream == null) return Encoding.UTF8.GetBytes($"/* Missing embedded resource: {name} */");
+        using var ms = new MemoryStream();
+        stream.CopyTo(ms);
+        return ms.ToArray();
+    }
+
+    private static string BuildAppIconSvg() =>
+        """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 180">
+          <rect width="180" height="180" rx="40" fill="#111318"/>
+          <rect x="14" y="14" width="152" height="152" rx="30" fill="#1a1d24" stroke="#e5b84b" stroke-width="5"/>
+          <path d="M50 124V58l40 38 40-38v66" fill="none" stroke="#e5b84b" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="90" cy="44" r="7" fill="#e5b84b"/>
+        </svg>
+        """;
+
+    public void Dispose() => Stop();
+
+    private sealed class PairRequest { public string? Code { get; set; } public string? Label { get; set; } }
+    private sealed class PwaTicketRequest { public string? Ticket { get; set; } }
+}

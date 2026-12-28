@@ -1,0 +1,27 @@
+# Build artifacts
+bin/
+obj/
+dist/
+*.dll
+*.pdb
+*.exe
+*.deps.json
+*.runtimeconfig.json
+*.zip
+
+# IDE & OS
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+.DS_Store
+Thumbs.db
+
+# Mod runtime config & local refs (never commit game files or secrets)
+remote-config.json
+refs/
+lib/
+game_refs/
+*.sav
+*.log

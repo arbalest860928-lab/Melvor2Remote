@@ -1,0 +1,127 @@
+using System.Text.Json;
+
+namespace Melvor2Remote.Core;
+
+public sealed class PairedDeviceEntry
+{
+    public string TokenHash { get; set; } = "";
+    public string Label { get; set; } = "";
+    public long PairedAtUnixMs { get; set; }
+}
+
+public sealed class RemoteConfigData
+{
+    public int Port { get; set; } = 17842;
+    public string SelectedInterfaceIp { get; set; } = "";
+    public bool AllowControls { get; set; } = false;
+    public bool AutoStart { get; set; } = false;
+    public bool KeepPairedAndControlsOnRestart { get; set; } = false;
+    public string AutoEatMode { get; set; } = "default";
+    public int CustomAutoEatPercent { get; set; } = 25;
+    public int GainsWindowMinutes { get; set; } = 60;
+    public List<PairedDeviceEntry> PairedDevices { get; set; } = new();
+}
+
+/// <summary>
+/// Stores mod settings solely in mods/Melvor2Remote/remote-config.json.
+/// Never touches the game's save files.
+/// </summary>
+public sealed class RemoteConfig
+{
+    private readonly string _filePath;
+    private readonly object _lock = new();
+    private RemoteConfigData _data;
+
+    public RemoteConfig(string directory)
+    {
+        Directory.CreateDirectory(directory);
+        _filePath = Path.Combine(directory, "remote-config.json");
+        _data = LoadInternal();
+    }
+
+    private RemoteConfigData LoadInternal()
+    {
+        try
+        {
+            if (File.Exists(_filePath))
+            {
+                string json = File.ReadAllText(_filePath);
+                var loaded = JsonSerializer.Deserialize<RemoteConfigData>(json, RemoteJson.IndentedOptions);
+                if (loaded != null)
+                {
+                    if (!loaded.KeepPairedAndControlsOnRestart)
+                    {
+                        loaded.AllowControls = false;
+                        loaded.PairedDevices = new List<PairedDeviceEntry>();
+                    }
+                    if (loaded.Port is <= 0 or > 65535) loaded.Port = 17842;
+                    loaded.CustomAutoEatPercent = Math.Clamp(loaded.CustomAutoEatPercent, 5, 95);
+                    loaded.GainsWindowMinutes = Math.Clamp(loaded.GainsWindowMinutes, 1, 1440);
+                    return loaded;
+                }
+            }
+        }
+        catch
+        {
+            // Fall back to safe defaults if file is missing or malformed.
+        }
+        return new RemoteConfigData();
+    }
+
+    public RemoteConfigData Snapshot()
+    {
+        lock (_lock)
+        {
+            return new RemoteConfigData
+            {
+                Port = _data.Port,
+                SelectedInterfaceIp = _data.SelectedInterfaceIp,
+                AllowControls = _data.AllowControls,
+                AutoStart = _data.AutoStart,
+                KeepPairedAndControlsOnRestart = _data.KeepPairedAndControlsOnRestart,
+                AutoEatMode = _data.AutoEatMode,
+                CustomAutoEatPercent = _data.CustomAutoEatPercent,
+                GainsWindowMinutes = _data.GainsWindowMinutes,
+                PairedDevices = _data.PairedDevices.Select(d => new PairedDeviceEntry
+                {
+                    TokenHash = d.TokenHash,
+                    Label = d.Label,
+                    PairedAtUnixMs = d.PairedAtUnixMs
+                }).ToList()
+            };
+        }
+    }
+
+    public void Update(Action<RemoteConfigData> mutate)
+    {
+        lock (_lock)
+        {
+            mutate(_data);
+            _data.CustomAutoEatPercent = Math.Clamp(_data.CustomAutoEatPercent, 5, 95);
+            _data.GainsWindowMinutes = Math.Clamp(_data.GainsWindowMinutes, 1, 1440);
+            SaveInternal();
+        }
+    }
+
+    private void SaveInternal()
+    {
+        var copy = new RemoteConfigData
+        {
+            Port = _data.Port,
+            SelectedInterfaceIp = _data.SelectedInterfaceIp,
+            AllowControls = _data.KeepPairedAndControlsOnRestart && _data.AllowControls,
+            AutoStart = _data.AutoStart,
+            KeepPairedAndControlsOnRestart = _data.KeepPairedAndControlsOnRestart,
+            AutoEatMode = _data.AutoEatMode,
+            CustomAutoEatPercent = _data.CustomAutoEatPercent,
+            GainsWindowMinutes = _data.GainsWindowMinutes,
+            PairedDevices = _data.KeepPairedAndControlsOnRestart
+                ? _data.PairedDevices
+                : new List<PairedDeviceEntry>()
+        };
+
+        string tmpPath = _filePath + ".tmp";
+        File.WriteAllText(tmpPath, JsonSerializer.Serialize(copy, RemoteJson.IndentedOptions));
+        File.Move(tmpPath, _filePath, overwrite: true);
+    }
+}

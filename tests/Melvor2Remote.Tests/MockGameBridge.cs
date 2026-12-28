@@ -1,0 +1,908 @@
+using Melvor2Remote.Core;
+using Melvor2Remote.GameBridge;
+
+namespace Melvor2Remote.Tests;
+
+/// <summary>
+/// Realistic Traditional Chinese (zh-TW) mock Melvor Idle 2 state for unit tests and Playwright E2E verification.
+/// </summary>
+public sealed class MockGameBridge : IGameBridge
+{
+    private readonly object _lock = new();
+    private readonly long _sessionStartMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - 1800_000;
+    private string _eatMode = "default";
+    private int _customEatPct = 25;
+    private int _gainsWindow = 60;
+    private long _gold = 125_400;
+    private long _slayerCoins = 4_200;
+    private string _selectedStance = "slash";
+    private string _activeSkill = "smithing";
+    private string _activeRecipe = "iron_platebody";
+    private int _playerHp = 260;
+    private const int PlayerMaxHp = 400;
+    private int _enemyHp = 185;
+    private const int EnemyMaxHp = 240;
+    private const int EnemyMaxHit = 48;
+    private const double EnemyCritChance = 0.15;
+    private const double EnemyCritMult = 1.5;
+    private bool _autoSlayer = true;
+
+    private readonly Dictionary<string, (string Name, int Qty, long Price, bool Locked)> _bank = new(StringComparer.Ordinal)
+    {
+        ["ore_copper"] = ("銅礦", 120, 4, false),
+        ["ore_iron"] = ("鐵礦", 12, 10, false),
+        ["bar_iron"] = ("鐵錠", 35, 25, false),
+        ["sword_bronze"] = ("青銅長劍", 1, 180, false),
+        ["gem_sapphire"] = ("藍寶石", 3, 250, true),
+        ["loot_wolf_fang"] = ("霜狼牙", 8, 95, false),
+        ["shrimp_cooked"] = ("烤蝦", 142, 8, false),
+        ["tool_compass"] = ("冒險羅盤", 1, 500, false),
+    };
+
+    private readonly List<BankClassificationInput> _classInputs = new()
+    {
+        new("ore_copper", "mining", "採礦", "ores", "礦石", false, null, null, false, null, false, null),
+        new("ore_iron", "mining", "採礦", "ores", "礦石", false, null, null, false, null, false, null),
+        new("bar_iron", "smithing", "鍛造", "bars", "金屬錠", false, null, null, false, null, false, null),
+        new("sword_bronze", "smithing", "鍛造", "weapons", "武器", false, null, null, true, "主手", false, null),
+        new("gem_sapphire", null, null, null, null, true, "mining", "採礦", false, null, false, null),
+        new("loot_wolf_fang", null, null, null, null, false, null, null, false, null, true, null),
+        new("shrimp_cooked", "cooking", "烹飪", "fish", "魚料理", false, null, null, false, null, false, "食物"),
+        new("tool_compass", null, null, null, null, false, null, null, false, null, false, "工具與道具"),
+    };
+
+    private readonly Dictionary<string, int> _shopBought = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _farmStates = new(StringComparer.Ordinal)
+    {
+        ["plot_1"] = "ready",
+        ["plot_2"] = "growing",
+        ["plot_3"] = "empty",
+        ["plot_4"] = "unpurchased",
+    };
+
+    private readonly Dictionary<string, string> _questStates = new(StringComparer.Ordinal)
+    {
+        ["q_claim"] = "claimable",
+        ["q_prog"] = "in_progress",
+        ["q_avail"] = "available",
+        ["q_lock"] = "locked",
+        ["q_done"] = "completed",
+    };
+
+    private readonly Dictionary<string, bool> _activePrayers = new(StringComparer.Ordinal)
+    {
+        ["prayer_atk"] = true,
+        ["prayer_def"] = false,
+    };
+
+    private readonly byte[] _placeholderSvg = System.Text.Encoding.UTF8.GetBytes(
+        """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="6" fill="#2a2d36"/><circle cx="16" cy="16" r="9" fill="#e5b84b"/></svg>""");
+
+    public RemoteSnapshot GetSnapshot(int gainsWindowMinutes)
+    {
+        lock (_lock)
+        {
+            var mode = ParseMode(_eatMode);
+            var plan = AutoEatPlanner.Compute(mode, _customEatPct, _playerHp, PlayerMaxHp, EnemyMaxHit, EnemyCritChance, EnemyCritMult, 60, 0.40, 0.80, 1.0, "zh-TW");
+            var eatStatus = new AutoEatStatusDto
+            {
+                Mode = _eatMode,
+                CustomPercent = _customEatPct,
+                TriggerHp = plan.TriggerHp,
+                TriggerPercent = plan.TriggerPercent,
+                FoodCountPerTrigger = plan.FoodCountTypical,
+                HealTargetHp = plan.ProjectedHpAfterEat,
+                IncludesCrit = plan.IncludesCrit,
+                BelowVanillaOverride = plan.OverridesVanillaThreshold,
+                OneShotWarning = plan.OneShotWarning,
+                Summary = plan.Summary
+            };
+
+            return new RemoteSnapshot
+            {
+                HasActiveCharacter = true,
+                IsComputingOffline = false,
+                Locale = "zh-TW",
+                CharacterName = "測試勇者",
+                AllowControls = true,
+                ServerVersion = "1.0.0",
+                ServerTimeMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                Alerts = new()
+                {
+                    new AlertDto
+                    {
+                        Id = "farm_ready",
+                        Severity = "info",
+                        Title = "農作可收成",
+                        Detail = "1 塊農地已成熟",
+                        ActionTab = "skills",
+                        ActionCommand = "farm_harvest_all"
+                    },
+                    new AlertDto
+                    {
+                        Id = "low_ore",
+                        Severity = "warn",
+                        Title = "鐵礦存量偏低",
+                        Detail = "剩餘 12 個鐵礦",
+                        ActionTab = "hub"
+                    }
+                },
+                ActiveActivities = new()
+                {
+                    new ActiveActivityDto
+                    {
+                        Kind = "combat",
+                        EntityId = "combat",
+                        EntityName = "戰鬥",
+                        TargetId = "frost_wolf",
+                        TargetName = "霜狼",
+                        IconUrl = "/api/icon/enemy_wolf",
+                        Level = 42,
+                        Progress = 0.62,
+                        RemainingSeconds = 3.2,
+                        IntervalSeconds = 2.4
+                    },
+                    new ActiveActivityDto
+                    {
+                        Kind = "skill",
+                        EntityId = _activeSkill,
+                        EntityName = "鍛造",
+                        TargetId = _activeRecipe,
+                        TargetName = "鐵製胸甲",
+                        IconUrl = "/api/icon/bar_iron",
+                        Level = 38,
+                        Progress = 0.45,
+                        RemainingSeconds = 1.6,
+                        IntervalSeconds = 3.0,
+                        ItemInfo = new RecipeCountInfoDto
+                        {
+                            Owned = 4,
+                            CraftableTimes = 7,
+                            OutputQuantity = 1,
+                            Ingredients = new()
+                            {
+                                new IngredientCostDto { Id = "bar_iron", Name = "鐵錠", IconUrl = "/api/icon/bar_iron", Required = 5, Available = _bank["bar_iron"].Qty }
+                            }
+                        }
+                    }
+                },
+                Combat = BuildCombatSnapshot(eatStatus, plan),
+                BankSummary = new BankSummaryDto
+                {
+                    Gold = _gold,
+                    SlayerCoins = _slayerCoins,
+                    UsedSlots = _bank.Count(kv => kv.Value.Qty > 0),
+                    MaxSlots = 60
+                },
+                FarmingSummary = new FarmingSummaryDto
+                {
+                    TotalPlots = 4,
+                    ReadyCount = _farmStates.Values.Count(s => s == "ready"),
+                    GrowingCount = _farmStates.Values.Count(s => s == "growing"),
+                    EmptyCount = _farmStates.Values.Count(s => s == "empty")
+                },
+                Gains = new GainsSnapshotDto
+                {
+                    WindowMinutes = gainsWindowMinutes > 0 ? gainsWindowMinutes : _gainsWindow,
+                    EffectiveMinutes = 30.0,
+                    SessionStartedAtMs = _sessionStartMs,
+                    Items = new()
+                    {
+                        new GainsItemDto { ItemId = "ore_iron", Name = "鐵礦", IconUrl = "/api/icon/ore_iron", Gained = 240, PerHour = 480 },
+                        new GainsItemDto { ItemId = "loot_wolf_fang", Name = "霜狼牙", IconUrl = "/api/icon/loot_wolf_fang", Gained = 16, PerHour = 32 }
+                    }
+                }
+            };
+        }
+    }
+
+    private CombatSnapshotDto BuildCombatSnapshot(AutoEatStatusDto eatStatus, AutoEatPlan plan)
+    {
+        var trained = _selectedStance switch
+        {
+            "slash" => new HashSet<string> { "attack", "strength", "hitpoints" },
+            "block" => new HashSet<string> { "defence", "hitpoints" },
+            _ => new HashSet<string> { "attack", "hitpoints" }
+        };
+
+        return new CombatSnapshotDto
+        {
+            IsFighting = true,
+            StateLabel = "戰鬥中",
+            AreaId = "frost_woods",
+            AreaName = "霜雪森林",
+            EnemyId = "frost_wolf",
+            EnemyName = "霜狼",
+            EnemyIconUrl = "/api/icon/enemy_wolf",
+            EnemyHp = _enemyHp,
+            EnemyMaxHp = EnemyMaxHp,
+            EnemyMaxHit = EnemyMaxHit,
+            EnemyMaxHitInclCrit = (int)Math.Ceiling(EnemyMaxHit * EnemyCritMult),
+            EnemyCanCrit = true,
+            PlayerHp = _playerHp,
+            PlayerMaxHp = PlayerMaxHp,
+            PlayerMaxHit = 64,
+            AutoEatThresholdHp = plan.TriggerHp,
+            AutoEatThresholdPercent = plan.TriggerPercent,
+            IsAutoEatRisky = plan.TriggerHp < (int)Math.Ceiling(EnemyMaxHit * EnemyCritMult),
+            CanBeOneShot = plan.OneShotWarning,
+            AutoEat = eatStatus,
+            SelectedFood = new FoodSlotDto
+            {
+                ItemId = "shrimp_cooked",
+                Name = "烤蝦",
+                IconUrl = "/api/icon/shrimp_cooked",
+                Quantity = _bank["shrimp_cooked"].Qty,
+                HealAmount = 60,
+                AutoEatHealAmount = 60
+            },
+            AvailableFoods = new()
+            {
+                new FoodSlotDto { ItemId = "shrimp_cooked", Name = "烤蝦", IconUrl = "/api/icon/shrimp_cooked", Quantity = _bank["shrimp_cooked"].Qty, HealAmount = 60, AutoEatHealAmount = 60 }
+            },
+            Stances = new()
+            {
+                new StanceDto
+                {
+                    Id = "slash",
+                    Name = "斬擊 (Slash)",
+                    IsSelected = _selectedStance == "slash",
+                    XpShares = new()
+                    {
+                        new StanceXpShareDto { SkillId = "attack", SkillName = "攻擊", Percent = 50 },
+                        new StanceXpShareDto { SkillId = "strength", SkillName = "力量", Percent = 25 },
+                        new StanceXpShareDto { SkillId = "hitpoints", SkillName = "生命", Percent = 25 }
+                    }
+                },
+                new StanceDto
+                {
+                    Id = "block",
+                    Name = "格擋 (Block)",
+                    IsSelected = _selectedStance == "block",
+                    XpShares = new()
+                    {
+                        new StanceXpShareDto { SkillId = "defence", SkillName = "防禦", Percent = 70 },
+                        new StanceXpShareDto { SkillId = "hitpoints", SkillName = "生命", Percent = 30 }
+                    },
+                    BonusEffects = new() { "+3 防禦等級" }
+                }
+            },
+            CombatSkills = new()
+            {
+                new CombatSkillXpDto { Id = "attack", Name = "攻擊", Level = 40, LevelCap = 99, Progress = 0.72, XpToNext = 12300, IsTrainedByStance = trained.Contains("attack") },
+                new CombatSkillXpDto { Id = "strength", Name = "力量", Level = 38, LevelCap = 99, Progress = 0.40, XpToNext = 18500, IsTrainedByStance = trained.Contains("strength") },
+                new CombatSkillXpDto { Id = "defence", Name = "防禦", Level = 35, LevelCap = 99, Progress = 0.25, XpToNext = 21100, IsTrainedByStance = trained.Contains("defence") },
+                new CombatSkillXpDto { Id = "hitpoints", Name = "生命", Level = 42, LevelCap = 99, Progress = 0.88, XpToNext = 5200, IsTrainedByStance = trained.Contains("hitpoints") }
+            },
+            Loadouts = new()
+            {
+                new LoadoutDto { Id = "lo_1", Name = "近戰套裝", IsSelected = true, IsUnlocked = true },
+                new LoadoutDto { Id = "lo_2", Name = "遠程套裝", IsSelected = false, IsUnlocked = true },
+                new LoadoutDto { Id = "lo_3", Name = "進階配置", IsSelected = false, IsUnlocked = false, UnlockConditions = new() { "商店購買裝備配置欄" } }
+            },
+            EquipmentSlots = new()
+            {
+                new EquipmentSlotSummaryDto { SlotId = "weapon", SlotName = "主手", EquippedItemId = "sword_bronze", EquippedItemName = "青銅長劍", IconUrl = "/api/icon/sword_bronze", Quantity = 1, IsOccupied = true },
+                new EquipmentSlotSummaryDto { SlotId = "body", SlotName = "身體", EquippedItemId = null, EquippedItemName = null, IsOccupied = false }
+            },
+            BuffGroups = new()
+            {
+                new BuffGroupDto
+                {
+                    Type = "prayer",
+                    Title = "祈禱",
+                    Entries = new()
+                    {
+                        new BuffEntryDto { Id = "prayer_atk", Name = "精準打擊", IsActive = _activePrayers["prayer_atk"], Effects = new() { "+5% 近戰命中" } },
+                        new BuffEntryDto { Id = "prayer_def", Name = "厚重皮膚", IsActive = _activePrayers["prayer_def"], Effects = new() { "+5% 物理防禦" } }
+                    }
+                }
+            },
+            SlayerMasters = new()
+            {
+                new SlayerMasterDto
+                {
+                    Id = "sm_novice",
+                    Name = "見習屠殺者導師",
+                    IsLocked = false,
+                    AutoSlayerEnabled = _autoSlayer,
+                    TaskEnemyId = "frost_wolf",
+                    TaskEnemyName = "霜狼",
+                    TaskAreaId = "frost_woods",
+                    KillsRemaining = 14,
+                    TaskLength = 30,
+                    RerollCostText = "100",
+                    ExtendCostText = "250",
+                    CanAffordReroll = _slayerCoins >= 100,
+                    CanAffordExtend = _slayerCoins >= 250
+                },
+                new SlayerMasterDto
+                {
+                    Id = "sm_master",
+                    Name = "宗師屠殺者導師",
+                    IsLocked = true,
+                    UnlockConditions = new() { "屠殺者等級達到 60" }
+                }
+            },
+            AreaCategories = new()
+            {
+                new CombatAreaCategoryDto
+                {
+                    Id = "wilds",
+                    Name = "野外區域",
+                    Areas = new()
+                    {
+                        new CombatAreaDto
+                        {
+                            Id = "frost_woods",
+                            Name = "霜雪森林",
+                            Enemies = new()
+                            {
+                                new CombatEnemyDto { Id = "frost_wolf", Name = "霜狼", CombatLevel = 42, MaxHp = 240, IsFighting = true },
+                                new CombatEnemyDto { Id = "ice_golem", Name = "冰霜魔像", CombatLevel = 68, MaxHp = 650, IsLocked = true, UnlockConditions = new() { "擊敗霜狼 20 次" } }
+                            }
+                        },
+                        new CombatAreaDto
+                        {
+                            Id = "volcano",
+                            Name = "焦岩火山",
+                            IsLocked = true,
+                            UnlockConditions = new() { "完成任務：冰原試煉" }
+                        }
+                    }
+                }
+            }
+        };
+    }
+
+    public SkillsSnapshotDto GetSkillsSnapshot()
+    {
+        lock (_lock)
+        {
+            return new SkillsSnapshotDto
+            {
+                Skills = new()
+                {
+                    new SkillListEntryDto
+                    {
+                        Id = "smithing",
+                        Name = "鍛造",
+                        IconUrl = "/api/icon/bar_iron",
+                        Level = 38,
+                        LevelCap = 99,
+                        Progress = 0.54,
+                        IsActive = _activeSkill == "smithing",
+                        ActiveCategoryId = "armor",
+                        Categories = new()
+                        {
+                            new SkillCategoryDto
+                            {
+                                Id = "armor",
+                                Name = "護甲",
+                                Subcategories = new()
+                                {
+                                    new SkillSubcategoryDto
+                                    {
+                                        Id = "iron",
+                                        Name = "鐵製",
+                                        Recipes = new()
+                                        {
+                                            new SkillRecipeDto
+                                            {
+                                                Id = "iron_platebody",
+                                                CategoryId = "armor",
+                                                Name = "鐵製胸甲",
+                                                IconUrl = "/api/icon/bar_iron",
+                                                IsActive = _activeRecipe == "iron_platebody",
+                                                IsLocked = false,
+                                                CanStart = true,
+                                                IntervalSeconds = 3.0,
+                                                ItemInfo = new RecipeCountInfoDto
+                                                {
+                                                    Owned = 4,
+                                                    CraftableTimes = 7,
+                                                    OutputQuantity = 1,
+                                                    Ingredients = new()
+                                                    {
+                                                        new IngredientCostDto { Id = "bar_iron", Name = "鐵錠", Required = 5, Available = _bank["bar_iron"].Qty }
+                                                    }
+                                                }
+                                            },
+                                            new SkillRecipeDto
+                                            {
+                                                Id = "iron_helmet",
+                                                CategoryId = "armor",
+                                                Name = "鐵製頭盔",
+                                                IconUrl = "/api/icon/bar_iron",
+                                                IsLocked = false,
+                                                CanStart = true,
+                                                IntervalSeconds = 2.4,
+                                                ItemInfo = new RecipeCountInfoDto { Owned = 2, CraftableTimes = 11, OutputQuantity = 1, Ingredients = new() { new IngredientCostDto { Id = "bar_iron", Name = "鐵錠", Required = 3, Available = _bank["bar_iron"].Qty } } }
+                                            },
+                                            new SkillRecipeDto
+                                            {
+                                                Id = "iron_boots",
+                                                CategoryId = "armor",
+                                                Name = "鐵製長靴",
+                                                IconUrl = "/api/icon/bar_iron",
+                                                IsLocked = false,
+                                                CanStart = true,
+                                                IntervalSeconds = 2.0,
+                                                ItemInfo = new RecipeCountInfoDto { Owned = 1, CraftableTimes = 17, OutputQuantity = 1, Ingredients = new() { new IngredientCostDto { Id = "bar_iron", Name = "鐵錠", Required = 2, Available = _bank["bar_iron"].Qty } } }
+                                            },
+                                            new SkillRecipeDto
+                                            {
+                                                Id = "iron_gloves",
+                                                CategoryId = "armor",
+                                                Name = "鐵製護手",
+                                                IconUrl = "/api/icon/bar_iron",
+                                                IsLocked = false,
+                                                CanStart = true,
+                                                IntervalSeconds = 2.0,
+                                                ItemInfo = new RecipeCountInfoDto { Owned = 3, CraftableTimes = 17, OutputQuantity = 1, Ingredients = new() { new IngredientCostDto { Id = "bar_iron", Name = "鐵錠", Required = 2, Available = _bank["bar_iron"].Qty } } }
+                                            },
+                                            new SkillRecipeDto
+                                            {
+                                                Id = "iron_shield",
+                                                CategoryId = "armor",
+                                                Name = "鐵製圓盾",
+                                                IconUrl = "/api/icon/bar_iron",
+                                                IsLocked = false,
+                                                CanStart = true,
+                                                IntervalSeconds = 2.6,
+                                                ItemInfo = new RecipeCountInfoDto { Owned = 0, CraftableTimes = 8, OutputQuantity = 1, Ingredients = new() { new IngredientCostDto { Id = "bar_iron", Name = "鐵錠", Required = 4, Available = _bank["bar_iron"].Qty } } }
+                                            },
+                                            new SkillRecipeDto
+                                            {
+                                                Id = "iron_platelegs",
+                                                CategoryId = "armor",
+                                                Name = "鐵製護腿",
+                                                IconUrl = "/api/icon/bar_iron",
+                                                IsLocked = false,
+                                                CanStart = true,
+                                                IntervalSeconds = 2.8,
+                                                ItemInfo = new RecipeCountInfoDto { Owned = 2, CraftableTimes = 8, OutputQuantity = 1, Ingredients = new() { new IngredientCostDto { Id = "bar_iron", Name = "鐵錠", Required = 4, Available = _bank["bar_iron"].Qty } } }
+                                            },
+                                            new SkillRecipeDto
+                                            {
+                                                Id = "iron_greaves",
+                                                CategoryId = "armor",
+                                                Name = "鐵製脛甲",
+                                                IconUrl = "/api/icon/bar_iron",
+                                                IsLocked = false,
+                                                CanStart = true,
+                                                IntervalSeconds = 2.5,
+                                                ItemInfo = new RecipeCountInfoDto { Owned = 1, CraftableTimes = 11, OutputQuantity = 1, Ingredients = new() { new IngredientCostDto { Id = "bar_iron", Name = "鐵錠", Required = 3, Available = _bank["bar_iron"].Qty } } }
+                                            },
+                                            new SkillRecipeDto
+                                            {
+                                                Id = "iron_gauntlets",
+                                                CategoryId = "armor",
+                                                Name = "鐵製重手甲",
+                                                IconUrl = "/api/icon/bar_iron",
+                                                IsLocked = false,
+                                                CanStart = true,
+                                                IntervalSeconds = 2.5,
+                                                ItemInfo = new RecipeCountInfoDto { Owned = 0, CraftableTimes = 11, OutputQuantity = 1, Ingredients = new() { new IngredientCostDto { Id = "bar_iron", Name = "鐵錠", Required = 3, Available = _bank["bar_iron"].Qty } } }
+                                            },
+                                            new SkillRecipeDto
+                                            {
+                                                Id = "iron_tower_shield",
+                                                CategoryId = "armor",
+                                                Name = "鐵製塔盾",
+                                                IconUrl = "/api/icon/bar_iron",
+                                                IsLocked = false,
+                                                CanStart = true,
+                                                IntervalSeconds = 3.2,
+                                                ItemInfo = new RecipeCountInfoDto { Owned = 0, CraftableTimes = 5, OutputQuantity = 1, Ingredients = new() { new IngredientCostDto { Id = "bar_iron", Name = "鐵錠", Required = 6, Available = _bank["bar_iron"].Qty } } }
+                                            },
+                                            new SkillRecipeDto
+                                            {
+                                                Id = "mythril_plate",
+                                                CategoryId = "armor",
+                                                Name = "秘銀胸甲",
+                                                IsLocked = true,
+                                                CanStart = false,
+                                                UnlockConditions = new() { "鍛造等級達到 65" }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            new SkillCategoryDto
+                            {
+                                Id = "astral",
+                                Name = "星界鍛造",
+                                IsLocked = true,
+                                UnlockConditions = new() { "完成星界祭壇解鎖", "鍛造等級達到 80" }
+                            }
+                        }
+                    },
+                    new SkillListEntryDto { Id = "mining", Name = "採礦", IconUrl = "/api/icon/ore_iron", Level = 41, LevelCap = 99, Progress = 0.62 },
+                    new SkillListEntryDto { Id = "woodcutting", Name = "伐木", Level = 35, LevelCap = 99, Progress = 0.48 },
+                    new SkillListEntryDto { Id = "fishing", Name = "釣魚", Level = 29, LevelCap = 99, Progress = 0.22 },
+                    new SkillListEntryDto { Id = "cooking", Name = "烹飪", Level = 31, LevelCap = 99, Progress = 0.74 },
+                    new SkillListEntryDto { Id = "firemaking", Name = "生火", Level = 27, LevelCap = 99, Progress = 0.36 },
+                    new SkillListEntryDto
+                    {
+                        Id = "farming",
+                        Name = "農耕",
+                        Level = 22,
+                        LevelCap = 99,
+                        Progress = 0.3,
+                        IsFarming = true
+                    },
+                    new SkillListEntryDto
+                    {
+                        Id = "beastcrafting",
+                        Name = "獸魂工藝",
+                        Level = 1,
+                        LevelCap = 99,
+                        Progress = 0,
+                        IsLocked = true,
+                        UnlockConditions = new() { "在商店購買獸魂工坊執照", "完成任務：荒野啟程" }
+                    }
+                },
+                Farming = new FarmingDetailDto
+                {
+                    Level = 22,
+                    Categories = new()
+                    {
+                        new FarmingCategoryDto
+                        {
+                            Id = "allotment",
+                            Name = "菜園",
+                            Plots = new()
+                            {
+                                new FarmingPlotDto { Id = "plot_1", Name = "菜園 1", IsPurchased = true, State = _farmStates["plot_1"], RecipeName = "馬鈴薯", Progress = 1, CanHarvest = _farmStates["plot_1"] == "ready", CanPlant = _farmStates["plot_1"] == "empty" },
+                                new FarmingPlotDto { Id = "plot_2", Name = "菜園 2", IsPurchased = true, State = _farmStates["plot_2"], RecipeName = "胡蘿蔔", Progress = 0.65, RemainingSeconds = 420 },
+                                new FarmingPlotDto { Id = "plot_3", Name = "菜園 3", IsPurchased = true, State = _farmStates["plot_3"], CanPlant = true },
+                                new FarmingPlotDto { Id = "plot_4", Name = "菜園 4", IsPurchased = _farmStates["plot_4"] != "unpurchased", CanPurchase = _farmStates["plot_4"] == "unpurchased", PurchaseCostText = "5,000 GP", State = _farmStates["plot_4"] == "unpurchased" ? "locked" : "empty" }
+                            },
+                            Seeds = new()
+                            {
+                                new FarmingSeedDto { Id = "seed_potato", Name = "馬鈴薯種子", Owned = 25, SeedCost = 3 }
+                            }
+                        },
+                        new FarmingCategoryDto
+                        {
+                            Id = "herb",
+                            Name = "藥草園",
+                            Plots = new()
+                            {
+                                new FarmingPlotDto { Id = "herb_1", Name = "藥草 1", IsPurchased = true, State = "empty", CanPlant = true }
+                            },
+                            Seeds = new()
+                            {
+                                new FarmingSeedDto { Id = "seed_garum", Name = "加侖草種子", Owned = 10, SeedCost = 2 }
+                            }
+                        }
+                    },
+                    Composts = new()
+                    {
+                        new ItemChoiceDto { Id = "compost", Name = "堆肥", Quantity = 40 }
+                    }
+                }
+            };
+        }
+    }
+
+    public BankSnapshotDto GetBankSnapshot()
+    {
+        lock (_lock)
+        {
+            var items = _bank
+                .Where(kv => kv.Value.Qty > 0)
+                .Select(kv => new BankItemDto
+                {
+                    ItemId = kv.Key,
+                    Name = kv.Value.Name,
+                    IconUrl = "/api/icon/" + kv.Key,
+                    Quantity = kv.Value.Qty,
+                    UnitSellPrice = kv.Value.Price,
+                    SellCurrencyName = "GP",
+                    IsLocked = kv.Value.Locked,
+                    CanSell = !kv.Value.Locked
+                }).ToList();
+
+            var index = RecipeClassifier.IndexFromMetadata(_classInputs, isChinese: true);
+            var tabs = RecipeClassifier.BuildDynamicTabs(items, index, new Dictionary<string, string?>(), isChinese: true);
+
+            return new BankSnapshotDto
+            {
+                Summary = new BankSummaryDto
+                {
+                    Gold = _gold,
+                    SlayerCoins = _slayerCoins,
+                    UsedSlots = items.Count,
+                    MaxSlots = 60
+                },
+                Tabs = tabs,
+                AllItems = items
+            };
+        }
+    }
+
+    public ShopSnapshotDto GetShopSnapshot()
+    {
+        lock (_lock)
+        {
+            int boughtSlots = _shopBought.GetValueOrDefault("bank_slot", 0);
+            return new ShopSnapshotDto
+            {
+                Gold = _gold,
+                SlayerCoins = _slayerCoins,
+                Categories = new()
+                {
+                    new ShopCategoryDto
+                    {
+                        Id = "general",
+                        Name = "綜合商店",
+                        Purchases = new()
+                        {
+                            new ShopPurchaseDto
+                            {
+                                Id = "bank_slot",
+                                Name = "倉庫空間 +1",
+                                Description = "永久增加 1 格倉庫容量",
+                                BuyLimit = 100,
+                                PurchasedCount = boughtSlots,
+                                MaxAffordable = (int)Math.Min(100 - boughtSlots, _gold / 1000),
+                                UnitCosts = new() { new IngredientCostDto { Id = "gp", Name = "GP", Required = 1000, Available = _gold, IsCurrency = true } }
+                            },
+                            new ShopPurchaseDto
+                            {
+                                Id = "auto_eat_t2",
+                                Name = "自動進食 II",
+                                Description = "提高自動進食效率",
+                                IsUpgrade = true,
+                                IsLocked = true,
+                                UnlockConditions = new() { "已購買自動進食 I", "總等級達到 250" },
+                                UnitCosts = new() { new IngredientCostDto { Id = "gp", Name = "GP", Required = 500000, Available = _gold, IsCurrency = true } }
+                            }
+                        }
+                    }
+                }
+            };
+        }
+    }
+
+    public QuestsSnapshotDto GetQuestsSnapshot()
+    {
+        lock (_lock)
+        {
+            return new QuestsSnapshotDto
+            {
+                Claimable = new()
+                {
+                    new QuestEntryDto { Id = "q_claim", Name = "採礦入門", Description = "挖掘 50 塊銅礦", State = _questStates["q_claim"], ProgressPercent = 100, RewardTexts = new() { "500 GP" } }
+                },
+                InProgress = new()
+                {
+                    new QuestEntryDto
+                    {
+                        Id = "q_prog",
+                        Name = "鍛造補給",
+                        Description = "交付鐵錠給鐵匠",
+                        State = _questStates["q_prog"],
+                        ProgressPercent = 60,
+                        ActiveTasks = new()
+                        {
+                            new QuestTaskDto
+                            {
+                                Id = "t_deliver",
+                                Description = "交付 5 個鐵錠",
+                                HasDeliveryCosts = true,
+                                CostsMet = _bank["bar_iron"].Qty >= 5,
+                                DeliveryCosts = new() { new IngredientCostDto { Id = "bar_iron", Name = "鐵錠", Required = 5, Available = _bank["bar_iron"].Qty } }
+                            }
+                        }
+                    }
+                },
+                Available = new()
+                {
+                    new QuestEntryDto { Id = "q_avail", Name = "探索霜林", Description = "前往霜雪森林", State = _questStates["q_avail"], ProgressPercent = 0 }
+                },
+                Locked = new()
+                {
+                    new QuestEntryDto { Id = "q_lock", Name = "火山遠征", Description = "需要前置任務", State = _questStates["q_lock"], UnlockConditions = new() { "完成任務：探索霜林" } }
+                },
+                Completed = new()
+                {
+                    new QuestEntryDto { Id = "q_done", Name = "初入梅爾沃", Description = "完成教學", State = _questStates["q_done"], ProgressPercent = 100 }
+                }
+            };
+        }
+    }
+
+    public CompletionSnapshotDto GetCompletionSnapshot()
+    {
+        return new CompletionSnapshotDto
+        {
+            TotalPercent = 42.5,
+            Categories = new()
+            {
+                new CompletionCategoryDto { Id = "skills", Name = "技能", Current = 380, Maximum = 990, Percent = 38.4, HasDetails = false },
+                new CompletionCategoryDto { Id = "items", Name = "物品", Current = 120, Maximum = 400, Percent = 30.0, HasDetails = false },
+                new CompletionCategoryDto
+                {
+                    Id = "monsters",
+                    Name = "怪物",
+                    Current = 1,
+                    Maximum = 2,
+                    Percent = 50.0,
+                    HasDetails = true,
+                    Entries = new()
+                    {
+                        new CompletionEntryDto { Id = "ice_golem", Name = "冰霜魔像", IsComplete = false, ValueText = "0 次", Percent = 0 },
+                        new CompletionEntryDto { Id = "frost_wolf", Name = "霜狼", IsComplete = true, ValueText = "42 次", Percent = 100 }
+                    }
+                },
+                new CompletionCategoryDto
+                {
+                    Id = "pets",
+                    Name = "寵物",
+                    Current = 1,
+                    Maximum = 2,
+                    Percent = 50.0,
+                    HasDetails = true,
+                    Entries = new()
+                    {
+                        new CompletionEntryDto { Id = "pet_unknown", Name = "?", IsComplete = false, IsUnknown = true, ValueText = "未取得", Percent = 0 },
+                        new CompletionEntryDto { Id = "pet_rock", Name = "小石靈", IsComplete = true, ValueText = "已取得", Percent = 100 }
+                    }
+                },
+                new CompletionCategoryDto { Id = "quests", Name = "任務", Current = 1, Maximum = 5, Percent = 20.0, HasDetails = false },
+                new CompletionCategoryDto { Id = "mastery", Name = "專精", Current = 15, Maximum = 100, Percent = 15.0, HasDetails = false }
+            }
+        };
+    }
+
+    public GearSlotDetailDto GetGearSlotDetail(string slotId)
+    {
+        return new GearSlotDetailDto
+        {
+            SlotId = slotId,
+            SlotName = slotId == "weapon" ? "主手" : "身體",
+            Equipped = slotId == "weapon"
+                ? new GearCandidateDto
+                {
+                    ItemId = "sword_bronze",
+                    Name = "青銅長劍",
+                    Quantity = 1,
+                    IsEquipped = true,
+                    Stats = new()
+                    {
+                        new StatComparisonDto { Label = "近戰攻擊", Value = "18" },
+                        new StatComparisonDto { Label = "近戰力量", Value = "14" }
+                    }
+                }
+                : null,
+            Candidates = new()
+            {
+                new GearCandidateDto
+                {
+                    ItemId = "sword_iron",
+                    Name = "鐵製長劍",
+                    Quantity = 1,
+                    RequirementsMet = true,
+                    Requirements = new() { new RequirementLineDto { Text = "攻擊等級 10", IsMet = true } },
+                    Stats = new()
+                    {
+                        new StatComparisonDto { Label = "近戰攻擊", Value = "28", Delta = 10, DeltaText = "+10" },
+                        new StatComparisonDto { Label = "近戰力量", Value = "22", Delta = 8, DeltaText = "+8" }
+                    }
+                },
+                new GearCandidateDto
+                {
+                    ItemId = "sword_dragon",
+                    Name = "龍焰長劍",
+                    Quantity = 1,
+                    RequirementsMet = false,
+                    Requirements = new() { new RequirementLineDto { Text = "攻擊等級 60", IsMet = false } },
+                    Stats = new()
+                    {
+                        new StatComparisonDto { Label = "近戰攻擊", Value = "64", Delta = 46, DeltaText = "+46" },
+                        new StatComparisonDto { Label = "防禦", Value = "-2", Delta = -2, DeltaText = "-2" }
+                    }
+                }
+            }
+        };
+    }
+
+    public CommandResult ExecuteCommand(CommandRequest req)
+    {
+        lock (_lock)
+        {
+            switch (req.Action)
+            {
+                case "eat_mode":
+                case "set_auto_eat":
+                    _eatMode = (req.EatMode ?? "default").ToLowerInvariant();
+                    _customEatPct = Math.Clamp(req.CustomPercent, 5, 95);
+                    return CommandResult.Success($"自動進食已切換為 {_eatMode}");
+                case "eat_once":
+                    _playerHp = Math.Min(PlayerMaxHp, _playerHp + 60);
+                    return CommandResult.Success("已進食烤蝦 +60 HP");
+                case "stop":
+                    return CommandResult.Success("已停止目前行動");
+                case "select_stance":
+                case "set_stance":
+                    if (!string.IsNullOrEmpty(req.StanceId)) _selectedStance = req.StanceId;
+                    return CommandResult.Success("已切換戰鬥姿態");
+                case "toggle_buff":
+                    if (!string.IsNullOrEmpty(req.BuffId) && _activePrayers.ContainsKey(req.BuffId))
+                        _activePrayers[req.BuffId] = !_activePrayers[req.BuffId];
+                    return CommandResult.Success("已更新增益效果");
+                case "slayer_action":
+                    if (req.BuffType == "toggle_auto")
+                    {
+                        _autoSlayer = !_autoSlayer;
+                        return CommandResult.Success(_autoSlayer ? "已開啟自動屠殺" : "已關閉自動屠殺");
+                    }
+                    return CommandResult.Success($"已完成獵殺操作：{req.BuffType}");
+                case "toggle_auto_slayer":
+                    _autoSlayer = !_autoSlayer;
+                    return CommandResult.Success(_autoSlayer ? "已開啟自動屠殺" : "已關閉自動屠殺");
+                case "start_skill":
+                case "start_recipe":
+                    if (req.RecipeId == "mythril_plate") return CommandResult.Fail("尚未解鎖");
+                    _activeSkill = req.SkillId ?? "smithing";
+                    _activeRecipe = req.RecipeId ?? _activeRecipe;
+                    return CommandResult.Success("已開始製作");
+                case "sell_item":
+                    if (req.ItemId == null || !_bank.TryGetValue(req.ItemId, out var entry))
+                        return CommandResult.Fail("找不到物品");
+                    if (entry.Locked) return CommandResult.Fail("物品已鎖定");
+                    int sellQty = Math.Clamp(req.Quantity, 1, entry.Qty);
+                    long gained = sellQty * entry.Price;
+                    _bank[req.ItemId] = (entry.Name, entry.Qty - sellQty, entry.Price, entry.Locked);
+                    _gold += gained;
+                    return CommandResult.Success($"售出 {entry.Name} x{sellQty}（+{gained:N0} GP）");
+                case "toggle_bank_lock":
+                    if (req.ItemId == null || !_bank.TryGetValue(req.ItemId, out var lockEntry))
+                        return CommandResult.Fail("找不到物品");
+                    _bank[req.ItemId] = (lockEntry.Name, lockEntry.Qty, lockEntry.Price, !lockEntry.Locked);
+                    return CommandResult.Success(lockEntry.Locked ? "已解除鎖定" : "已鎖定物品");
+                case "buy_shop":
+                    int qty = Math.Max(1, req.Quantity);
+                    long cost = qty * 1000L;
+                    if (_gold < cost) return CommandResult.Fail("金幣不足");
+                    _gold -= cost;
+                    _shopBought["bank_slot"] = _shopBought.GetValueOrDefault("bank_slot") + qty;
+                    return CommandResult.Success($"已購買 {qty} 個倉庫欄位");
+                case "farm_harvest":
+                case "harvest_plot":
+                    if (!string.IsNullOrEmpty(req.PlotId)) _farmStates[req.PlotId] = "empty";
+                    return CommandResult.Success("已收成農作");
+                case "farm_harvest_all":
+                    foreach (var k in _farmStates.Keys.Where(k => _farmStates[k] == "ready").ToList())
+                        _farmStates[k] = "empty";
+                    return CommandResult.Success("已全部收成");
+                case "farm_plant":
+                    if (!string.IsNullOrEmpty(req.PlotId)) _farmStates[req.PlotId] = "growing";
+                    return CommandResult.Success("已播種");
+                case "farm_buy":
+                    if (!string.IsNullOrEmpty(req.PlotId)) _farmStates[req.PlotId] = "empty";
+                    return CommandResult.Success("已購買農地");
+                case "gains_window":
+                    _gainsWindow = Math.Clamp(req.WindowMinutes, 1, 1440);
+                    return CommandResult.Success("已更新統計區間");
+                case "gains_reset":
+                    return CommandResult.Success("已重設收益統計");
+                default:
+                    return CommandResult.Success($"OK: {req.Action}");
+            }
+        }
+    }
+
+    public (byte[] Bytes, string ContentType, string ETag)? GetIcon(string iconKey) =>
+        (_placeholderSvg, "image/svg+xml", "\"mock-v1\"");
+
+    private static AutoEatMode ParseMode(string mode) => mode switch
+    {
+        "optimal" => AutoEatMode.Optimal,
+        "custom" => AutoEatMode.Custom,
+        _ => AutoEatMode.Default
+    };
+}

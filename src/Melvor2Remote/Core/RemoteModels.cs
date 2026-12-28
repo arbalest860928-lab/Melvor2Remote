@@ -1,0 +1,627 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Melvor2Remote.Core;
+
+public static class RemoteJson
+{
+    public static readonly JsonSerializerOptions Options = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        WriteIndented = false
+    };
+
+    public static readonly JsonSerializerOptions IndentedOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        WriteIndented = true
+    };
+}
+
+public enum AutoEatMode
+{
+    Default = 0,
+    Optimal = 1,
+    Custom = 2
+}
+
+public sealed record IconRef(string Key, string Url);
+
+public sealed class CommandResult
+{
+    public bool Ok { get; set; }
+    public string? Message { get; set; }
+    public string? Error { get; set; }
+    public object? Data { get; set; }
+
+    public static CommandResult Success(string? message = null, object? data = null) =>
+        new() { Ok = true, Message = message, Data = data };
+
+    public static CommandResult Fail(string error) =>
+        new() { Ok = false, Error = error };
+}
+
+public sealed class CommandRequest
+{
+    public string? CharacterName { get; set; }
+    public long? ClientTimestampMs { get; set; }
+    public string? Action { get; set; }
+    public string? SkillId { get; set; }
+    public string? CategoryId { get; set; }
+    public string? RecipeId { get; set; }
+    public string? AreaId { get; set; }
+    public string? EnemyId { get; set; }
+    public string? DungeonId { get; set; }
+    public string? StanceId { get; set; }
+    public string? SlotId { get; set; }
+    public string? ItemId { get; set; }
+    public string? LoadoutId { get; set; }
+    public string? MasterId { get; set; }
+    public string? PlotId { get; set; }
+    public string? CompostId { get; set; }
+    public string? PurchaseId { get; set; }
+    public string? QuestId { get; set; }
+    public string? TaskId { get; set; }
+    public string? BuffType { get; set; }
+    public string? BuffId { get; set; }
+    public int Quantity { get; set; }
+    public bool Flag { get; set; }
+    public string? EatMode { get; set; }
+    public int CustomPercent { get; set; } = 25;
+    public int WindowMinutes { get; set; } = 60;
+}
+
+public sealed class RemoteSnapshot
+{
+    public bool HasActiveCharacter { get; set; }
+    public bool IsComputingOffline { get; set; }
+    public string Locale { get; set; } = "en";
+    public string CharacterName { get; set; } = "";
+    public bool AllowControls { get; set; }
+    public string ServerVersion { get; set; } = "1.0.0";
+    public long ServerTimeMs { get; set; }
+    public List<AlertDto> Alerts { get; set; } = new();
+    public List<ActiveActivityDto> ActiveActivities { get; set; } = new();
+    public CombatSnapshotDto? Combat { get; set; }
+    public BankSummaryDto BankSummary { get; set; } = new();
+    public FarmingSummaryDto FarmingSummary { get; set; } = new();
+    public GainsSnapshotDto Gains { get; set; } = new();
+}
+
+public sealed class AlertDto
+{
+    public string Id { get; set; } = "";
+    public string Severity { get; set; } = "warn"; // info | warn | danger
+    public string Title { get; set; } = "";
+    public string Detail { get; set; } = "";
+    public string ActionTab { get; set; } = "";
+    public string ActionCommand { get; set; } = "";
+}
+
+public sealed class ActiveActivityDto
+{
+    public string Kind { get; set; } = "skill"; // combat | skill
+    public string EntityId { get; set; } = "";
+    public string EntityName { get; set; } = "";
+    public string TargetId { get; set; } = "";
+    public string TargetName { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public int Level { get; set; }
+    public double Progress { get; set; } // 0..1
+    public double RemainingSeconds { get; set; }
+    public double IntervalSeconds { get; set; }
+    public RecipeCountInfoDto? ItemInfo { get; set; }
+}
+
+public sealed class RecipeCountInfoDto
+{
+    public int Owned { get; set; }
+    public int? CraftableTimes { get; set; }
+    public int OutputQuantity { get; set; } = 1;
+    public bool MissingGoldOnly { get; set; }
+    public string? EquippedSupplyLabel { get; set; }
+    public int? EquippedSupplyCount { get; set; }
+    public List<IngredientCostDto> Ingredients { get; set; } = new();
+}
+
+public sealed class IngredientCostDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public long Required { get; set; }
+    public long Available { get; set; }
+    public bool IsCurrency { get; set; }
+    public bool Insufficient { get; set; }
+}
+
+public sealed class CombatSnapshotDto
+{
+    public bool IsFighting { get; set; }
+    public bool IsSpawning { get; set; }
+    public string StateLabel { get; set; } = "";
+    public string AreaId { get; set; } = "";
+    public string AreaName { get; set; } = "";
+    public string EnemyId { get; set; } = "";
+    public string EnemyName { get; set; } = "";
+    public string? EnemyIconUrl { get; set; }
+    public int EnemyHp { get; set; }
+    public int EnemyMaxHp { get; set; }
+    public int EnemyMaxHit { get; set; }
+    public int EnemyMaxHitInclCrit { get; set; }
+    public bool EnemyCanCrit { get; set; }
+
+    public int PlayerHp { get; set; }
+    public int PlayerMaxHp { get; set; }
+    public int PlayerMaxHit { get; set; }
+    public int AutoEatThresholdHp { get; set; }
+    public double AutoEatThresholdPercent { get; set; }
+    public bool IsAutoEatRisky { get; set; }
+    public bool CanBeOneShot { get; set; }
+    public AutoEatStatusDto AutoEat { get; set; } = new();
+
+    public FoodSlotDto? SelectedFood { get; set; }
+    public List<FoodSlotDto> AvailableFoods { get; set; } = new();
+    public List<StanceDto> Stances { get; set; } = new();
+    public List<CombatSkillXpDto> CombatSkills { get; set; } = new();
+    public List<LoadoutDto> Loadouts { get; set; } = new();
+    public List<EquipmentSlotSummaryDto> EquipmentSlots { get; set; } = new();
+    public List<BuffGroupDto> BuffGroups { get; set; } = new();
+    public List<SlayerMasterDto> SlayerMasters { get; set; } = new();
+    public List<CombatAreaCategoryDto> AreaCategories { get; set; } = new();
+}
+
+public sealed class AutoEatStatusDto
+{
+    public string Mode { get; set; } = "default"; // default | optimal | custom
+    public int CustomPercent { get; set; } = 25;
+    public int TriggerHp { get; set; }
+    public double TriggerPercent { get; set; }
+    public int FoodCountPerTrigger { get; set; }
+    public int HealTargetHp { get; set; }
+    public bool IncludesCrit { get; set; }
+    public bool BelowVanillaOverride { get; set; }
+    public bool OneShotWarning { get; set; }
+    public string Summary { get; set; } = "";
+}
+
+public sealed class FoodSlotDto
+{
+    public string ItemId { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public int Quantity { get; set; }
+    public int HealAmount { get; set; }
+    public int AutoEatHealAmount { get; set; }
+    public List<string> Effects { get; set; } = new();
+}
+
+public sealed class StanceDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public bool IsSelected { get; set; }
+    public List<StanceXpShareDto> XpShares { get; set; } = new();
+    public List<string> BonusEffects { get; set; } = new();
+}
+
+public sealed class StanceXpShareDto
+{
+    public string SkillId { get; set; } = "";
+    public string SkillName { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public double Percent { get; set; }
+}
+
+public sealed class CombatSkillXpDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public int Level { get; set; }
+    public int LevelCap { get; set; }
+    public double Progress { get; set; } // 0..1
+    public long XpToNext { get; set; }
+    public bool IsTrainedByStance { get; set; }
+}
+
+public sealed class LoadoutDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public bool IsSelected { get; set; }
+    public bool IsUnlocked { get; set; } = true;
+    public List<string> UnlockConditions { get; set; } = new();
+}
+
+public sealed class EquipmentSlotSummaryDto
+{
+    public string SlotId { get; set; } = "";
+    public string SlotName { get; set; } = "";
+    public string? EquippedItemId { get; set; }
+    public string? EquippedItemName { get; set; }
+    public string? IconUrl { get; set; }
+    public int Quantity { get; set; }
+    public bool IsOccupied { get; set; }
+}
+
+public sealed class GearSlotDetailDto
+{
+    public string SlotId { get; set; } = "";
+    public string SlotName { get; set; } = "";
+    public GearCandidateDto? Equipped { get; set; }
+    public List<GearCandidateDto> Candidates { get; set; } = new();
+}
+
+public sealed class GearCandidateDto
+{
+    public string ItemId { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public int Quantity { get; set; }
+    public bool IsEquipped { get; set; }
+    public bool RequirementsMet { get; set; } = true;
+    public List<RequirementLineDto> Requirements { get; set; } = new();
+    public List<StatComparisonDto> Stats { get; set; } = new();
+    public List<string> Effects { get; set; } = new();
+    public List<string> SpecialAttacks { get; set; } = new();
+    public List<string> SetBonuses { get; set; } = new();
+}
+
+public sealed class RequirementLineDto
+{
+    public string Text { get; set; } = "";
+    public bool IsMet { get; set; }
+}
+
+public sealed class StatComparisonDto
+{
+    public string Label { get; set; } = "";
+    public string Value { get; set; } = "";
+    public double Delta { get; set; }
+    public string? DeltaText { get; set; }
+}
+
+public sealed class BuffGroupDto
+{
+    public string Type { get; set; } = ""; // prayer | spell | imbuement | potion
+    public string Title { get; set; } = "";
+    public List<BuffEntryDto> Entries { get; set; } = new();
+}
+
+public sealed class BuffEntryDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public bool IsActive { get; set; }
+    public bool IsLocked { get; set; }
+    public List<string> UnlockConditions { get; set; } = new();
+    public List<string> Effects { get; set; } = new();
+    public int? Quantity { get; set; }
+    public string? CostText { get; set; }
+}
+
+public sealed class SlayerMasterDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public bool IsLocked { get; set; }
+    public List<string> UnlockConditions { get; set; } = new();
+    public bool AutoSlayerEnabled { get; set; }
+    public string? TaskEnemyId { get; set; }
+    public string? TaskEnemyName { get; set; }
+    public string? TaskEnemyIconUrl { get; set; }
+    public string? TaskAreaId { get; set; }
+    public int KillsRemaining { get; set; }
+    public int TaskLength { get; set; }
+    public bool IsExtended { get; set; }
+    public string RerollCostText { get; set; } = "";
+    public string ExtendCostText { get; set; } = "";
+    public bool CanAffordReroll { get; set; }
+    public bool CanAffordExtend { get; set; }
+}
+
+public sealed class CombatAreaCategoryDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public bool IsLocked { get; set; }
+    public List<string> UnlockConditions { get; set; } = new();
+    public List<CombatAreaDto> Areas { get; set; } = new();
+}
+
+public sealed class CombatAreaDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public bool IsDungeon { get; set; }
+    public bool IsLocked { get; set; }
+    public List<string> UnlockConditions { get; set; } = new();
+    public List<CombatEnemyDto> Enemies { get; set; } = new();
+}
+
+public sealed class CombatEnemyDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public int CombatLevel { get; set; }
+    public int MaxHp { get; set; }
+    public bool IsFighting { get; set; }
+    public bool IsLocked { get; set; }
+    public List<string> UnlockConditions { get; set; } = new();
+}
+
+public sealed class SkillsSnapshotDto
+{
+    public List<SkillListEntryDto> Skills { get; set; } = new();
+    public FarmingDetailDto Farming { get; set; } = new();
+}
+
+public sealed class SkillListEntryDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public int Level { get; set; }
+    public int LevelCap { get; set; }
+    public double Progress { get; set; }
+    public bool IsActive { get; set; }
+    public bool IsLocked { get; set; }
+    public bool IsFarming { get; set; }
+    public List<string> UnlockConditions { get; set; } = new();
+    public string ActiveCategoryId { get; set; } = "";
+    public List<SkillCategoryDto> Categories { get; set; } = new();
+}
+
+public sealed class SkillCategoryDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public bool IsLocked { get; set; }
+    public List<string> UnlockConditions { get; set; } = new();
+    public List<SkillSubcategoryDto> Subcategories { get; set; } = new();
+}
+
+public sealed class SkillSubcategoryDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public List<SkillRecipeDto> Recipes { get; set; } = new();
+}
+
+public sealed class SkillRecipeDto
+{
+    public string Id { get; set; } = "";
+    public string CategoryId { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public bool IsActive { get; set; }
+    public bool IsLocked { get; set; }
+    public bool CanStart { get; set; }
+    public List<string> UnlockConditions { get; set; } = new();
+    public string? BlockedReason { get; set; }
+    public double IntervalSeconds { get; set; }
+    public RecipeCountInfoDto ItemInfo { get; set; } = new();
+}
+
+public sealed class FarmingSummaryDto
+{
+    public int TotalPlots { get; set; }
+    public int ReadyCount { get; set; }
+    public int GrowingCount { get; set; }
+    public int EmptyCount { get; set; }
+}
+
+public sealed class FarmingDetailDto
+{
+    public int Level { get; set; }
+    public bool IsLocked { get; set; }
+    public List<string> UnlockConditions { get; set; } = new();
+    public List<FarmingCategoryDto> Categories { get; set; } = new();
+    public List<ItemChoiceDto> Composts { get; set; } = new();
+}
+
+public sealed class FarmingCategoryDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public List<FarmingPlotDto> Plots { get; set; } = new();
+    public List<FarmingSeedDto> Seeds { get; set; } = new();
+}
+
+public sealed class FarmingPlotDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public bool IsPurchased { get; set; }
+    public bool CanPurchase { get; set; }
+    public string? PurchaseCostText { get; set; }
+    public bool IsLocked { get; set; }
+    public List<string> UnlockConditions { get; set; } = new();
+    public string State { get; set; } = "empty"; // empty | growing | ready | locked
+    public string? RecipeName { get; set; }
+    public string? RecipeIconUrl { get; set; }
+    public double RemainingSeconds { get; set; }
+    public double Progress { get; set; }
+    public string? CompostName { get; set; }
+    public bool CanHarvest { get; set; }
+    public bool CanPlant { get; set; }
+    public bool CanWater { get; set; }
+}
+
+public sealed class FarmingSeedDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public int Owned { get; set; }
+    public int SeedCost { get; set; }
+    public bool IsLocked { get; set; }
+    public List<string> UnlockConditions { get; set; } = new();
+}
+
+public sealed class ItemChoiceDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public int Quantity { get; set; }
+}
+
+public sealed class BankSummaryDto
+{
+    public long Gold { get; set; }
+    public long SlayerCoins { get; set; }
+    public int UsedSlots { get; set; }
+    public int MaxSlots { get; set; }
+}
+
+public sealed class BankSnapshotDto
+{
+    public BankSummaryDto Summary { get; set; } = new();
+    public List<BankTabGroupDto> Tabs { get; set; } = new();
+    public List<BankItemDto> AllItems { get; set; } = new();
+}
+
+public sealed class BankTabGroupDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public List<BankSubgroupDto> Subgroups { get; set; } = new();
+}
+
+public sealed class BankSubgroupDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public List<BankItemDto> Items { get; set; } = new();
+}
+
+public sealed class BankItemDto
+{
+    public string ItemId { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public int Quantity { get; set; }
+    public long UnitSellPrice { get; set; }
+    public string SellCurrencyName { get; set; } = "GP";
+    public bool IsLocked { get; set; }
+    public bool CanSell { get; set; } = true;
+}
+
+public sealed class ShopSnapshotDto
+{
+    public long Gold { get; set; }
+    public long SlayerCoins { get; set; }
+    public List<ShopCategoryDto> Categories { get; set; } = new();
+}
+
+public sealed class ShopCategoryDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public bool IsLocked { get; set; }
+    public List<string> UnlockConditions { get; set; } = new();
+    public List<ShopPurchaseDto> Purchases { get; set; } = new();
+}
+
+public sealed class ShopPurchaseDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? Description { get; set; }
+    public string? IconUrl { get; set; }
+    public bool IsUpgrade { get; set; }
+    public bool IsPurchased { get; set; }
+    public int BuyLimit { get; set; }
+    public int PurchasedCount { get; set; }
+    public int MaxAffordable { get; set; }
+    public bool IsLocked { get; set; }
+    public List<string> UnlockConditions { get; set; } = new();
+    public List<IngredientCostDto> UnitCosts { get; set; } = new();
+}
+
+public sealed class QuestsSnapshotDto
+{
+    public List<QuestEntryDto> Claimable { get; set; } = new();
+    public List<QuestEntryDto> InProgress { get; set; } = new();
+    public List<QuestEntryDto> Available { get; set; } = new();
+    public List<QuestEntryDto> Locked { get; set; } = new();
+    public List<QuestEntryDto> Completed { get; set; } = new();
+}
+
+public sealed class QuestEntryDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Description { get; set; } = "";
+    public string State { get; set; } = ""; // claimable | in_progress | available | locked | completed
+    public double ProgressPercent { get; set; }
+    public List<string> UnlockConditions { get; set; } = new();
+    public List<QuestTaskDto> ActiveTasks { get; set; } = new();
+    public List<string> RewardTexts { get; set; } = new();
+}
+
+public sealed class QuestTaskDto
+{
+    public string Id { get; set; } = "";
+    public string Description { get; set; } = "";
+    public bool IsComplete { get; set; }
+    public bool NeedsConfirmation { get; set; }
+    public bool HasDeliveryCosts { get; set; }
+    public bool CostsMet { get; set; }
+    public List<IngredientCostDto> DeliveryCosts { get; set; } = new();
+}
+
+public sealed class CompletionSnapshotDto
+{
+    public double TotalPercent { get; set; }
+    public List<CompletionCategoryDto> Categories { get; set; } = new();
+}
+
+public sealed class CompletionCategoryDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public int Current { get; set; }
+    public int Maximum { get; set; }
+    public double Percent { get; set; }
+    public bool HasDetails { get; set; }
+    public List<CompletionEntryDto> Entries { get; set; } = new();
+}
+
+public sealed class CompletionEntryDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public bool IsComplete { get; set; }
+    public bool IsUnknown { get; set; }
+    public string ValueText { get; set; } = "";
+    public double Percent { get; set; }
+}
+
+public sealed class GainsSnapshotDto
+{
+    public int WindowMinutes { get; set; } = 60;
+    public double EffectiveMinutes { get; set; }
+    public long SessionStartedAtMs { get; set; }
+    public List<GainsItemDto> Items { get; set; } = new();
+}
+
+public sealed class GainsItemDto
+{
+    public string ItemId { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public long Gained { get; set; }
+    public double PerHour { get; set; }
+}
