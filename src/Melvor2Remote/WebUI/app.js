@@ -65,6 +65,24 @@
   const imgTag = (url, cls = 'game-icon') =>
     url ? `<img class="${cls}" src="${esc(iconSrc(url))}" alt="" loading="lazy" />` : `<span class="${cls}"></span>`;
 
+  document.addEventListener('error', (e) => {
+    const t = e.target;
+    if (t && t.tagName === 'IMG' && t.classList.contains('game-icon')) {
+      t.style.visibility = 'hidden';
+    }
+  }, true);
+
+  function formatGainsWindowLabel(min) {
+    min = Number(min || 60);
+    if (min === 60) return T('最近 1 小時', 'Last 1h');
+    if (min === 240) return T('最近 4 小時', 'Last 4h');
+    if (min === 720) return T('最近 12 小時', 'Last 12h');
+    if (min === 1440) return T('最近 24 小時', 'Last 24h');
+    if (min < 60) return T(`最近 ${min} 分鐘`, `Last ${min}m`);
+    const hrs = min / 60;
+    return T(`最近 ${Number.isInteger(hrs) ? hrs : hrs.toFixed(1)} 小時`, `Last ${Number.isInteger(hrs) ? hrs : hrs.toFixed(1)}h`);
+  }
+
   // ---- Toast (top overlay, pointer-events: none) ----
   function showToast(text, isError = false) {
     const el = document.getElementById('top-toast');
@@ -372,7 +390,7 @@
     let line2 = '';
     if (info.ingredients && info.ingredients.length > 0) {
       line2 = `<div class="ing-line">${info.ingredients.map((i) =>
-        `<span class="ing-chip ${i.insufficient ? 'short' : ''}">${imgTag(i.iconUrl, 'game-icon xs')}×${fmt(i.required)} ${T('剩', 'have')} ${fmt(i.available)}</span>`
+        `<span class="ing-chip ${i.insufficient ? 'short' : ''}">${imgTag(i.iconUrl, 'game-icon xs')}<strong>×${fmt(i.required)}</strong> ${T('剩', 'have')} ${fmt(i.available)}</span>`
       ).join('')}</div>`;
     }
     return line1 + line2;
@@ -427,6 +445,16 @@
   }
 
   function patchLiveNumbers() {
+    const acts = state.snapshot?.activeActivities || [];
+    for (const act of acts) {
+      if (act.kind !== 'skill') continue;
+      document.querySelectorAll(`[data-live-act-prog="${CSS.escape(act.entityId)}"]`).forEach((el) => {
+        el.style.width = `${Math.round((act.progress || 0) * 100)}%`;
+      });
+      document.querySelectorAll(`[data-live-act-xp="${CSS.escape(act.entityId)}"]`).forEach((el) => {
+        el.style.width = `${Math.round((act.levelProgress || 0) * 100)}%`;
+      });
+    }
     const c = state.snapshot?.combat;
     if (!c) return;
     document.querySelectorAll('[data-live="enemy-hp"]').forEach((el) => {
@@ -461,68 +489,99 @@
 
     let html = '';
     if (s.alerts && s.alerts.length > 0) {
-      html += `<div class="section-label">${T('待處理提醒', 'Alerts')}</div>`;
       html += s.alerts.map((a) => `
-        <div class="card">
+        <div class="card" style="padding:14px 16px">
           <div class="row-between">
             <strong class="${a.severity === 'danger' ? 'red' : a.severity === 'warn' ? 'gold' : ''}">${esc(a.title)}</strong>
             ${a.actionCommand ? `<button type="button" class="pill-btn sm good" data-cmd="${esc(a.actionCommand)}">${T('一鍵收成', 'Harvest All')}</button>`
               : a.actionTab ? `<button type="button" class="pill-btn sm" data-goto="${esc(a.actionTab)}">${T('前往', 'Open')}</button>` : ''}
           </div>
-          <div class="small muted">${esc(a.detail)}</div>
+          <div class="small muted" style="margin-top:2px">${esc(a.detail)}</div>
         </div>`).join('');
+    } else {
+      html += `<div class="overview-status">${T('目前無待處理事項。', 'No issues detected.')}</div>`;
     }
 
-    html += `<div class="section-label">${T('進行中活動', 'Active')}</div>`;
     if (s.activeActivities.length === 0) {
       html += `<div class="card muted">${T('目前沒有進行中的活動', 'No active action running.')}</div>`;
     } else {
       for (const act of s.activeActivities) {
         if (act.kind === 'combat' && s.combat) {
           html += `<div class="card is-active-border">
-            <div class="row-between" style="margin-bottom:8px">
-              <div class="row">${imgTag(s.combat.enemyIconUrl)}<strong>${esc(s.combat.areaName || T('戰鬥', 'Combat'))}</strong></div>
+            <div class="row-between" style="margin-bottom:12px">
+              <div class="row" style="gap:12px">
+                <span class="icon-tile">${imgTag(s.combat.enemyIconUrl)}</span>
+                <div>
+                  <div class="hero-skill-title">${esc(s.combat.areaName || T('戰鬥', 'Combat'))}</div>
+                  <div class="hero-target-sub">${esc(s.combat.enemyName || '')}</div>
+                </div>
+              </div>
               <span class="tiny muted">${esc(s.combat.autoEat?.mode?.toUpperCase() || 'DEFAULT')}</span>
             </div>
             ${renderDualHpBars(s.combat)}
             ${renderEatControls(s.combat)}
           </div>`;
         } else {
+          const countHtml = renderRecipeCountLines(act.itemInfo);
+          const atCap = act.isAtLevelCap || act.level >= (act.levelCap || 99);
+          const xpText = atCap
+            ? T('已滿級', 'Max')
+            : T(`還差 ${fmt(act.xpToNext)} XP 升至 ${act.level + 1}`, `${fmt(act.xpToNext)} XP to ${act.level + 1}`);
           html += `<div class="card is-active-border">
-            <div class="row-between">
-              <div class="row grow">${imgTag(act.iconUrl)}<div class="grow">
-                <div class="bold">${esc(act.targetName || act.entityName)}</div>
-                <div class="tiny muted">${esc(act.entityName)} Lv.${act.level} · ${fmtTime(act.remainingSeconds)}</div>
-              </div></div>
-              <button type="button" class="pill-btn sm danger" data-action="stop">${T('停止', 'Stop')}</button>
+            <div class="row" style="gap:12px">
+              <span class="icon-tile">${imgTag(act.iconUrl)}</span>
+              <div class="grow">
+                <div class="hero-skill-title">${esc(act.entityName)}</div>
+                <div class="hero-target-sub">${esc(act.targetName || act.entityName)}</div>
+              </div>
             </div>
-            <div class="prog-track" style="margin:8px 0"><div class="prog-fill" style="width:${Math.round(act.progress * 100)}%"></div></div>
-            ${renderRecipeCountLines(act.itemInfo)}
+            ${countHtml ? `<div style="margin-top:14px">${countHtml}</div>` : ''}
+            <div style="margin-top:14px">
+              <div class="row-between small" style="margin-bottom:6px">
+                <span class="muted">${T('動作', 'Action')}</span>
+                <span>${act.intervalSeconds > 0 ? `${Number(act.intervalSeconds.toFixed(2))} ${T('秒 / 次', 's each')}` : fmtTime(act.remainingSeconds)}</span>
+              </div>
+              <div class="prog-track"><div class="prog-fill blue" data-live-act-prog="${esc(act.entityId)}" style="width:${Math.round((act.progress || 0) * 100)}%"></div></div>
+            </div>
+            <div style="margin-top:12px">
+              <div class="row-between small" style="margin-bottom:6px">
+                <span class="muted">${T('等級', 'Level')} ${act.level}</span>
+                <span>${xpText}</span>
+              </div>
+              <div class="prog-track thin"><div class="prog-fill" data-live-act-xp="${esc(act.entityId)}" style="width:${Math.round((act.levelProgress || 0) * 100)}%"></div></div>
+            </div>
+            <div class="hero-actions">
+              <button type="button" class="hero-btn accent" data-change-skill="${esc(act.entityId)}">${T('切換', 'Change')}</button>
+              <button type="button" class="hero-btn neutral" data-action="stop">${T('停止', 'Stop')}</button>
+            </div>
           </div>`;
         }
       }
     }
 
-    html += `<div class="card">
-      <div class="row-between">
-        <div><strong>${T('倉庫', 'Bank')}</strong> <span class="muted small">${s.bankSummary.usedSlots}/${s.bankSummary.maxSlots}</span></div>
-        <div class="gold bold">${fmt(s.bankSummary.gold)} GP</div>
-      </div>
-      <div class="small muted" style="margin-top:4px">${T('農業', 'Farming')}：${T('可收成', 'Ready')} ${s.farmingSummary.readyCount} · ${T('生長中', 'Growing')} ${s.farmingSummary.growingCount} · ${T('空地', 'Empty')} ${s.farmingSummary.emptyCount}</div>
-    </div>`;
-
     const g = s.gains || { windowMinutes: 60, effectiveMinutes: 0, items: [] };
-    html += `<div class="card">
-      <div class="row-between" style="margin-bottom:8px">
-        <strong>${T('產能統計', 'Gains')}</strong>
-        <div class="row" style="gap:6px">
-          <button type="button" class="pill-btn sm" id="gains-win-btn">${g.windowMinutes >= 60 ? (g.windowMinutes / 60).toFixed(g.windowMinutes % 60 === 0 ? 0 : 1) + 'h' : g.windowMinutes + 'm'} ▼</button>
-          <button type="button" class="pill-btn sm" id="gains-reset-btn">${T('重新統計', 'Reset')}</button>
-        </div>
+    let bankSub = `${s.bankSummary.usedSlots} / ${s.bankSummary.maxSlots} ${T('倉庫空間', 'bank slots')}`;
+    if (s.farmingSummary.readyCount > 0) {
+      bankSub += ` · <span class="green">${s.farmingSummary.readyCount} ${T('可收成', 'ready')}</span>`;
+    } else if (g.items && g.items.length > 0) {
+      bankSub += ` · ${T(`近期獲得 ${g.items.length} 項物品`, `${g.items.length} items gained lately`)}`;
+    }
+    html += `<button type="button" class="card summary-nav-card" data-goto-bank="1">
+      <div class="grow">
+        <div class="summary-gold-main">${fmt(s.bankSummary.gold)} GP</div>
+        <div class="small muted" style="margin-top:3px">${bankSub}</div>
       </div>
-      ${g.items.length === 0 ? `<div class="small muted">${T('此時間區間內尚無入庫物品', 'No net item gains in this window.')}</div>`
-        : g.items.map((it) => `
-          <div class="row-between" style="padding:4px 0;border-bottom:1px solid var(--border)">
+      <span class="chevron" aria-hidden="true">›</span>
+    </button>`;
+
+    html += `<div class="card">
+      <div class="row-between" style="margin-bottom:${g.items.length ? '10px' : '6px'}">
+        <strong class="card-title-gold">${T('產能', 'Gains')}</strong>
+        <button type="button" class="pill-btn sm" id="gains-win-btn">${esc(formatGainsWindowLabel(g.windowMinutes))} ▾</button>
+      </div>
+      ${g.items.length === 0 ? `<div class="muted" style="margin-top:4px">${T('統計中...', 'Tracking...')}</div>`
+        : g.items.map((it, idx) => `
+          <div class="row-between" style="padding:6px 0;${idx < g.items.length - 1 ? 'border-bottom:1px solid var(--border)' : ''}">
             <div class="row grow">${imgTag(it.iconUrl, 'game-icon sm')}<span class="grow">${esc(it.name)}</span></div>
             <div class="small" style="text-align:right"><span class="bold">+${fmt(it.gained)}</span> <span class="muted">(${fmt(it.perHour)}/hr)</span></div>
           </div>`).join('')}
@@ -530,10 +589,22 @@
 
     el.innerHTML = html;
     wireCommonButtons(el);
+    el.querySelectorAll('[data-change-skill]').forEach((b) => {
+      b.addEventListener('click', () => {
+        state.selectedSkillId = b.dataset.changeSkill;
+        state.selectedSkillCatId = '';
+        switchTab('skills');
+      });
+    });
+    el.querySelectorAll('[data-goto-bank]').forEach((b) => {
+      b.addEventListener('click', () => {
+        state.hubSub = 'bank';
+        localStorage.setItem(STORAGE_HUB_SUB, 'bank');
+        switchTab('hub');
+      });
+    });
     const winBtn = document.getElementById('gains-win-btn');
     if (winBtn) winBtn.addEventListener('click', openGainsWindowModal);
-    const resetBtn = document.getElementById('gains-reset-btn');
-    if (resetBtn) resetBtn.addEventListener('click', () => sendCommand({ action: 'gains_reset' }));
   }
 
   function openGainsWindowModal() {
@@ -544,7 +615,8 @@
     <div class="row" style="margin-top:8px">
       <input id="custom-win-input" type="number" min="1" max="1440" value="${state.gainsWindow}" class="qty-input" />
       <button type="button" id="custom-win-apply" class="pill-btn primary">${T('套用分鐘', 'Apply min')}</button>
-    </div>`;
+    </div>
+    <button type="button" id="modal-gains-reset" class="pill-btn full" style="margin-top:10px">${T('重新統計（歸零）', 'Reset Gains')}</button>`;
     openModal(T('產能統計時間範圍', 'Gains Time Window'), body);
     document.querySelectorAll('[data-gwin]').forEach((b) => {
       b.addEventListener('click', async () => {
@@ -558,6 +630,10 @@
       state.gainsWindow = m;
       closeModal();
       await sendCommand({ action: 'gains_window', windowMinutes: m }, true);
+    });
+    document.getElementById('modal-gains-reset').addEventListener('click', async () => {
+      closeModal();
+      await sendCommand({ action: 'gains_reset' });
     });
   }
 
@@ -593,6 +669,17 @@
     } else if (skill.isFarming) {
       html += renderFarmingContent(data.farming);
     } else {
+      const skAtCap = skill.isAtLevelCap || skill.level >= (skill.levelCap || 99);
+      const skXpText = skAtCap
+        ? T('已滿級', 'Max')
+        : T(`還差 ${fmt(skill.xpToNext)} XP 升至 ${skill.level + 1}`, `${fmt(skill.xpToNext)} XP to ${skill.level + 1}`);
+      html += `<div class="skill-xp-bar">
+        <div class="row-between small" style="margin-bottom:6px">
+          <strong class="gold">${esc(skill.name)} Lv.${skill.level}</strong>
+          <span class="muted">${skXpText}</span>
+        </div>
+        <div class="prog-track thin"><div class="prog-fill" style="width:${Math.round((skill.progress || 0) * 100)}%"></div></div>
+      </div>`;
       const cats = skill.categories || [];
       if (!state.selectedSkillCatId || !cats.some((c) => c.id === state.selectedSkillCatId)) {
         state.selectedSkillCatId = skill.activeCategoryId || cats[0]?.id || '';
@@ -618,7 +705,7 @@
             const cant = locked || !rec.canStart;
             html += `<div class="card ${locked ? 'is-locked' : ''} ${rec.isActive ? 'is-active-border' : ''}" data-item-key="${esc(rec.id)}">
               <div class="row-between">
-                <div class="row grow">${imgTag(rec.iconUrl)}<div class="grow">
+                <div class="row grow"><span class="icon-tile md">${imgTag(rec.iconUrl)}</span><div class="grow">
                   <div class="bold">${esc(rec.name)} ${locked ? '🔒' : ''}</div>
                   ${locked ? `<div class="lock-conditions">${esc(rec.unlockConditions.join(' · '))}</div>` : renderRecipeCountLines(rec.itemInfo)}
                 </div></div>
@@ -1100,7 +1187,7 @@
 
   function renderBankTile(it) {
     return `<button type="button" class="item-tile ${it.isLocked ? 'locked' : ''}" data-sell-id="${esc(it.itemId)}">
-      ${imgTag(it.iconUrl)}
+      <span class="icon-tile md">${imgTag(it.iconUrl)}</span>
       <div class="grow" style="min-width:0">
         <div class="bold" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(it.name)} ${it.isLocked ? '🔒' : ''}</div>
         <div class="tiny muted">×${fmt(it.quantity)} · ${fmt(it.unitSellPrice)} GP</div>

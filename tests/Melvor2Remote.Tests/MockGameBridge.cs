@@ -151,6 +151,9 @@ public sealed class MockGameBridge : IGameBridge
                         TargetName = "鐵製胸甲",
                         IconUrl = "/api/icon/bar_iron",
                         Level = 38,
+                        LevelCap = 99,
+                        LevelProgress = 0.54,
+                        XpToNext = 2450,
                         Progress = 0.45,
                         RemainingSeconds = 1.6,
                         IntervalSeconds = 3.0,
@@ -371,6 +374,7 @@ public sealed class MockGameBridge : IGameBridge
                         Level = 38,
                         LevelCap = 99,
                         Progress = 0.54,
+                        XpToNext = 2450,
                         IsActive = _activeSkill == "smithing",
                         ActiveCategoryId = "armor",
                         Categories = new()

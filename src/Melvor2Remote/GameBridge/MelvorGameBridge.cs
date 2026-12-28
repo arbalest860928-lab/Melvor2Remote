@@ -1277,12 +1277,18 @@ public sealed class MelvorGameBridge : IGameBridge
             }
 
             var entity = act.Entity;
-            int level = (entity as ILeveledEntity<ExperienceComponent>)?.Experience.Level ?? 0;
+            var xp = (entity as ILeveledEntity<ExperienceComponent>)?.Experience;
+            int level = xp?.Level ?? 0;
+            int levelCap = xp?.LevelCap ?? 99;
+            double levelProgress = ComputeLevelProgress(xp);
+            long xpToNext = ComputeXpToNext(xp);
+            bool atCap = xp?.IsAtLevelCap ?? false;
             double progress = act.ActionTimer?.Progress ?? 0;
             double waitSec = (act.ActionTimer?.WaitTime ?? 0) / 1000.0;
             double remSec = Math.Max(0, waitSec * (1.0 - progress));
             var desc = act.CurrentDescription;
             RecipeCountInfoDto? itemInfo = BuildActiveSkillItemInfo(act);
+            var (primaryIcon, fallbackIcon) = ResolveActiveSkillIcons(act, desc, entity);
 
             list.Add(new ActiveActivityDto
             {
@@ -1291,8 +1297,12 @@ public sealed class MelvorGameBridge : IGameBridge
                 EntityName = entity.DisplayName?.Text ?? entity.LocalId,
                 TargetId = desc?.Id ?? "",
                 TargetName = desc?.DisplayName?.Text ?? "",
-                IconUrl = _icons.Register("act_" + entity.Id + "_" + (desc?.Id ?? ""), desc?.Icon ?? entity.Icon),
+                IconUrl = _icons.Register("act_" + entity.Id + "_" + (desc?.Id ?? ""), primaryIcon, fallbackIcon),
                 Level = level,
+                LevelCap = levelCap,
+                LevelProgress = levelProgress,
+                XpToNext = xpToNext,
+                IsAtLevelCap = atCap,
                 Progress = Math.Clamp(progress, 0, 1),
                 RemainingSeconds = Math.Round(remSec, 1),
                 IntervalSeconds = Math.Round(waitSec, 2),
@@ -1701,6 +1711,8 @@ public sealed class MelvorGameBridge : IGameBridge
             Level = xp?.Level ?? 1,
             LevelCap = xp?.LevelCap ?? 120,
             Progress = ComputeLevelProgress(xp),
+            XpToNext = ComputeXpToNext(xp),
+            IsAtLevelCap = xp?.IsAtLevelCap ?? false,
             IsLocked = !skillUnlocked,
             UnlockConditions = skillUnlocked ? new() : GetSkillUnlockConditions(entity)
         };
@@ -1758,7 +1770,7 @@ public sealed class MelvorGameBridge : IGameBridge
                             Id = r.Recipe.Id,
                             CategoryId = r.Location.Id,
                             Name = r.Recipe.DisplayName?.Text ?? r.Recipe.LocalId,
-                            IconUrl = _icons.Register("rec_" + r.Recipe.Id, r.Recipe.Icon),
+                            IconUrl = _icons.Register("rec_" + r.Recipe.Id, r.Recipe.Icon, r.PriorityProduct?.Icon ?? r.Recipe.RandomProducts?.Items.FirstOrDefault()?.Item?.Icon ?? entity.Icon),
                             IsActive = fi.IsStarted && fi.CurrentRecipe == r,
                             IsLocked = !AreConditionsMet(r.Recipe.Requirements),
                             CanStart = AreConditionsMet(r.Recipe.Requirements),
@@ -2475,6 +2487,38 @@ public sealed class MelvorGameBridge : IGameBridge
         double cur = xp.Table.GetXpForLevel(xp.Level);
         double next = xp.Table.GetXpForLevel(xp.Level + 1);
         return next > cur ? Math.Clamp((xp.Xp - cur) / (next - cur), 0, 1) : 1;
+    }
+
+    private static long ComputeXpToNext(ExperienceComponent? xp)
+    {
+        if (xp == null || xp.IsAtLevelCap || xp.Level >= xp.LevelCap) return 0;
+        if (xp.XpToNextLevel > 0) return (long)Math.Ceiling(xp.XpToNextLevel);
+        double next = xp.Table.GetXpForLevel(xp.Level + 1);
+        return Math.Max(0L, (long)Math.Ceiling(next - xp.Xp));
+    }
+
+    private static (Texture2D? Primary, Texture2D? Fallback) ResolveActiveSkillIcons(ActionComponent act, IDescribedObject? desc, GameEntity entity)
+    {
+        return act switch
+        {
+            FishingActionComponent fi when fi.CurrentRecipe != null => (
+                desc?.Icon ?? fi.CurrentRecipe.PriorityProduct?.Icon ?? fi.CurrentRecipe.Recipe.RandomProducts?.Items.FirstOrDefault()?.Item?.Icon ?? fi.CurrentRecipe.Location?.Icon ?? entity.Icon,
+                fi.CurrentRecipe.PriorityProduct?.Icon ?? fi.CurrentRecipe.Recipe.RandomProducts?.Items.FirstOrDefault()?.Item?.Icon ?? entity.Icon
+            ),
+            WoodcuttingActionComponent wc when wc.CuttingTree != null => (
+                desc?.Icon ?? wc.CuttingTree.Recipe.Product?.Item?.Icon ?? entity.Icon,
+                wc.CuttingTree.Recipe.Product?.Item?.Icon ?? entity.Icon
+            ),
+            MiningActionComponent mn when mn.CurrentRock != null => (
+                desc?.Icon ?? mn.CurrentRock.Recipe.Product?.Item?.Icon ?? entity.Icon,
+                mn.CurrentRock.Recipe.Product?.Item?.Icon ?? entity.Icon
+            ),
+            HuntingActionComponent hu when hu.CurrentAnimal != null => (
+                desc?.Icon ?? hu.CurrentAnimal.Animal.Icon ?? entity.Icon,
+                entity.Icon
+            ),
+            _ => (desc?.Icon ?? entity.Icon, entity.Icon)
+        };
     }
 
     private static bool HasActiveSkillAction(GameEntity entity) =>

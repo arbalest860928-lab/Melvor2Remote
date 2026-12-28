@@ -13,13 +13,15 @@ public sealed class IconCache
     private sealed record CachedIcon(byte[] Bytes, string ContentType, string ETag);
 
     private readonly ConcurrentDictionary<string, CachedIcon> _cache = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, Texture2D> _pendingTextures = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, (Texture2D Primary, Texture2D? Fallback)> _pendingTextures = new(StringComparer.Ordinal);
 
-    public string? Register(string rawKey, Texture2D? texture)
+    public string? Register(string rawKey, Texture2D? texture, Texture2D? fallback = null)
     {
-        if (texture == null || string.IsNullOrEmpty(rawKey)) return null;
+        var primary = texture ?? fallback;
+        var secondary = texture != null ? fallback : null;
+        if (primary == null || string.IsNullOrEmpty(rawKey)) return null;
         string safeKey = SanitizeKey(rawKey);
-        _pendingTextures.TryAdd(safeKey, texture);
+        _pendingTextures[safeKey] = (primary, secondary);
         return $"/api/icon/{Uri.EscapeDataString(safeKey)}";
     }
 
@@ -33,22 +35,53 @@ public sealed class IconCache
     public bool TryMaterializeOnMainThread(string key)
     {
         if (_cache.ContainsKey(key)) return true;
-        if (!_pendingTextures.TryGetValue(key, out var tex)) return false;
+        if (!_pendingTextures.TryGetValue(key, out var entry)) return false;
+
+        byte[]? png = TryExtractPng(entry.Primary) ?? TryExtractPng(entry.Fallback);
+        if (png == null || png.Length == 0) return false;
+
+        string etag = $"\"{Convert.ToHexString(SHA1.HashData(png)).ToLowerInvariant()}\"";
+        _cache[key] = new CachedIcon(png, "image/png", etag);
+        return true;
+    }
+
+    private static byte[]? TryExtractPng(Texture2D? tex)
+    {
+        if (tex == null || !GodotObject.IsInstanceValid(tex)) return null;
 
         try
         {
-            if (!GodotObject.IsInstanceValid(tex)) return false;
+            if (tex is AtlasTexture at && at.Atlas != null && GodotObject.IsInstanceValid(at.Atlas))
+            {
+                using Image? atlasImg = at.Atlas.GetImage();
+                if (atlasImg != null && !atlasImg.IsEmpty())
+                {
+                    if (atlasImg.IsCompressed()) atlasImg.Decompress();
+                    int rx = (int)at.Region.Position.X;
+                    int ry = (int)at.Region.Position.Y;
+                    int rw = (int)at.Region.Size.X;
+                    int rh = (int)at.Region.Size.Y;
+                    if (rw > 0 && rh > 0)
+                    {
+                        using Image sub = atlasImg.GetRegion(new Rect2I(rx, ry, rw, rh));
+                        if (!sub.IsEmpty())
+                        {
+                            byte[] subPng = sub.SavePngToBuffer();
+                            if (subPng.Length > 0) return subPng;
+                        }
+                    }
+                }
+            }
+
             using Image? img = tex.GetImage();
-            if (img == null || img.IsEmpty()) return false;
+            if (img == null || img.IsEmpty()) return null;
+            if (img.IsCompressed()) img.Decompress();
             byte[] png = img.SavePngToBuffer();
-            if (png.Length == 0) return false;
-            string etag = $"\"{Convert.ToHexString(SHA1.HashData(png)).ToLowerInvariant()}\"";
-            _cache[key] = new CachedIcon(png, "image/png", etag);
-            return true;
+            return png.Length > 0 ? png : null;
         }
         catch
         {
-            return false;
+            return null;
         }
     }
 

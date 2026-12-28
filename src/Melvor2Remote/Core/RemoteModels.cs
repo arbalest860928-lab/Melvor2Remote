@@ -108,6 +108,10 @@ public sealed class ActiveActivityDto
     public string TargetName { get; set; } = "";
     public string? IconUrl { get; set; }
     public int Level { get; set; }
+    public int LevelCap { get; set; } = 99;
+    public double LevelProgress { get; set; } // 0..1
+    public long XpToNext { get; set; }
+    public bool IsAtLevelCap { get; set; }
     public double Progress { get; set; } // 0..1
     public double RemainingSeconds { get; set; }
     public double IntervalSeconds { get; set; }
@@ -370,6 +374,8 @@ public sealed class SkillListEntryDto
     public int Level { get; set; }
     public int LevelCap { get; set; }
     public double Progress { get; set; }
+    public long XpToNext { get; set; }
+    public bool IsAtLevelCap { get; set; }
     public bool IsActive { get; set; }
     public bool IsLocked { get; set; }
     public bool IsFarming { get; set; }
