@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Godot;
 using Melvor2Remote.Core;
 using Melvor2Remote.GameBridge;
@@ -13,34 +14,28 @@ namespace Melvor2Remote.Adapter;
 /// </summary>
 public sealed class ModLoaderEntry : IMod
 {
-    private MainThreadDispatcher? _dispatcher;
-    private MelvorGameBridge? _bridge;
-    private RemoteHttpServer? _server;
-    private ControlPanelWindow? _panel;
+    private sealed record Services(MelvorGameBridge Bridge, RemoteHttpServer Server, ControlPanelWindow Panel);
+
+    private Task<Services>? _setup;
 
     public void OnLoad(ModContext ctx)
     {
-        var config = new RemoteConfig(ctx.Directory);
-        var auth = new AuthManager(config);
-        var discord = new DiscordAlertNotifier(config, log: ctx.Log);
-        _dispatcher = new MainThreadDispatcher();
+        long began = Stopwatch.GetTimestamp();
+        var cost = new StartupCost(ctx.Log);
 
-        _bridge = new MelvorGameBridge(
-            _dispatcher,
-            config,
-            () => GameAccess.CurrentGame,
-            () => GameAccess.IsComputingOffline,
-            ctx.Log,
-            discord);
+        // Reading the settings and opening the port need nothing from the game, so they must not hold up its
+        // main thread, which is still starting the game here. Nothing in Setup may touch the scene tree.
+        string directory = ctx.Directory;
+        SceneTree tree = ctx.Tree;
+        _setup = Task.Run(() => Setup(directory, tree, ctx.Log));
 
-        _server = new RemoteHttpServer(_bridge, auth, config, ctx.Log, discord);
-        _panel = new ControlPanelWindow(ctx.Tree, config, auth, _server, ctx.Log, discord);
-
+        Func<string>? keyLabel = null;
         try
         {
-            var win = ctx.AddWindow("Melvor2Remote", _panel.Toggle, Key.F4);
-            _panel.SetKeyLabel(win.KeyLabel);
-            win.Changed += () => _panel.SetKeyLabel(win.KeyLabel);
+            // F4 in the instant before setup is done waits for it, rather than losing the key press.
+            var win = ctx.AddWindow("Melvor2Remote", () => Ready().Panel.Toggle(), Key.F4);
+            keyLabel = () => win.KeyLabel;
+            win.Changed += () => Ready().Panel.SetKeyLabel(win.KeyLabel);
         }
         catch (MissingMethodException)
         {
@@ -49,17 +44,55 @@ public sealed class ModLoaderEntry : IMod
 
         ctx.Frame += () =>
         {
-            _bridge?.OnMainThreadFrame();
-            _panel?.OnMainThreadFrame();
+            if (!_setup.IsCompleted) return;
+            long frameBegan = Stopwatch.GetTimestamp();
+            // Rethrows a failed setup, which the loader reports to the player as a stopped mod.
+            Services s = Ready();
+            if (keyLabel != null)
+            {
+                s.Panel.SetKeyLabel(keyLabel());
+                keyLabel = null;
+            }
+            s.Bridge.OnMainThreadFrame();
+            s.Panel.OnMainThreadFrame();
+            if (!cost.Done) cost.AddFrame(Stopwatch.GetElapsedTime(frameBegan).TotalMilliseconds, s.Bridge.IsGameOpen);
         };
 
         ctx.Tree.Root.TreeExiting += () =>
         {
-            _bridge?.Shutdown();
-            _server?.Dispose();
+            try { _setup.Wait(); } catch (AggregateException) { return; }
+            Ready().Bridge.Shutdown();
+            Ready().Server.Dispose();
         };
 
-        _panel.AutoStartIfEnabled();
-        ctx.Log($"Melvor2Remote v1.0.0 ready (loader {Loader.Version}).");
+        cost.AddLoad(Stopwatch.GetElapsedTime(began).TotalMilliseconds);
+    }
+
+    private Services Ready() => _setup!.GetAwaiter().GetResult();
+
+    private static Services Setup(string directory, SceneTree tree, Action<string> log)
+    {
+        long began = Stopwatch.GetTimestamp();
+        var config = new RemoteConfig(directory);
+        var auth = new AuthManager(config);
+        var discord = new DiscordAlertNotifier(config, log: log);
+
+        var bridge = new MelvorGameBridge(
+            new MainThreadDispatcher(log),
+            config,
+            () => GameAccess.CurrentGame,
+            () => GameAccess.IsComputingOffline,
+            log,
+            discord);
+
+        var server = new RemoteHttpServer(bridge, auth, config, log, discord);
+        var panel = new ControlPanelWindow(tree, config, auth, server, log, discord);
+        panel.AutoStartIfEnabled();
+
+        using var process = Process.GetCurrentProcess();
+        double sinceLaunch = (DateTime.Now - process.StartTime).TotalSeconds;
+        log(FormattableString.Invariant(
+            $"Melvor2Remote v1.0.0 ready (loader {Loader.Version}), {sinceLaunch:0.0} s after the game was launched; set up in {Stopwatch.GetElapsedTime(began).TotalMilliseconds:0} ms in the background."));
+        return new Services(bridge, server, panel);
     }
 }

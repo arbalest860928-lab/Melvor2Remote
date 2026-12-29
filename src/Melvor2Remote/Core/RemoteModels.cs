@@ -61,6 +61,7 @@ public sealed class CommandRequest
     public string? LoadoutId { get; set; }
     public string? MasterId { get; set; }
     public string? PlotId { get; set; }
+    public string? PlanId { get; set; } // The repair plan the player saw and confirmed.
     public string? CompostId { get; set; }
     public string? PurchaseId { get; set; }
     public string? QuestId { get; set; }
@@ -105,6 +106,7 @@ public sealed class RemoteSnapshot
     public CombatSnapshotDto? Combat { get; set; }
     public BankSummaryDto BankSummary { get; set; } = new();
     public FarmingSummaryDto FarmingSummary { get; set; } = new();
+    public RanchingSummaryDto RanchingSummary { get; set; } = new();
     public GainsSnapshotDto Gains { get; set; } = new();
     public DiscordSettingsDto Discord { get; set; } = new();
 }
@@ -140,9 +142,11 @@ public sealed class ActiveActivityDto
 
 public sealed class RecipeCountInfoDto
 {
-    public int Owned { get; set; }
+    public long Owned { get; set; }
     public int? CraftableTimes { get; set; }
     public int OutputQuantity { get; set; } = 1;
+    /// <summary>Items the materials are enough for. Long: a full stack times the output does not fit in an int.</summary>
+    public long? CraftableItems => CraftableTimes is int times ? (long)times * OutputQuantity : null;
     public bool MissingGoldOnly { get; set; }
     public string? EquippedSupplyLabel { get; set; }
     public int? EquippedSupplyCount { get; set; }
@@ -402,6 +406,43 @@ public sealed class SkillListEntryDto
     public List<string> UnlockConditions { get; set; } = new();
     public string ActiveCategoryId { get; set; } = "";
     public List<SkillCategoryDto> Categories { get; set; } = new();
+    /// <summary>Fishing only: one bait is used at every spot.</summary>
+    public FishingBaitDto? Bait { get; set; }
+}
+
+public sealed class FishingBaitDto
+{
+    public string? SelectedItemId { get; set; }
+    public List<FishingBaitOptionDto> Options { get; set; } = new();
+}
+
+public sealed class FishingBaitOptionDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public int Quantity { get; set; }
+    public List<string> Effects { get; set; } = new();
+}
+
+/// <summary>What one unlocked fishing spot can give. Chances are 0..1 per catch.</summary>
+public sealed class FishingSpotDto
+{
+    public List<ItemChanceDto> Fish { get; set; } = new();
+    public ItemChanceDto? Junk { get; set; }
+    /// <summary>Rolled separately, on top of the fish or junk.</summary>
+    public List<ItemChanceDto> Specials { get; set; } = new();
+    public string? PriorityItemId { get; set; }
+    public bool PriorityUnlocked { get; set; }
+    public List<string> PriorityConditions { get; set; } = new();
+}
+
+public sealed class ItemChanceDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public double Chance { get; set; }
 }
 
 public sealed class SkillCategoryDto
@@ -434,14 +475,68 @@ public sealed class SkillRecipeDto
     public string? BlockedReason { get; set; }
     public double IntervalSeconds { get; set; }
     public RecipeCountInfoDto ItemInfo { get; set; } = new();
+    public FishingSpotDto? Fishing { get; set; }
 }
 
-public sealed class FarmingSummaryDto
+/// <summary>What the Overview shows for a skill that runs by itself, without being the active action.</summary>
+public abstract class PassiveSkillSummaryDto
+{
+    public bool IsVisible { get; set; } // False while the game itself does not list the skill yet.
+    public string Name { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public int Level { get; set; }
+    public bool IsLocked { get; set; }
+    public List<string> UnlockConditions { get; set; } = new();
+}
+
+public sealed class FarmingSummaryDto : PassiveSkillSummaryDto
 {
     public int TotalPlots { get; set; }
     public int ReadyCount { get; set; }
     public int GrowingCount { get; set; }
+    public int BonusCount { get; set; } // Fully grown and giving a bonus instead of a harvest.
     public int EmptyCount { get; set; }
+    public int WaterableCount { get; set; }
+    public string? NextCropName { get; set; } // The growing crop that is ready first.
+    public string? NextCropIconUrl { get; set; }
+    public double NextCropSeconds { get; set; }
+    public double NextCropProgress { get; set; }
+}
+
+public sealed class RanchingSummaryDto : PassiveSkillSummaryDto
+{
+    public int EnclosureCount { get; set; }
+    public int AnimalCount { get; set; }
+    public double Happiness { get; set; } // 0..1, average of all animals. Scales what they produce.
+    public double NextProductSeconds { get; set; }
+    public double? FeedSeconds { get; set; } // Null when no animal needs feed.
+    public bool IsFeedShort { get; set; } // The next meal cannot be served in full.
+    public bool RequiresAttention { get; set; } // The game's own marker.
+    public int AnimalsWantingPets { get; set; }
+    public List<EnclosureIssueDto> Issues { get; set; } = new();
+    public RepairPlanDto? CriticalRepair { get; set; } // Null when no enclosure is in a critical state.
+}
+
+public sealed class RepairPlanDto
+{
+    public string PlanId { get; set; } = "";
+    public List<RepairTargetDto> Enclosures { get; set; } = new();
+    public List<IngredientCostDto> Costs { get; set; } = new();
+    public bool CanAfford { get; set; }
+}
+
+public sealed class RepairTargetDto
+{
+    public string Name { get; set; } = "";
+    public string LandName { get; set; } = "";
+    public double Maintenance { get; set; } // 0..1
+}
+
+public sealed class EnclosureIssueDto
+{
+    public string Name { get; set; } = "";
+    public string Kind { get; set; } = ""; // critical | repair | hungry | unhappy
+    public double Value { get; set; } // 0..1
 }
 
 public sealed class FarmingDetailDto

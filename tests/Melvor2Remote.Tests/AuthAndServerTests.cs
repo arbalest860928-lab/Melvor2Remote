@@ -146,7 +146,8 @@ public class AuthAndServerTests : IDisposable
                 requestId = id,
                 clientTimestampMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - ageMs
             });
-            return (res.StatusCode, await res.Content.ReadAsStringAsync());
+            var body = await res.Content.ReadFromJsonAsync<JsonElement>();
+            return (res.StatusCode, body.TryGetProperty("message", out var m) ? m.GetString()! : "");
         }
 
         var first = await Toggle("a1", 0);
@@ -158,6 +159,28 @@ public class AuthAndServerTests : IDisposable
     }
 
     [Fact]
+    public async Task Command_ResponseCarriesStateAfterTheCommand()
+    {
+        var pairRes = await _http.PostAsJsonAsync("/api/auth/pair", new { code = _auth.CurrentPairingCode, label = "iPhone" });
+        var pairJson = await pairRes.Content.ReadFromJsonAsync<JsonElement>();
+        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", pairJson.GetProperty("token").GetString());
+        _config.Update(c => c.AllowControls = true);
+
+        async Task<string?> SkillTargetAfter(object command)
+        {
+            var res = await _http.PostAsJsonAsync("/api/command", command);
+            var body = await res.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.True(body.GetProperty("ok").GetBoolean());
+            Assert.True(body.GetProperty("snapshot").GetProperty("allowControls").GetBoolean());
+            return body.GetProperty("snapshot").GetProperty("activeActivities").EnumerateArray()
+                .Single(a => a.GetProperty("kind").GetString() == "skill").GetProperty("targetId").GetString();
+        }
+
+        Assert.Equal("iron_helmet", await SkillTargetAfter(new { action = "start_skill", skillId = "smithing", recipeId = "iron_helmet" }));
+        Assert.Equal("", await SkillTargetAfter(new { action = "stop" }));
+    }
+
+    [Fact]
     public void PersistTokens_StoresOnlySha256HashNotPlaintext()
     {
         _config.Update(c => c.KeepPairedAndControlsOnRestart = true);
@@ -166,5 +189,48 @@ public class AuthAndServerTests : IDisposable
 
         Assert.DoesNotContain(token, configText);
         Assert.Contains(AuthManager.HashToken(token), configText);
+    }
+
+    [Theory]
+    [InlineData("100.93.1.2", "100.93.1.2,192.168.1.10", "100.93.1.2")]   // saved choice still there
+    [InlineData("192.168.1.10", "100.93.1.2,192.168.1.10", "192.168.1.10")] // LAN choice wins over the Tailscale default
+    [InlineData("100.93.1.2", "192.168.1.10", "100.93.1.2")]              // Tailscale still connecting
+    [InlineData("100.93.1.2", "100.70.3.4,192.168.1.10", "100.70.3.4")]   // Tailscale address changed
+    [InlineData("192.168.1.10", "100.93.1.2,192.168.1.77", "192.168.1.77")] // DHCP gave a new address
+    [InlineData("192.168.1.10", "127.0.0.1", "192.168.1.10")]             // no network yet
+    [InlineData("127.0.0.1", "100.93.1.2,192.168.1.10", "100.93.1.2")]    // never keep loopback
+    [InlineData("", "100.93.1.2,192.168.1.10", "100.93.1.2")]             // nothing saved
+    public void ResolveStartIp_KeepsTheSavedNetwork(string saved, string available, string expected)
+    {
+        var endpoints = available.Split(',')
+            .Select(ip => new NetworkEndpointOption(ip, ip, NetworkDiscovery.IsTailscaleAddress(IPAddress.Parse(ip)), "nic"))
+            .ToList();
+        Assert.Equal(expected, NetworkDiscovery.ResolveStartIp(saved, endpoints));
+    }
+
+    [Fact]
+    public async Task Restart_KeepsPairedPhoneControlsAndQrAddress()
+    {
+        _config.Update(c =>
+        {
+            c.KeepPairedAndControlsOnRestart = true;
+            c.AllowControls = true;
+            c.SelectedInterfaceIp = "100.93.1.2";
+        });
+        string token = _auth.ExchangePairingCode(_auth.CurrentPairingCode, "Phone")!;
+        _server.Stop();
+
+        // Same steps as a game restart: everything is rebuilt from the file on disk.
+        var config = new RemoteConfig(_tempDir);
+        var auth = new AuthManager(config);
+        using var server = new RemoteHttpServer(_bridge, auth, config);
+        var bootEndpoints = new List<NetworkEndpointOption> { new("192.168.1.10", "LAN", false, "nic") }; // Tailscale not up yet
+        server.Start(NetworkDiscovery.ResolveStartIp(config.Snapshot().SelectedInterfaceIp, bootEndpoints), 0);
+
+        Assert.StartsWith($"http://100.93.1.2:{server.Port}/?pair=", server.GetPairingUrl());
+        Assert.True(config.Snapshot().AllowControls);
+        using var http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{server.Port}") };
+        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/api/snapshot")).StatusCode);
     }
 }

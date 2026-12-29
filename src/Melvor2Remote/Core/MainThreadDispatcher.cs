@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 
 namespace Melvor2Remote.Core;
 
@@ -7,23 +8,49 @@ namespace Melvor2Remote.Core;
 /// </summary>
 public sealed class CommandOutcomeUnknownException(string message) : Exception(message);
 
+/// <summary>Order in which queued work runs on the game's main thread.</summary>
+public enum JobPriority
+{
+    /// <summary>Something the player tapped. Runs before everything else.</summary>
+    Command,
+    /// <summary>Reading game state for the page.</summary>
+    State,
+    /// <summary>Icon encoding. Spread over frames so a page full of new icons cannot stall the game or a command.</summary>
+    Background
+}
+
 /// <summary>
 /// Marshals work from HTTP server threads onto the Godot main thread (called from ModContext.Frame).
 /// A job whose caller timed out before it started is cancelled and never runs.
 /// </summary>
-public sealed class MainThreadDispatcher
+public sealed class MainThreadDispatcher(Action<string>? log = null, double backgroundBudgetMs = 6)
 {
     private const int Pending = 0;
     private const int Started = 1;
     private const int Cancelled = 2;
 
-    private readonly ConcurrentQueue<Action> _queue = new();
+    private const double SlowWaitMs = 500;
+    private const double SlowRunMs = 100;
+    private const long SlowLogIntervalMs = 60_000;
+
+    private readonly ConcurrentQueue<Action>[] _queues = [new(), new(), new()];
+    private readonly ConcurrentDictionary<string, long> _lastSlowLogMs = new(StringComparer.Ordinal);
 
     public void Drain(int maxItems = 64)
     {
         int processed = 0;
-        while (processed < maxItems && _queue.TryDequeue(out Action? action))
+        long started = Stopwatch.GetTimestamp();
+        bool ranBackground = false;
+        while (processed < maxItems)
         {
+            if (!_queues[(int)JobPriority.Command].TryDequeue(out Action? action) &&
+                !_queues[(int)JobPriority.State].TryDequeue(out action))
+            {
+                // At least one per frame, so background work always finishes eventually.
+                if (ranBackground && Stopwatch.GetElapsedTime(started).TotalMilliseconds >= backgroundBudgetMs) return;
+                if (!_queues[(int)JobPriority.Background].TryDequeue(out action)) return;
+                ranBackground = true;
+            }
             try
             {
                 action();
@@ -36,14 +63,17 @@ public sealed class MainThreadDispatcher
         }
     }
 
-    public T Invoke<T>(Func<T> func, int timeoutMs = 4000, int runningTimeoutMs = 10_000)
+    public T Invoke<T>(Func<T> func, int timeoutMs = 4000, int runningTimeoutMs = 10_000,
+        JobPriority priority = JobPriority.State, string label = "job")
     {
         int state = Pending;
         var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _queue.Enqueue(() =>
+        long queued = Stopwatch.GetTimestamp();
+        _queues[(int)priority].Enqueue(() =>
         {
             // Exactly one side wins: either the job starts, or the timed-out caller cancels it.
             if (Interlocked.CompareExchange(ref state, Started, Pending) != Pending) return;
+            long began = Stopwatch.GetTimestamp();
             try
             {
                 tcs.TrySetResult(func());
@@ -52,6 +82,7 @@ public sealed class MainThreadDispatcher
             {
                 tcs.TrySetException(ex);
             }
+            LogIfSlow(label, Stopwatch.GetElapsedTime(queued, began).TotalMilliseconds, Stopwatch.GetElapsedTime(began).TotalMilliseconds);
         });
 
         // WaitAny does not throw when the job faults; GetResult below rethrows the original exception.
@@ -67,5 +98,13 @@ public sealed class MainThreadDispatcher
         return tcs.Task.GetAwaiter().GetResult();
     }
 
-    public void Post(Action action) => _queue.Enqueue(action);
+    /// <summary>Tells a busy game (long wait) apart from slow work of our own (long run), at most once a minute per label.</summary>
+    private void LogIfSlow(string label, double waitMs, double runMs)
+    {
+        if (log == null || (waitMs < SlowWaitMs && runMs < SlowRunMs)) return;
+        long now = Environment.TickCount64;
+        if (_lastSlowLogMs.TryGetValue(label, out long last) && now - last < SlowLogIntervalMs) return;
+        _lastSlowLogMs[label] = now;
+        log($"Slow {label}: waited {waitMs:0} ms for the game, ran {runMs:0} ms.");
+    }
 }
