@@ -529,51 +529,85 @@
     return line1 + line2;
   }
 
-  function renderDualHpBars(c) {
-    const ePct = Math.max(0, Math.min(100, (c.enemyHp / Math.max(1, c.enemyMaxHp)) * 100));
-    const pPct = Math.max(0, Math.min(100, (c.playerHp / Math.max(1, c.playerMaxHp)) * 100));
-    const maxHitPct = Math.max(0, Math.min(100, (c.enemyMaxHitInclCrit / Math.max(1, c.playerMaxHp)) * 100));
-    const eatPct = Math.max(0, Math.min(100, (c.autoEatThresholdHp / Math.max(1, c.playerMaxHp)) * 100));
-    const risky = c.isAutoEatRisky || c.canBeOneShot;
-    const enemyText = c.isSpawning ? T('等待下一隻...', 'Waiting for next...') : `${fmt(c.enemyHp)} / ${fmt(c.enemyMaxHp)}`;
-    const playerText = `${fmt(c.playerHp)} / ${fmt(c.playerMaxHp)}`;
+  const SKULL_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M8 1a6 6 0 0 0-6 6c0 2.1 1 3.6 2.5 4.5V14a1 1 0 0 0 1 1h5a1 1 0 0 0 1-1v-2.5C13 10.6 14 9.1 14 7a6 6 0 0 0-6-6ZM5.5 6a1.6 1.6 0 1 1 0 3.2 1.6 1.6 0 0 1 0-3.2Zm5 0a1.6 1.6 0 1 1 0 3.2 1.6 1.6 0 0 1 0-3.2ZM8 9.5l1 1.8H7Z"/></svg>';
+  const FOOD_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M3 1.5v3.5a2 2 0 0 0 4 0V1.5M5 1.5v13M12.5 14.5v-13c-2 1-2.8 3.5-2.8 7h2.8"/></svg>';
 
+  // Kill line (biggest enemy hit) and auto-eat line on the player's bar, each with an icon and number above it.
+  // Positions are worked out in CSS so they hold at any width: labels stay inside the bar and are pushed apart
+  // when the lines are close. On a tie the kill line goes on the left.
+  function renderHpMarkers(c) {
+    const max = Math.max(1, c.playerMaxHp);
+    const marks = [
+      { cls: 'kill', hp: c.enemyMaxHitInclCrit, icon: SKULL_ICON, name: T('斬殺線', 'Kill line') },
+      { cls: 'eat', hp: c.autoEatThresholdHp, icon: FOOD_ICON, name: T('進食線', 'Auto-eat line') },
+    ].filter((m) => m.hp > 0).sort((x, y) => x.hp - y.hp); // Stable sort keeps kill first on a tie.
+    if (marks.length === 0) return { labels: '', lines: '' };
+
+    const gap = 6;
+    for (const m of marks) {
+      m.pct = Math.min(100, (m.hp / max) * 100);
+      m.text = fmt(m.hp);
+      m.width = `(16px + ${m.text.length}ch)`;
+    }
+    const [l, r] = marks;
+    l.line = `min(${l.pct}%, 100% - ${r ? 5 : 2}px)`;
+    if (!r) {
+      l.left = `max(0px, min(${l.pct}% - ${l.width} / 2, 100% - ${l.width}))`;
+    } else {
+      const both = `(${l.width} + ${gap}px + ${r.width})`;
+      const mid = `${(l.pct + r.pct) / 2}%`;
+      l.left = `max(0px, min(${l.pct}% - ${l.width} / 2, ${mid} - ${both} / 2, 100% - ${both}))`;
+      r.left = `max(${l.left} + ${l.width} + ${gap}px, min(max(${r.pct}% - ${r.width} / 2, ${mid} + ${both} / 2 - ${r.width}), 100% - ${r.width}))`;
+      r.line = `min(max(${r.pct}%, ${l.line} + 3px), 100% - 2px)`;
+    }
+    const risky = c.isAutoEatRisky || c.canBeOneShot;
+    return {
+      labels: marks.map((m) => `<span class="hp-mark-label ${m.cls} ${m.cls === 'kill' && risky ? 'risky' : ''}" style="left:calc(${m.left});width:calc${m.width}" role="img" aria-label="${esc(m.name)} ${m.text}">${m.icon}${m.text}</span>`).join(''),
+      lines: marks.map((m) => `<div class="hp-marker ${m.cls}" style="left:calc(${m.line})"></div>`).join(''),
+    };
+  }
+
+  function renderDualHpBars(c) {
+    return `<div data-live-hp>${renderHpBarsInner(c)}</div>`;
+  }
+
+  function renderHpBarsInner(c) {
+    const ePct = c.isSpawning ? 0 : Math.max(0, Math.min(100, (c.enemyHp / Math.max(1, c.enemyMaxHp)) * 100));
+    const pPct = Math.max(0, Math.min(100, (c.playerHp / Math.max(1, c.playerMaxHp)) * 100));
+    const enemyText = c.isSpawning ? T('等待下一隻...', 'Waiting for next...') : `${fmt(c.enemyHp)} / ${fmt(c.enemyMaxHp)}`;
+    const enemyName = c.isSpawning ? T('敵人', 'Enemy') : (c.enemyName || T('敵人', 'Enemy'));
+    const marks = renderHpMarkers(c);
     return `
       <div class="hp-block">
-        <div class="row-between tiny muted" style="margin-bottom:3px">
-          <span>${esc(c.isSpawning ? T('敵人', 'Enemy') : (c.enemyName || T('敵人', 'Enemy')))}</span>
-          <span data-live="state-label">${esc(c.stateLabel || '')}</span>
+        <div class="hp-head">
+          <span class="muted hp-name">${esc([enemyName, c.stateLabel].filter(Boolean).join(' · '))}</span>
+          <span class="hp-value">${esc(enemyText)}</span>
         </div>
-        <div class="hp-track">
-          <div class="hp-fill enemy" data-live-bar="enemy-hp" style="width:${c.isSpawning ? 0 : ePct}%"></div>
-          <div class="hp-text" data-live="enemy-hp">${esc(enemyText)}</div>
-        </div>
+        <div class="hp-bar"><div class="hp-track"><div class="hp-fill enemy" style="width:${ePct}%"></div></div></div>
       </div>
       <div class="hp-block">
-        <div class="hp-track">
-          <div class="hp-fill player" data-live-bar="player-hp" style="width:${pPct}%"></div>
-          <div class="hp-marker max-hit" style="left:${maxHitPct}%"></div>
-          <div class="hp-marker auto-eat" style="left:${eatPct}%"></div>
-          <div class="hp-text" data-live="player-hp">${esc(playerText)}</div>
+        <div class="hp-head">
+          <span class="muted hp-name">${T('我方', 'You')}</span>
+          <span class="hp-value">${fmt(c.playerHp)} / ${fmt(c.playerMaxHp)}</span>
         </div>
-        <div class="hp-meta">
-          <span class="${risky ? 'red bold' : ''}" data-live="max-hit">${fmt(c.enemyMaxHitInclCrit)}</span>
-          <span class="gold" data-live="auto-eat">${fmt(c.autoEatThresholdHp)}</span>
-        </div>
+        ${marks.labels ? `<div class="hp-mark-row">${marks.labels}</div>` : ''}
+        <div class="hp-bar"><div class="hp-track"><div class="hp-fill player" style="width:${pPct}%"></div></div>${marks.lines}</div>
       </div>`;
   }
 
   function renderEatControls(c) {
     const food = c.selectedFood;
-    const foodBtnText = food ? `${esc(food.name)} <span class="green">+${fmt(food.healAmount)} HP</span>` : T('選擇食物', 'Select Food');
+    const foodBtn = food
+      ? `<span class="combat-food-name">${esc(food.name)}</span><span class="green">+${fmt(food.healAmount)} HP．${fmt(food.quantity)}${T('個', '')}</span>`
+      : T('選擇食物', 'Select Food');
     return `
-      <div class="row-between" style="margin-top:6px;flex-wrap:wrap;gap:6px">
-        <button type="button" class="pill-btn sm" data-action="open-food-modal">${foodBtnText}</button>
+      <div class="combat-actions">
+        <button type="button" class="pill-btn sm combat-food" data-action="open-food-modal">${foodBtn}</button>
         <div class="split-btn">
-          <button type="button" data-action="eat-once">${T('吃', 'Eat')}</button>
-          <button type="button" data-action="open-eat-mode" aria-label="Auto-Eat Mode">▼</button>
+          <button type="button" class="grow" data-action="eat-once">${T('吃一個', 'Eat 1')}</button>
+          <button type="button" data-action="open-eat-mode" aria-label="${T('自動進食模式', 'Auto-Eat Mode')}">▼</button>
         </div>
-        <button type="button" class="pill-btn sm danger" data-action="stop">${T('停止', 'Stop')}</button>
+        <button type="button" class="pill-btn sm danger" data-action="stop">${T('停止戰鬥', 'Stop Fight')}</button>
       </div>`;
   }
 
@@ -590,20 +624,7 @@
     }
     const c = state.snapshot?.combat;
     if (!c) return;
-    document.querySelectorAll('[data-live="enemy-hp"]').forEach((el) => {
-      el.textContent = c.isSpawning ? T('等待下一隻...', 'Waiting for next...') : `${fmt(c.enemyHp)} / ${fmt(c.enemyMaxHp)}`;
-    });
-    document.querySelectorAll('[data-live="player-hp"]').forEach((el) => {
-      el.textContent = `${fmt(c.playerHp)} / ${fmt(c.playerMaxHp)}`;
-    });
-    document.querySelectorAll('[data-live-bar="enemy-hp"]').forEach((el) => {
-      el.style.width = `${c.isSpawning ? 0 : Math.min(100, (c.enemyHp / Math.max(1, c.enemyMaxHp)) * 100)}%`;
-    });
-    document.querySelectorAll('[data-live-bar="player-hp"]').forEach((el) => {
-      el.style.width = `${Math.min(100, (c.playerHp / Math.max(1, c.playerMaxHp)) * 100)}%`;
-    });
-    document.querySelectorAll('[data-live="max-hit"]').forEach((el) => { el.textContent = fmt(c.enemyMaxHitInclCrit); });
-    document.querySelectorAll('[data-live="auto-eat"]').forEach((el) => { el.textContent = fmt(c.autoEatThresholdHp); });
+    document.querySelectorAll('[data-live-hp]').forEach((el) => patchHtml(el, renderHpBarsInner(c)));
   }
 
   function renderCurrentTab(force) {
@@ -699,13 +720,10 @@
     } else if (g.items && g.items.length > 0) {
       bankSub += ` · ${T(`近期獲得 ${g.items.length} 項物品`, `${g.items.length} items gained lately`)}`;
     }
-    html += `<button type="button" class="card summary-nav-card" data-goto-bank="1">
-      <div class="grow">
+    html += `<div class="card">
         <div class="summary-gold-main">${fmt(s.bankSummary.gold)} GP</div>
         <div class="small muted" style="margin-top:3px">${bankSub}</div>
-      </div>
-      <span class="chevron" aria-hidden="true">›</span>
-    </button>`;
+    </div>`;
 
     html += `<div class="card">
       <div class="row-between" style="margin-bottom:${g.items.length ? '10px' : '6px'}">
@@ -727,13 +745,6 @@
         state.selectedSkillId = b.dataset.changeSkill;
         state.selectedSkillCatId = '';
         switchTab('skills');
-      });
-    });
-    el.querySelectorAll('[data-goto-bank]').forEach((b) => {
-      on(b, 'click', () => {
-        state.hubSub = 'bank';
-        localStorage.setItem(STORAGE_HUB_SUB, 'bank');
-        switchTab('hub');
       });
     });
     const winBtn = document.getElementById('gains-win-btn');
