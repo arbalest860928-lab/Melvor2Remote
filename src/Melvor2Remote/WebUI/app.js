@@ -1488,9 +1488,10 @@
 
     const body = `
       <ol class="small muted" style="margin:0 0 12px;padding-left:18px;line-height:1.6">
-        <li>${T('在 Discord 建立自己的私人頻道（或使用現有頻道）。', 'Open a private Discord channel.')}</li>
+        <li>${T('在 Discord（電腦版）建立自己的私人頻道或伺服器。', 'Create a private channel in desktop Discord.')}</li>
         <li>${T('點「編輯頻道 → 整合 → Webhook → 新建 Webhook」。', 'Go to Edit Channel → Integrations → Webhooks → New Webhook.')}</li>
         <li>${T('按下「複製 Webhook 網址」並貼到下方欄位。', 'Copy Webhook URL and paste it below.')}</li>
+        <li>${T('在手機 Discord 長按該頻道 →「通知設定」→ 改為「所有訊息」。', 'In mobile Discord, long-press the channel → Notifications → All Messages.')}</li>
       </ol>
       <input id="dc-url-input" class="dc-url-input" type="url" autocomplete="off" spellcheck="false" placeholder="${esc(placeholder)}" />
       <label class="dc-check-row"><input type="checkbox" id="dc-enable" ${d.hasWebhook ? (d.enabled ? 'checked' : '') : 'checked'} /><span>${T('啟用 Discord 背景推播', 'Enable Discord background alerts')}</span></label>
