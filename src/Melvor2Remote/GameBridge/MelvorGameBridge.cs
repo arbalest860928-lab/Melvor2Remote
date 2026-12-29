@@ -20,7 +20,6 @@ using GamesByMalcs.Melvor2.Components.Shop;
 using GamesByMalcs.Melvor2.Components.SlayerTasks;
 using GamesByMalcs.Melvor2.Components.Toolbelt;
 using GamesByMalcs.Melvor2.Conditions;
-using GamesByMalcs.Melvor2.Core;
 using GamesByMalcs.Melvor2.Core.InventoryWalletTransactions;
 using GamesByMalcs.Melvor2.Data;
 using GamesByMalcs.Melvor2.Data.Currencies;
@@ -1485,9 +1484,9 @@ public sealed class MelvorGameBridge : IGameBridge
         return act switch
         {
             WoodcuttingActionComponent wc when wc.CuttingTree != null =>
-                WithShortNumbers(new RecipeCountInfoDto { Owned = GetItemQty(wc.CuttingTree.Recipe.Product?.Item) }),
+                new RecipeCountInfoDto { Owned = GetItemQty(wc.CuttingTree.Recipe.Product?.Item) },
             MiningActionComponent mn when mn.CurrentRock != null =>
-                WithShortNumbers(new RecipeCountInfoDto { Owned = GetItemQty(mn.CurrentRock.Recipe.Product?.Item) }),
+                new RecipeCountInfoDto { Owned = GetItemQty(mn.CurrentRock.Recipe.Product?.Item) },
             FishingActionComponent fi when fi.CurrentRecipe != null =>
                 BuildFishingItemInfo(fi.Entity, fi.CurrentRecipe, zh),
             HuntingActionComponent hu when hu.CurrentAnimal != null =>
@@ -1769,7 +1768,7 @@ public sealed class MelvorGameBridge : IGameBridge
             {
                 bool unlocked = AreConditionsMet(sm.Data.UnlockRequirements);
                 var task = sm.CurrentTask;
-                string rerollText = $"{sm.Data.RerollCost?.Quantity ?? 0:N0}";
+                string rerollText = ShortNumber.Format(sm.Data.RerollCost?.Quantity ?? 0);
                 long slayerCoins = GetCurrencyQuantity("SlayerCoins");
                 long extCost = sm.Stats?.ExtensionCost.Value.Quantity ?? 0;
 
@@ -1789,7 +1788,7 @@ public sealed class MelvorGameBridge : IGameBridge
                     TaskLength = sm.TaskLength,
                     IsExtended = sm.IsTaskExtended,
                     RerollCostText = rerollText,
-                    ExtendCostText = $"{extCost:N0}",
+                    ExtendCostText = ShortNumber.Format(extCost),
                     CanAffordReroll = slayerCoins >= (sm.Data.RerollCost?.Quantity ?? 0),
                     CanAffordExtend = !sm.IsTaskExtended && slayerCoins >= extCost
                 });
@@ -1904,7 +1903,7 @@ public sealed class MelvorGameBridge : IGameBridge
                             CanStart = AreConditionsMet(t.Recipe.Requirements),
                             UnlockConditions = ExtractConditions(t.Recipe.Requirements),
                             IntervalSeconds = Math.Round(t.Stats.Interval.Value / 1000.0, 2),
-                            ItemInfo = WithShortNumbers(new RecipeCountInfoDto { Owned = GetItemQty(t.Recipe.Product?.Item) })
+                            ItemInfo = new RecipeCountInfoDto { Owned = GetItemQty(t.Recipe.Product?.Item) }
                         },
                         wc.CuttingTree?.Category?.Id);
                     return entry;
@@ -1925,7 +1924,7 @@ public sealed class MelvorGameBridge : IGameBridge
                             CanStart = AreConditionsMet(r.Recipe.Requirements),
                             UnlockConditions = ExtractConditions(r.Recipe.Requirements),
                             IntervalSeconds = Math.Round(r.Stats.Interval.Value / 1000.0, 2),
-                            ItemInfo = WithShortNumbers(new RecipeCountInfoDto { Owned = GetItemQty(r.Recipe.Product?.Item) })
+                            ItemInfo = new RecipeCountInfoDto { Owned = GetItemQty(r.Recipe.Product?.Item) }
                         },
                         mn.CurrentRock?.Category?.Id);
                     return entry;
@@ -2199,24 +2198,6 @@ public sealed class MelvorGameBridge : IGameBridge
             : entry.Categories.FirstOrDefault()?.Id ?? "";
     }
 
-    // Up to 999,999 is shown in full. A stack can hold 2,147,483,647 and gold far more, so longer numbers
-    // use the game's own formatter, which also follows the game language.
-    private const long ShortNumberFrom = 1_000_000;
-
-    private static string? ShortNumber(long? n) => n >= ShortNumberFrom ? NumberFormatter.Format(n.Value) : null;
-
-    private static RecipeCountInfoDto WithShortNumbers(RecipeCountInfoDto info)
-    {
-        info.OwnedText = ShortNumber(info.Owned);
-        info.CraftableItemsText = ShortNumber(info.CraftableItems);
-        foreach (var i in info.Ingredients)
-        {
-            i.RequiredText = ShortNumber(i.Required);
-            i.AvailableText = ShortNumber(i.Available);
-        }
-        return info;
-    }
-
     private RecipeCountInfoDto BuildRecipeCountInfo(
         Item? productItem,
         int outputQty,
@@ -2278,7 +2259,7 @@ public sealed class MelvorGameBridge : IGameBridge
 
         info.MissingGoldOnly = missingGold && !missingNonGold;
         info.CraftableTimes = info.MissingGoldOnly ? null : minTimes;
-        return WithShortNumbers(info);
+        return info;
     }
 
     private FarmingSummaryDto BuildFarmingSummary()
@@ -2342,7 +2323,7 @@ public sealed class MelvorGameBridge : IGameBridge
                     Name = p.Plot.DisplayName?.Text ?? p.Plot.LocalId,
                     IsPurchased = p.IsPurchased,
                     CanPurchase = !p.IsPurchased && unlocked,
-                    PurchaseCostText = p.Plot.Costs != null ? string.Join(", ", ExtractCosts(p.Plot.Costs).Select(c => $"{c.Required:N0} {c.Name}")) : null,
+                    PurchaseCostText = p.Plot.Costs != null ? string.Join(", ", ExtractCosts(p.Plot.Costs).Select(c => $"{ShortNumber.Format(c.Required)} {c.Name}")) : null,
                     IsLocked = !p.IsPurchased && !unlocked,
                     UnlockConditions = unlocked ? new() : ExtractConditions(p.Plot.Requirements),
                     State = state,
@@ -2632,8 +2613,8 @@ public sealed class MelvorGameBridge : IGameBridge
     {
         var list = new List<string>();
         if (r == null) return list;
-        foreach (var i in r.Items) if (i.Item != null) list.Add($"{i.Quantity:N0} {SafePlural(i.Item.DisplayName, i.Quantity)}");
-        foreach (var c in r.Currency) if (c.Currency != null) list.Add($"{c.Quantity:N0} {c.Currency.DisplayName?.Text ?? c.Currency.LocalId}");
+        foreach (var i in r.Items) if (i.Item != null) list.Add($"{ShortNumber.Format(i.Quantity)} {SafePlural(i.Item.DisplayName, i.Quantity)}");
+        foreach (var c in r.Currency) if (c.Currency != null) list.Add($"{ShortNumber.Format(c.Quantity)} {c.Currency.DisplayName?.Text ?? c.Currency.LocalId}");
         if (!string.IsNullOrWhiteSpace(r.CustomRewards?.Text)) list.Add(StripBbCode(r.CustomRewards.Text));
         return list;
     }
@@ -2727,7 +2708,7 @@ public sealed class MelvorGameBridge : IGameBridge
     private static string SafePlural(GamesByMalcs.Melvor2.Localization.PluralString? ps, int count) =>
         ps?.GetPluralText(count) ?? "";
 
-    private static string StripBbCode(string s) => BbCode.Strip(s);
+    private static string StripBbCode(string s) => ShortNumber.UseCommonUnits(BbCode.Strip(s));
 
     private static string GetLocale()
     {
@@ -2783,7 +2764,7 @@ public sealed class MelvorGameBridge : IGameBridge
                 info.EquippedSupplyCount = tbBait.Value.Quantity;
             }
         }
-        return WithShortNumbers(info);
+        return info;
     }
 
     private RecipeCountInfoDto BuildHuntingItemInfo(HuntingActionComponent hu, ActiveHuntingAnimal animal, bool zh)
@@ -2809,7 +2790,7 @@ public sealed class MelvorGameBridge : IGameBridge
                 info.EquippedSupplyCount = tbTrap.Value.Quantity;
             }
         }
-        return WithShortNumbers(info);
+        return info;
     }
 
     private static (string Name, int Quantity)? FindToolbeltSupply(ToolbeltComponent? tb, Func<ToolbeltCapability?, bool> predicate)

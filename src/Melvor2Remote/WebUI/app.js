@@ -52,7 +52,15 @@
   const isZh = () => (state.locale || '').toLowerCase().startsWith('zh');
   const T = (zh, en) => (isZh() ? zh : en);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const fmt = (n) => Math.round(Number(n || 0)).toLocaleString();
+  const fmtFull = (n) => Math.round(Number(n || 0)).toLocaleString('en-US');
+  // Every number on screen goes through fmt. From one million up it is shortened to M, B or T, the same in every
+  // language and cut rather than rounded, so it never shows more than there is. Use fmtFull only where the
+  // exact number matters (choosing how many to buy or sell). ShortNumber.cs does the same for server texts.
+  const fmt = (n) => {
+    const v = Math.round(Number(n || 0));
+    const [size, unit] = v >= 1e12 ? [1e12, 'T'] : v >= 1e9 ? [1e9, 'B'] : v >= 1e6 ? [1e6, 'M'] : [0, ''];
+    return size ? (Math.floor(v / (size / 100)) / 100).toLocaleString('en-US') + unit : fmtFull(v);
+  };
   const fmtTime = (sec) => {
     sec = Math.max(0, Math.round(sec || 0));
     const h = Math.floor(sec / 3600);
@@ -579,7 +587,6 @@
   // Shown under the item name: one line per material, then how many are owned.
   // Materials show icon and name together, so they can be told apart with or without reading the language.
   // On the right: how many items the materials make or, when they are not enough for one go, what is left of each.
-  // The *Text values come from the game's number formatter and are only sent for very long numbers.
   function renderRecipeCountLines(info) {
     if (!info) return '';
     const ings = info.ingredients || [];
@@ -587,16 +594,16 @@
     const rows = ings.map((i, n) => {
       let right = '';
       if (short) {
-        right = `<span class="need-right ${i.insufficient ? 'short' : ''}">${T('剩', 'Left')} ${esc(i.availableText || fmt(i.available))}</span>`;
+        right = `<span class="need-right ${i.insufficient ? 'short' : ''}">${T('剩', 'Left')} ${fmt(i.available)}</span>`;
       } else if (n === ings.length - 1 && info.craftableItems != null) {
-        right = `<span class="need-right">${T('可做', 'Can make')} <strong>${esc(info.craftableItemsText || fmt(info.craftableItems))}</strong></span>`;
+        right = `<span class="need-right">${T('可做', 'Can make')} <strong>${fmt(info.craftableItems)}</strong></span>`;
       }
       return `<span class="need-label">${n === 0 ? T('需要', 'Needs') : ''}</span>${imgTag(i.iconUrl, 'game-icon xs')}
-        <span class="need-body"><span>${esc(i.name)} <strong>×${esc(i.requiredText || fmt(i.required))}</strong></span>${right}</span>`;
+        <span class="need-body"><span>${esc(i.name)} <strong>×${fmt(i.required)}</strong></span>${right}</span>`;
     }).join('');
     const supply = info.equippedSupplyLabel
       ? `<div>${esc(info.equippedSupplyLabel)}: ${fmt(info.equippedSupplyCount)}</div>` : '';
-    return `<div class="recipe-info">${rows ? `<div class="need-grid">${rows}</div>` : ''}${supply}<div>${T('持有', 'Owned')} ${esc(info.ownedText || fmt(info.owned))}</div></div>`;
+    return `<div class="recipe-info">${rows ? `<div class="need-grid">${rows}</div>` : ''}${supply}<div>${T('持有', 'Owned')} ${fmt(info.owned)}</div></div>`;
   }
 
   const SKULL_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M8 1a6 6 0 0 0-6 6c0 2.1 1 3.6 2.5 4.5V14a1 1 0 0 0 1 1h5a1 1 0 0 0 1-1v-2.5C13 10.6 14 9.1 14 7a6 6 0 0 0-6-6ZM5.5 6a1.6 1.6 0 1 1 0 3.2 1.6 1.6 0 0 1 0-3.2Zm5 0a1.6 1.6 0 1 1 0 3.2 1.6 1.6 0 0 1 0-3.2ZM8 9.5l1 1.8H7Z"/></svg>';
@@ -1059,14 +1066,14 @@
     const compostHtml = (farm.composts || []).length === 0 ? '' : `
       <div class="section-label">${T('堆肥（選填）', 'Compost (optional)')}</div>
       <div class="h-tabs">${`<button type="button" class="h-tab is-active" data-compost="">${T('不使用', 'None')}</button>` +
-        farm.composts.map((co) => `<button type="button" class="h-tab" data-compost="${esc(co.id)}">${esc(co.name)} ×${co.quantity}</button>`).join('')}</div>`;
+        farm.composts.map((co) => `<button type="button" class="h-tab" data-compost="${esc(co.id)}">${esc(co.name)} ×${fmt(co.quantity)}</button>`).join('')}</div>`;
     const seedsHtml = (cat.seeds || []).map((sd) => `
       <div class="card ${sd.isLocked ? 'is-locked' : ''}">
         <div class="row-between">
           <div class="row grow">${imgTag(sd.iconUrl)}<div class="grow">
             <div class="bold">${esc(sd.name)}</div>
             ${sd.isLocked ? `<div class="lock-conditions">${esc(sd.unlockConditions.join(' · '))}</div>`
-              : `<div class="small ${sd.owned < sd.seedCost ? 'red' : 'muted'}">${T('持有', 'Owned')} ${sd.owned} / ${T('需要', 'Need')} ${sd.seedCost}</div>`}
+              : `<div class="small ${sd.owned < sd.seedCost ? 'red' : 'muted'}">${T('持有', 'Owned')} ${fmt(sd.owned)} / ${T('需要', 'Need')} ${fmt(sd.seedCost)}</div>`}
           </div></div>
           ${sd.isLocked ? `<span class="lock-badge">🔒</span>`
             : `<button type="button" class="pill-btn sm primary" data-plant-seed="${esc(sd.id)}" ${sd.owned < sd.seedCost ? 'disabled' : ''}>${T('種植', 'Plant')}</button>`}
@@ -1557,8 +1564,8 @@
     const prices = isSell
       ? [{ required: target.unitSellPrice, name: target.sellCurrencyName || 'GP' }]
       : (target.unitCosts || []);
-    const priceText = (n) => prices.map((c) => `${fmt(n * c.required)} ${c.name}`).join(' + ');
-    const confirmLabel = (n) => [`${isSell ? T('賣出', 'Sell') : T('購買', 'Buy')}${single ? '' : ' ' + fmt(n)}`, priceText(n)].filter(Boolean).join(' · ');
+    const priceText = (n) => prices.map((c) => `${fmtFull(n * c.required)} ${c.name}`).join(' + ');
+    const confirmLabel = (n) => [`${isSell ? T('賣出', 'Sell') : T('購買', 'Buy')}${single ? '' : ' ' + fmtFull(n)}`, priceText(n)].filter(Boolean).join(' · ');
     // Upgrades (or anything only one more of can be bought) leave no quantity to choose.
     const single = !isSell && maxQty <= 1;
 
@@ -1570,7 +1577,7 @@
         <div>
           <div class="bold">${esc(target.name)}</div>
           <div class="small muted">${esc([
-            single ? '' : `${isSell ? T('持有', 'Owned') : T('最多可買', 'Max affordable')}: ${fmt(maxQty)}`,
+            single ? '' : `${isSell ? T('持有', 'Owned') : T('最多可買', 'Max affordable')}: ${fmtFull(maxQty)}`,
             priceText(1),
           ].filter(Boolean).join(' · '))}</div>
         </div>
@@ -1581,7 +1588,7 @@
         <button type="button" class="qty-step-btn" id="q-plus">+</button>
       </div>
       <div class="qty-quick-grid">
-        ${increments.map((n) => `<button type="button" class="pill-btn sm" data-q-add="${n}">+${fmt(n)}</button>`).join('')}
+        ${increments.map((n) => `<button type="button" class="pill-btn sm" data-q-add="${n}">+${fmtFull(n)}</button>`).join('')}
         <button type="button" class="pill-btn sm" id="q-zero">${T('歸零', 'Clear')}</button>
         ${isSell && maxQty > 1 ? `<button type="button" class="pill-btn sm" id="q-keep1">${T('All but one', 'All but one')}</button>` : ''}
         <button type="button" class="pill-btn sm" id="q-all">${isSell ? 'All' : 'Max'}</button>

@@ -141,13 +141,10 @@ public sealed class ActiveActivityDto
 public sealed class RecipeCountInfoDto
 {
     public long Owned { get; set; }
-    /// <summary>Set only for numbers too long for the phone layout, in the game's own short form.</summary>
-    public string? OwnedText { get; set; }
     public int? CraftableTimes { get; set; }
     public int OutputQuantity { get; set; } = 1;
     /// <summary>Items the materials are enough for. Long: a full stack times the output does not fit in an int.</summary>
     public long? CraftableItems => CraftableTimes is int times ? (long)times * OutputQuantity : null;
-    public string? CraftableItemsText { get; set; }
     public bool MissingGoldOnly { get; set; }
     public string? EquippedSupplyLabel { get; set; }
     public int? EquippedSupplyCount { get; set; }
@@ -160,9 +157,7 @@ public sealed class IngredientCostDto
     public string Name { get; set; } = "";
     public string? IconUrl { get; set; }
     public long Required { get; set; }
-    public string? RequiredText { get; set; }
     public long Available { get; set; }
-    public string? AvailableText { get; set; }
     public bool IsCurrency { get; set; }
     public bool Insufficient { get; set; }
 }
