@@ -576,26 +576,24 @@
   }
 
   // ---- Helper HTML fragments ----
+  // Shown under the item name: what it takes and how many times it can be made, then how many are owned.
+  // Materials show icon and name together, so they can be told apart with or without reading the language.
   function renderRecipeCountLines(info) {
     if (!info) return '';
-    const qtyParts = [`${T('持有', 'Owned')} ${fmt(info.owned)}`];
+    const cost = (info.ingredients || []).map((i) =>
+      `<span class="ing-chip ${i.insufficient ? 'short' : ''}">${imgTag(i.iconUrl, 'game-icon xs')}<span class="ing-text">${esc(i.name)} <strong>×${fmt(i.required)}</strong> <span class="nowrap">${T('剩', 'have')} ${fmt(i.available)}</span></span></span>`);
     if (info.craftableTimes !== null && info.craftableTimes !== undefined && !info.missingGoldOnly) {
-      qtyParts.push(`${T('可做', 'Can make')} ${fmt(info.craftableTimes)} ${T('次', 'x')}`);
+      cost.push(`<span class="ing-times nowrap">${T('可做', 'Can make')} <strong>${fmt(info.craftableTimes)}</strong> ${T('次', 'x')}</span>`);
     }
-    if (info.outputQuantity > 1) {
-      qtyParts.push(`${T('每次', 'Each')} ${fmt(info.outputQuantity)}`);
-    }
-    let line1 = `<div class="small muted">${qtyParts.join(' · ')}</div>`;
+    let html = cost.length > 0 ? `<div class="ing-line">${cost.join('')}</div>` : '';
     if (info.equippedSupplyLabel) {
-      line1 += `<div class="small muted">${esc(info.equippedSupplyLabel)}: ${fmt(info.equippedSupplyCount)}</div>`;
+      html += `<div class="small muted">${esc(info.equippedSupplyLabel)}: ${fmt(info.equippedSupplyCount)}</div>`;
     }
-    let line2 = '';
-    if (info.ingredients && info.ingredients.length > 0) {
-      line2 = `<div class="ing-line">${info.ingredients.map((i) =>
-        `<span class="ing-chip ${i.insufficient ? 'short' : ''}">${imgTag(i.iconUrl, 'game-icon xs')}<strong>×${fmt(i.required)}</strong> ${T('剩', 'have')} ${fmt(i.available)}</span>`
-      ).join('')}</div>`;
+    const owned = [`${T('持有', 'Owned')} ${fmt(info.owned)}`];
+    if (info.outputQuantity > 1) {
+      owned.push(`${T('每次', 'Each')} ${fmt(info.outputQuantity)}`);
     }
-    return line1 + line2;
+    return `<div class="recipe-info">${html}<div class="small muted">${owned.join(' · ')}</div></div>`;
   }
 
   const SKULL_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M8 1a6 6 0 0 0-6 6c0 2.1 1 3.6 2.5 4.5V14a1 1 0 0 0 1 1h5a1 1 0 0 0 1-1v-2.5C13 10.6 14 9.1 14 7a6 6 0 0 0-6-6ZM5.5 6a1.6 1.6 0 1 1 0 3.2 1.6 1.6 0 0 1 0-3.2Zm5 0a1.6 1.6 0 1 1 0 3.2 1.6 1.6 0 0 1 0-3.2ZM8 9.5l1 1.8H7Z"/></svg>';
@@ -960,7 +958,7 @@
                 ${locked ? `<span class="lock-badge">🔒</span>`
                   : state.pendingSkill?.recId === rec.id ? `<button type="button" class="pill-btn sm" disabled>${state.pendingSkill.stopping ? T('停止中…', 'Stopping…') : T('啟動中…', 'Starting…')}</button>`
                   : rec.isActive ? `<button type="button" class="pill-btn sm danger" data-stop-rec="${esc(rec.id)}">${T('停止', 'Stop')}</button>`
-                  : cant ? `<span class="tiny red">${esc(rec.blockedReason || T('材料不足', 'Short'))}</span>`
+                  : cant ? `<span class="tiny red blocked-note">${esc(rec.blockedReason || T('材料不足', 'Short'))}</span>`
                   : `<button type="button" class="pill-btn sm primary" data-start-skill="${esc(skill.id)}" data-start-cat="${esc(cat.id)}" data-start-rec="${esc(rec.id)}">${T('開始', 'Start')}</button>`}
               </div>
             </div>`;

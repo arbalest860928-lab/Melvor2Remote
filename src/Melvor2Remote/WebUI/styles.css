@@ -829,6 +829,14 @@ html, body {
 .ing-chip strong { color: var(--text); font-weight: 700; }
 .ing-chip.short { color: var(--red); font-weight: 600; }
 .ing-chip.short strong { color: var(--red); }
+/* Recipe lines under an item name. A long material name wraps beside its icon, never through a number. */
+.recipe-info { display: flex; flex-direction: column; gap: 3px; margin-top: 3px; }
+.recipe-info .ing-line { gap: 3px 10px; margin-top: 0; }
+.recipe-info .ing-chip { max-width: 100%; align-items: flex-start; }
+.ing-text { min-width: 0; overflow-wrap: break-word; }
+.ing-times strong { color: var(--text); font-weight: 700; }
+.nowrap { white-space: nowrap; }
+.blocked-note { flex: 0 0 auto; max-width: 72px; text-align: right; }
 
 /* ---- Bank search & items ---- */
 .search-input {
