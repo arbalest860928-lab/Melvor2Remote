@@ -107,7 +107,6 @@ public sealed class MockGameBridge : IGameBridge
                 Locale = "zh-TW",
                 CharacterName = "測試勇者",
                 AllowControls = true,
-                ServerVersion = "1.0.0",
                 ServerTimeMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
                 Alerts = new()
                 {

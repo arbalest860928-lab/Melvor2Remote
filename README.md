@@ -9,14 +9,14 @@ Clean-room, MIT-licensed mobile browser remote control mod for **Melvor Idle 2**
 - **In-game Control Panel (`F4` or `Mods` menu)** — Network selector (Tailscale prioritized over LAN), `Start`/`Stop`, crisp pure-C# QR code, one-time 6-char pairing code, `Allow phone controls`, `Auto-start`, `Keep controls & paired devices on restart`, and `Sign out all devices`.
 - **Zero-Admin HTTP/1.1 Server** — Built directly on `TcpListener` (no Windows Administrator rights or `netsh urlacl` needed) with strict remote IP filtering (loopback + Tailscale CGNAT / matching private LAN subnet).
 - **Standalone iPhone Home Screen App (PWA)** — One-time install ticket bridges Safari and standalone Home Screen storage; dedicated 6-char pairing code entry if a token expires.
-- **Claude-inspired Dark & Gold UI** — Fixed `100dvh` shell eliminating iOS standalone short-page bottom bar float; icon-only bottom nav; dynamic header titles (`總覽`/`Overview`, `技能`/`Skills`, `戰鬥`/`Combat`, dynamic Hub titles `倉庫`/`商店`/`任務`/`完成度`, `更多`/`More`); top non-blocking toast (`pointer-events: none`).
+- **Claude-inspired Dark & Gold UI** — Bottom bar stays at the bottom edge on every phone size, including iOS Home Screen mode; dynamic header titles (`總覽`/`Overview`, `技能`/`Skills`, `戰鬥`/`Combat`, dynamic Hub titles `倉庫`/`商店`/`任務`/`完成度`, `更多`/`More`); top non-blocking toast (`pointer-events: none`).
 - **Locked State Parity** — Locked skills, subcategories, recipes, areas, enemies, slayer masters, shop items, and quests are dimmed/blocked with exact localized unlock conditions and zero Start/Fight buttons.
-- **Optimal / Default / Custom Auto-Eat** — Dynamically adjusts threshold to `max(enemyMaxHitInclCrit, 5% max HP)` during combat and eats only enough food to clear the threshold without wasting food; restores vanilla threshold cleanly on stop. `Default` follows the game and is the initial setting; the other two are not game features and are marked with a warning sign.
+- **Game Default / Optimal / Custom Auto-Eat** — Follows the game's own eating rules by default. `Optimal` and `Custom` are extra modes added by this mod, marked with a warning sign. `Optimal` dynamically adjusts threshold to `max(enemyMaxHitInclCrit, 5% max HP)` during combat and eats only enough food to clear the threshold without wasting food; restores vanilla threshold cleanly on stop.
 - **5 Focused Tabs**:
-  - **總覽 / Overview**: Alerts, active combat/skill cards with live item counts, bank/farming summary, rolling-window Gains/hr tracker.
-  - **技能 / Skills**: Native subcategories only, 2-line owned/craftable/ingredient counts, full Farming controls.
+  - **總覽 / Overview**: Alerts, active combat/skill cards with live item counts, Farming and Ranching summary with one-tap harvest, petting and critical enclosure repair (cost shown first), rolling-window Gains/hr tracker.
+  - **技能 / Skills**: Native subcategories only, each ingredient with how many you can make or have left, level progress, fishing catch chances with priority fish and bait, full Farming controls.
   - **戰鬥 / Combat**: Dual HP bars (Enemy top, Player bottom, Max-Hit left, Auto-Eat right), `Eat ▼` split selector, full-width Stance rows with skill icons & XP %, collapsible Combat XP (trained skills first in gold), native area categories, lazy-loaded Gear comparison, Buffs, Slayer.
-  - **總管 / Hub**: Output-classified dynamic Bank (no Ingredients/Quests tabs; empty tabs vanish), Shop, Quests (with delivery confirm), Completion (6 categories; undefeated first; unknown pets `?`), cumulative Sell/Buy modals (`−`/`+`, hold-to-repeat, `+10`..`+10,000`, `Clear`, `All but one`, `All`/`Max`).
+  - **總管 / Hub**: Output-classified dynamic Bank (no Ingredients/Quests tabs; empty tabs vanish), Shop, Quests (with delivery confirm), Completion (6 categories; undefeated enemies and unknown pets stay hidden, as in the game), cumulative Sell/Buy modals (`−`/`+`, hold-to-repeat, `+10`..`+10,000`, `Clear`, `All but one`, `All`/`Max`).
   - **更多 / More**: Home Screen App install guide, **Discord Webhook background alerts** (works even when the phone page is closed), alert vibration toggle, Reload, connection info.
 
 ## Requirements
@@ -28,11 +28,13 @@ Clean-room, MIT-licensed mobile browser remote control mod for **Melvor Idle 2**
 ## Installation (Players)
 
 1. Install **Melvor Mod Loader** into your Melvor Idle 2 folder.
-2. Extract `Melvor2Remote-v1.0.0.zip` into your game folder so you have:
+2. Close the game, download `Melvor2Remote-v<version>.zip` from [Releases](https://github.com/arbalest860928-lab/Melvor2Remote/releases/latest) and extract it into your game folder so you have:
    ```text
    <Melvor Idle 2>/mods/Melvor2Remote/Melvor2Remote.dll
    ```
 3. Launch the game from Steam and press **F4** (or open **Mods** `F1`).
+
+**Updating:** close the game and extract the new zip over the old files. Your settings are stored separately in `remote-config.json` and are kept. Paired phones are also kept if `Keep controls & paired devices on restart` is on.
 
 ## Building from Source
 
