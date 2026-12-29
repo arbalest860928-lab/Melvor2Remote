@@ -13,6 +13,7 @@
     hubSub: localStorage.getItem(STORAGE_HUB_SUB) || 'bank',
     combatSub: localStorage.getItem(STORAGE_COMBAT_SUB) || 'fight',
     selectedSkillId: '',
+    centeredSkillId: '',
     selectedSkillCatId: '',
     selectedFarmCatId: '',
     selectedAreaCatId: '',
@@ -976,6 +977,33 @@
     }
   }
 
+  // The chosen skill's tab opens up to show how far the next level is, so no separate level card is needed.
+  function renderSkillTab(s, selected) {
+    const label = `<span>${esc(s.name)} ${s.isLocked ? '🔒' : s.level}</span>`;
+    if (!selected || s.isLocked) {
+      return `<button type="button" class="h-tab ${selected ? 'is-active' : ''} ${s.isLocked ? 'is-locked' : ''}" data-key="skill:${esc(s.id)}" data-skill-id="${esc(s.id)}">
+        ${imgTag(s.iconUrl, 'game-icon sm')}${label}
+      </button>`;
+    }
+    const atCap = s.isAtLevelCap || s.level >= (s.levelCap || 99);
+    return `<button type="button" class="h-tab is-active is-open" data-key="skill:${esc(s.id)}" data-skill-id="${esc(s.id)}">
+        ${imgTag(s.iconUrl, 'game-icon sm')}<span class="tab-level">
+          <span class="tab-level-head">${label}<span class="tab-xp">${atCap ? T('已滿級', 'Max') : T(`還差 ${fmt(s.xpToNext)} XP`, `${fmt(s.xpToNext)} XP left`)}</span></span>
+          <span class="prog-track"><span class="prog-fill" style="width:${atCap ? 100 : Math.round((s.progress || 0) * 100)}%"></span></span>
+        </span>
+      </button>`;
+  }
+
+  // Centres the chosen tab once per choice, so it never fights the user's own scrolling.
+  function centerSkillTab(bar, skillId) {
+    if (!bar || !bar.clientWidth || state.centeredSkillId === skillId) return;
+    const tab = bar.querySelector('.is-active');
+    if (!tab) return;
+    const left = tab.offsetLeft - bar.offsetLeft - (bar.clientWidth - tab.offsetWidth) / 2;
+    bar.scrollTo({ left, behavior: state.centeredSkillId ? 'smooth' : 'auto' });
+    state.centeredSkillId = skillId;
+  }
+
   function renderSkills(force) {
     syncSkillsWithSnapshot();
     const el = document.getElementById('tab-skills');
@@ -995,10 +1023,7 @@
     const skill = data.skills.find((s) => s.id === state.selectedSkillId) || data.skills[0];
     if (!skill) { patchHtml(el, ''); return; }
 
-    let html = `<div class="h-tabs skill-list-tabs">${data.skills.map((s) => `
-      <button type="button" class="h-tab ${s.id === skill.id ? 'is-active' : ''} ${s.isLocked ? 'is-locked' : ''}" data-skill-id="${esc(s.id)}">
-        ${imgTag(s.iconUrl, 'game-icon sm')}<span>${esc(s.name)} ${s.isLocked ? '🔒' : s.level}</span>
-      </button>`).join('')}</div>`;
+    let html = `<div class="h-tabs skill-list-tabs">${data.skills.map((s) => renderSkillTab(s, s.id === skill.id)).join('')}</div>`;
 
     if (skill.isLocked) {
       html += `<div class="card is-locked">
@@ -1008,17 +1033,6 @@
     } else if (skill.isFarming) {
       html += renderFarmingContent(data.farming);
     } else {
-      const skAtCap = skill.isAtLevelCap || skill.level >= (skill.levelCap || 99);
-      const skXpText = skAtCap
-        ? T('已滿級', 'Max')
-        : T(`還差 ${fmt(skill.xpToNext)} XP 升至 ${skill.level + 1}`, `${fmt(skill.xpToNext)} XP to ${skill.level + 1}`);
-      html += `<div class="skill-xp-bar">
-        <div class="row-between small" style="margin-bottom:6px">
-          <strong class="gold">${esc(skill.name)} Lv.${skill.level}</strong>
-          <span class="muted">${skXpText}</span>
-        </div>
-        <div class="prog-track thin"><div class="prog-fill" style="width:${Math.round((skill.progress || 0) * 100)}%"></div></div>
-      </div>`;
       const cats = skill.categories || [];
       if (!state.selectedSkillCatId || !cats.some((c) => c.id === state.selectedSkillCatId)) {
         state.selectedSkillCatId = skill.activeCategoryId || cats[0]?.id || '';
@@ -1063,7 +1077,9 @@
 
     patchHtml(el, html);
     const newSkillBar = el.querySelector('.skill-list-tabs');
-    if (newSkillBar) newSkillBar.scrollLeft = savedSkillScroll;
+    // Setting it again, even to the same value, would stop a smooth scroll halfway.
+    if (newSkillBar && newSkillBar.scrollLeft !== savedSkillScroll) newSkillBar.scrollLeft = savedSkillScroll;
+    centerSkillTab(newSkillBar, skill.id);
     const newCatTabs = el.querySelector('.skill-cat-tabs');
     if (newCatTabs) newCatTabs.scrollLeft = savedCatScroll;
 
