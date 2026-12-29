@@ -130,6 +130,34 @@ public class AuthAndServerTests : IDisposable
     }
 
     [Fact]
+    public async Task Command_RepeatedRequestIdRunsOnlyOnce()
+    {
+        var pairRes = await _http.PostAsJsonAsync("/api/auth/pair", new { code = _auth.CurrentPairingCode, label = "iPhone" });
+        var pairJson = await pairRes.Content.ReadFromJsonAsync<JsonElement>();
+        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", pairJson.GetProperty("token").GetString());
+        _config.Update(c => c.AllowControls = true);
+
+        // toggle_auto_slayer flips state on every run, so a second run would answer differently.
+        async Task<(HttpStatusCode, string)> Toggle(string id, long ageMs)
+        {
+            var res = await _http.PostAsJsonAsync("/api/command", new
+            {
+                action = "toggle_auto_slayer",
+                requestId = id,
+                clientTimestampMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - ageMs
+            });
+            return (res.StatusCode, await res.Content.ReadAsStringAsync());
+        }
+
+        var first = await Toggle("a1", 0);
+        Assert.Equal(HttpStatusCode.OK, first.Item1);
+        Assert.Equal(first, await Toggle("a1", 0));
+        Assert.Equal(first, await Toggle("a1", 60_000)); // late retry still learns the real outcome
+        Assert.NotEqual(first, await Toggle("a2", 0));
+        Assert.Equal(HttpStatusCode.BadRequest, (await Toggle("a3", 60_000)).Item1);
+    }
+
+    [Fact]
     public void PersistTokens_StoresOnlySha256HashNotPlaintext()
     {
         _config.Update(c => c.KeepPairedAndControlsOnRestart = true);

@@ -18,6 +18,7 @@ public sealed class RemoteHttpServer : IDisposable
     private readonly IGameBridge _bridge;
     private readonly AuthManager _auth;
     private readonly RemoteConfig _config;
+    private readonly CommandDeduplicator _commands = new();
     private readonly DiscordAlertNotifier _discord;
     private readonly Action<string> _log;
 
@@ -361,6 +362,19 @@ public sealed class RemoteHttpServer : IDisposable
                 return;
             }
 
+            if (cmd.RequestId is { Length: > 64 })
+            {
+                await WriteJsonAsync(stream, 400, CommandResult.Fail("Invalid request id."), ct).ConfigureAwait(false);
+                return;
+            }
+
+            // A retry of a command that already ran gets the original result, even if its timestamp is stale by now.
+            if (_commands.TryGetCompleted(cmd.RequestId, out var earlier))
+            {
+                await WriteJsonAsync(stream, earlier.Ok ? 200 : 400, earlier, ct).ConfigureAwait(false);
+                return;
+            }
+
             // Reject stale commands older than 15 seconds if client sends a timestamp.
             if (cmd.ClientTimestampMs.HasValue)
             {
@@ -421,7 +435,17 @@ public sealed class RemoteHttpServer : IDisposable
                 return;
             }
 
-            var res = _bridge.ExecuteCommand(cmd);
+            CommandResult res;
+            try
+            {
+                res = _commands.Execute(cmd.RequestId, () => _bridge.ExecuteCommand(cmd));
+            }
+            catch (TimeoutException)
+            {
+                await WriteJsonAsync(stream, 503, CommandResult.Fail(
+                    "遊戲沒有回應，這次操作已取消，請稍後再試 (Game not responding; action cancelled)"), ct).ConfigureAwait(false);
+                return;
+            }
             await WriteJsonAsync(stream, res.Ok ? 200 : 400, res, ct).ConfigureAwait(false);
             return;
         }

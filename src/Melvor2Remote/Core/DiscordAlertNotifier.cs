@@ -14,6 +14,8 @@ public sealed class DiscordAlertNotifier
 {
     public const long IdleDebounceMs = 6_000;
     public const long AlertCooldownMs = 60_000;
+    public const long RetryBaseDelayMs = 15_000;
+    public const long RetryMaxDelayMs = 600_000;
 
     private static readonly HashSet<string> AllowedHosts = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -40,6 +42,9 @@ public sealed class DiscordAlertNotifier
     private string _trackedCharacter = "";
     private readonly HashSet<string> _activeAlertIds = new(StringComparer.Ordinal);
     private readonly Dictionary<string, long> _lastSentByAlertId = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (int Attempts, long NotBeforeMs)> _undelivered = new(StringComparer.Ordinal);
+    private string _trackedWebhook = "";
+    private int _generation; // Bumped on character/webhook change so late delivery results are ignored.
     private long? _idleFirstSeenMs;
 
     public DiscordAlertNotifier(
@@ -98,11 +103,18 @@ public sealed class DiscordAlertNotifier
     {
         lock (_lock)
         {
-            _trackedCharacter = "";
-            _activeAlertIds.Clear();
-            _lastSentByAlertId.Clear();
-            _idleFirstSeenMs = null;
+            ResetTracking("");
         }
+    }
+
+    private void ResetTracking(string characterName)
+    {
+        _trackedCharacter = characterName;
+        _activeAlertIds.Clear();
+        _lastSentByAlertId.Clear();
+        _undelivered.Clear();
+        _idleFirstSeenMs = null;
+        _generation++;
     }
 
     /// <summary>
@@ -117,6 +129,7 @@ public sealed class DiscordAlertNotifier
     {
         var queued = new List<string>();
         var toSend = new List<(Uri Webhook, string Payload, string AlertId)>();
+        int generation;
 
         bool hasValidUrl = IsValidDiscordWebhookUrl(cfg.DiscordWebhookUrl, out Uri? webhookUri);
         var presentIds = new HashSet<string>(currentAlerts.Select(a => a.Id), StringComparer.Ordinal);
@@ -125,18 +138,13 @@ public sealed class DiscordAlertNotifier
         {
             if (string.IsNullOrWhiteSpace(characterName))
             {
-                _trackedCharacter = "";
-                _activeAlertIds.Clear();
-                _idleFirstSeenMs = null;
+                if (_trackedCharacter.Length > 0) ResetTracking("");
                 return queued;
             }
 
             if (!string.Equals(_trackedCharacter, characterName, StringComparison.Ordinal))
             {
-                _trackedCharacter = characterName;
-                _activeAlertIds.Clear();
-                _lastSentByAlertId.Clear();
-                _idleFirstSeenMs = null;
+                ResetTracking(characterName);
             }
 
             bool idlePresent = presentIds.Contains("idle");
@@ -158,6 +166,15 @@ public sealed class DiscordAlertNotifier
             if (!cfg.DiscordEnabled || !hasValidUrl || webhookUri == null)
                 return queued;
 
+            // A new webhook deserves a fresh attempt: drop backoff earned by the previous one.
+            if (!string.Equals(_trackedWebhook, webhookUri.AbsoluteUri, StringComparison.Ordinal))
+            {
+                _trackedWebhook = webhookUri.AbsoluteUri;
+                _undelivered.Clear();
+                _generation++;
+            }
+            generation = _generation;
+
             foreach (var alert in currentAlerts)
             {
                 if (string.IsNullOrWhiteSpace(alert.Id)) continue;
@@ -165,11 +182,14 @@ public sealed class DiscordAlertNotifier
                 if (alert.Id == "idle" && !idleMatured) continue;
                 if (_activeAlertIds.Contains(alert.Id)) continue;
 
-                _activeAlertIds.Add(alert.Id);
-
+                // Only mark an alert as handled once it is really sent. An alert suppressed by the cooldown
+                // (or waiting for a delivery retry) stays pending, so it goes out if it is still present afterwards.
                 if (_lastSentByAlertId.TryGetValue(alert.Id, out long lastMs) && (nowUnixMs - lastMs) < AlertCooldownMs)
                     continue;
+                if (_undelivered.TryGetValue(alert.Id, out var pending) && nowUnixMs < pending.NotBeforeMs)
+                    continue;
 
+                _activeAlertIds.Add(alert.Id);
                 _lastSentByAlertId[alert.Id] = nowUnixMs;
                 string payload = BuildAlertPayload(characterName, alert);
                 toSend.Add((webhookUri, payload, alert.Id));
@@ -179,7 +199,7 @@ public sealed class DiscordAlertNotifier
 
         foreach (var item in toSend)
         {
-            _ = DispatchSafeAsync(item.Webhook, item.Payload, item.AlertId);
+            _ = DispatchSafeAsync(item.Webhook, item.Payload, item.AlertId, generation, nowUnixMs);
         }
 
         return queued;
@@ -291,17 +311,49 @@ public sealed class DiscordAlertNotifier
         return JsonSerializer.Serialize(payload);
     }
 
-    private async Task DispatchSafeAsync(Uri webhookUri, string payloadJson, string alertId)
+    private async Task DispatchSafeAsync(Uri webhookUri, string payloadJson, string alertId, int generation, long sentAtMs)
     {
+        int status = 0;
         try
         {
-            var (status, _) = await _transport(webhookUri, payloadJson, CancellationToken.None).ConfigureAwait(false);
-            if (status is < 200 or >= 300)
-                _log($"Discord webhook returned HTTP {status} for alert '{alertId}'.");
+            (status, _) = await _transport(webhookUri, payloadJson, CancellationToken.None).ConfigureAwait(false);
+            if (status is >= 200 and < 300)
+            {
+                lock (_lock)
+                {
+                    if (generation == _generation) _undelivered.Remove(alertId);
+                }
+                return;
+            }
+            _log($"Discord webhook returned HTTP {status} for alert '{alertId}'.");
         }
         catch (Exception ex)
         {
             _log($"Discord webhook error for alert '{alertId}': {ex.Message}");
+        }
+
+        RearmAfterFailure(alertId, status, generation, sentAtMs);
+    }
+
+    /// <summary>
+    /// Makes an undelivered alert eligible again after a backoff. Rejections that a quick retry cannot fix
+    /// (deleted webhook, bad request) go straight to the longest delay.
+    /// </summary>
+    private void RearmAfterFailure(string alertId, int status, int generation, long sentAtMs)
+    {
+        lock (_lock)
+        {
+            if (generation != _generation) return;
+
+            int attempts = _undelivered.TryGetValue(alertId, out var previous) ? previous.Attempts + 1 : 1;
+            bool permanent = status is >= 400 and < 500 and not (408 or 429);
+            long delayMs = permanent
+                ? RetryMaxDelayMs
+                : Math.Min(RetryMaxDelayMs, RetryBaseDelayMs << Math.Min(attempts - 1, 10));
+
+            _undelivered[alertId] = (attempts, sentAtMs + delayMs);
+            _lastSentByAlertId.Remove(alertId);
+            _activeAlertIds.Remove(alertId);
         }
     }
 
