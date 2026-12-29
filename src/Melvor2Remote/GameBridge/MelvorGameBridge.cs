@@ -1051,7 +1051,7 @@ public sealed class MelvorGameBridge : IGameBridge
                 {
                     var tree = wc.Trees.Values.FirstOrDefault(t => t.Recipe.Id == recipeId);
                     if (tree == null) return CommandResult.Fail("Tree not found.");
-                    if (!AreConditionsMet(tree.Recipe.Requirements)) return CommandResult.Fail("Tree is locked.");
+                    if (!AreConditionsMet(tree.Recipe.DisplayRequirements) || !AreConditionsMet(tree.Recipe.Requirements)) return CommandResult.Fail("Tree is locked.");
                     if (!wc.IsStarted || wc.CuttingTree != tree) wc.SelectTree(tree);
                     return CommandResult.Success($"Cutting {tree.Recipe.DisplayName?.Text}.");
                 }
@@ -1059,7 +1059,7 @@ public sealed class MelvorGameBridge : IGameBridge
                 {
                     var rock = mn.Rocks.Values.FirstOrDefault(r => r.Recipe.Id == recipeId);
                     if (rock == null) return CommandResult.Fail("Rock not found.");
-                    if (!AreConditionsMet(rock.Recipe.Requirements)) return CommandResult.Fail("Rock is locked.");
+                    if (!AreConditionsMet(rock.Recipe.DisplayRequirements) || !AreConditionsMet(rock.Recipe.Requirements)) return CommandResult.Fail("Rock is locked.");
                     if (!mn.IsStarted || mn.CurrentRock != rock) mn.SelectRock(rock);
                     return CommandResult.Success($"Mining {rock.Recipe.DisplayName?.Text}.");
                 }
@@ -1067,7 +1067,7 @@ public sealed class MelvorGameBridge : IGameBridge
                 {
                     var rec = fi.Recipes.Values.FirstOrDefault(r => r.Recipe.Id == recipeId);
                     if (rec == null) return CommandResult.Fail("Fishing spot not found.");
-                    if (!AreConditionsMet(rec.Recipe.Requirements)) return CommandResult.Fail("Fishing recipe is locked.");
+                    if (!AreConditionsMet(rec.Recipe.DisplayRequirements) || !AreConditionsMet(rec.Recipe.Requirements)) return CommandResult.Fail("Fishing recipe is locked.");
                     if (fi.CurrentLocation != rec.ActiveLocation) fi.SetCurrentLocation(rec.ActiveLocation);
                     if (!fi.IsStarted || fi.CurrentRecipe != rec) fi.SelectRecipe(rec);
                     return CommandResult.Success($"Fishing {rec.Recipe.DisplayName?.Text}.");
@@ -1084,7 +1084,7 @@ public sealed class MelvorGameBridge : IGameBridge
                 {
                     var rec = th.ActiveRecipes.Values.FirstOrDefault(r => r.Recipe.Id == recipeId);
                     if (rec == null) return CommandResult.Fail("Target not found.");
-                    if (!AreConditionsMet(rec.Recipe.Requirements) || !AreConditionsMet(rec.Recipe.AccessRequirements))
+                    if (!AreConditionsMet(rec.Recipe.DisplayRequirements) || !AreConditionsMet(rec.Recipe.Requirements) || !AreConditionsMet(rec.Recipe.AccessRequirements))
                         return CommandResult.Fail("Thieving target is locked.");
                     if (!th.IsStarted || th.CurrentRecipe != rec) th.TryStartActiveRecipe(rec);
                     return CommandResult.Success($"Thieving {rec.Recipe.DisplayName?.Text}.");
@@ -1093,7 +1093,7 @@ public sealed class MelvorGameBridge : IGameBridge
                 {
                     var course = ag.Courses.Values.FirstOrDefault(c => c.Course.Id == recipeId);
                     if (course == null) return CommandResult.Fail("Course not found.");
-                    if (!AreConditionsMet(course.Course.Requirements)) return CommandResult.Fail("Course is locked.");
+                    if (!AreConditionsMet(course.Course.DisplayRequirements) || !AreConditionsMet(course.Course.Requirements)) return CommandResult.Fail("Course is locked.");
                     if (!ag.IsStarted || ag.CurrentCourse != course) ag.SelectCourse(course);
                     return CommandResult.Success($"Running {course.Course.DisplayName?.Text}.");
                 }
@@ -1134,7 +1134,7 @@ public sealed class MelvorGameBridge : IGameBridge
         var match = allRecipes.FirstOrDefault(r => (r.Recipe as INamespacedObject)?.Id == recipeId);
         if (match == null) return CommandResult.Fail("Recipe not found.");
         if (!AreConditionsMet(match.Category?.Requirements)) return CommandResult.Fail("Category is locked.");
-        if (!AreConditionsMet(match.Recipe.Requirements)) return CommandResult.Fail("Recipe is locked.");
+        if (!AreConditionsMet(match.Recipe.DisplayRequirements) || !AreConditionsMet(match.Recipe.Requirements)) return CommandResult.Fail("Recipe is locked.");
         if (comp.SelectedRecipe != match) comp.SelectRecipe(match);
         if (!comp.IsStarted || comp.CreatingRecipe != match) comp.TryStart();
         return CommandResult.Success($"Started {(match.Recipe as IDescribedObject)?.DisplayName?.Text ?? recipeId}.");
@@ -1889,6 +1889,7 @@ public sealed class MelvorGameBridge : IGameBridge
                 case WoodcuttingActionComponent wc:
                     entry.IsActive = wc.IsStarted;
                     BuildSimpleSkillCategories(entry, wc.Trees.Values.Where(t => !t.IsHidden),
+                        t => (t.Category, t.Recipe.DisplayRequirements),
                         t => (t.Category?.Id ?? "trees", t.Category?.DisplayName?.Text ?? (zh ? "伐木" : "Trees"), t.Subcategory?.Id ?? "default", t.Subcategory?.DisplayName?.Text ?? ""),
                         t => new SkillRecipeDto
                         {
@@ -1909,6 +1910,7 @@ public sealed class MelvorGameBridge : IGameBridge
                 case MiningActionComponent mn:
                     entry.IsActive = mn.IsStarted;
                     BuildSimpleSkillCategories(entry, mn.Rocks.Values.Where(r => !r.IsHidden),
+                        r => (r.Category, r.Recipe.DisplayRequirements),
                         r => (r.Category?.Id ?? "rocks", r.Category?.DisplayName?.Text ?? (zh ? "採礦" : "Mining"), r.Subcategory?.Id ?? "default", r.Subcategory?.DisplayName?.Text ?? ""),
                         r => new SkillRecipeDto
                         {
@@ -1928,7 +1930,8 @@ public sealed class MelvorGameBridge : IGameBridge
 
                 case FishingActionComponent fi:
                     entry.IsActive = fi.IsStarted;
-                    BuildSimpleSkillCategories(entry, fi.Recipes.Values.Where(r => AreConditionsMet(r.Recipe.DisplayRequirements)),
+                    BuildSimpleSkillCategories(entry, fi.Recipes.Values,
+                        r => (r.Location, r.Recipe.DisplayRequirements),
                         r => (r.Location.Id, r.Location.DisplayName?.Text ?? r.Location.LocalId, r.Subcategory?.Id ?? "default", r.Subcategory?.DisplayName?.Text ?? ""),
                         r => new SkillRecipeDto
                         {
@@ -1987,7 +1990,8 @@ public sealed class MelvorGameBridge : IGameBridge
 
                 case ThievingActionComponent th:
                     entry.IsActive = th.IsStarted;
-                    BuildSimpleSkillCategories(entry, th.ActiveRecipes.Values.Where(r => AreConditionsMet(r.Recipe.DisplayRequirements)),
+                    BuildSimpleSkillCategories(entry, th.ActiveRecipes.Values,
+                        r => (r.Recipe.Category, r.Recipe.DisplayRequirements),
                         r => (r.Recipe.Category?.Id ?? "thieving", r.Recipe.Category?.DisplayName?.Text ?? "Thieving", r.Recipe.Subcategory?.Id ?? "default", r.Recipe.Subcategory?.DisplayName?.Text ?? ""),
                         r =>
                         {
@@ -2011,7 +2015,8 @@ public sealed class MelvorGameBridge : IGameBridge
 
                 case AgilityActionComponent ag:
                     entry.IsActive = ag.IsStarted;
-                    BuildSimpleSkillCategories(entry, ag.Courses.Values.Where(c => AreConditionsMet(c.Course.DisplayRequirements)),
+                    BuildSimpleSkillCategories(entry, ag.Courses.Values,
+                        c => (c.Course.Location, c.Course.DisplayRequirements),
                         c => (c.Course.Location?.Id ?? "agility", c.Course.Location?.DisplayName?.Text ?? "Agility", "default", ""),
                         c => new SkillRecipeDto
                         {
@@ -2029,7 +2034,8 @@ public sealed class MelvorGameBridge : IGameBridge
 
                 case AstrologyActionComponent ast:
                     entry.IsActive = ast.IsStarted;
-                    BuildSimpleSkillCategories(entry, ast.ActiveConstellations.Values.Where(c => AreConditionsMet(c.Constellation.DisplayRequirements)),
+                    BuildSimpleSkillCategories(entry, ast.ActiveConstellations.Values,
+                        c => (c.Constellation.Category, c.Constellation.DisplayRequirements),
                         c => (c.Constellation.Category?.Id ?? "astrology", c.Constellation.Category?.DisplayName?.Text ?? "Astrology", "default", ""),
                         c =>
                         {
@@ -2051,7 +2057,8 @@ public sealed class MelvorGameBridge : IGameBridge
 
                 case HuntingActionComponent hu:
                     entry.IsActive = hu.IsStarted;
-                    BuildSimpleSkillCategories(entry, hu.Animals.Values.Where(a => AreConditionsMet(a.Animal.DisplayRequirements)),
+                    BuildSimpleSkillCategories(entry, hu.Animals.Values,
+                        a => (a.Animal.Location, a.Animal.DisplayRequirements),
                         a => (a.Animal.Location?.Id ?? "hunting", a.Animal.Location?.DisplayName?.Text ?? "Hunting", a.Animal.Subcategory?.Id ?? "default", a.Animal.Subcategory?.DisplayName?.Text ?? ""),
                         a =>
                         {
@@ -2151,9 +2158,15 @@ public sealed class MelvorGameBridge : IGameBridge
             entry.ActiveCategoryId = entry.Categories.FirstOrDefault(c => !c.IsLocked)?.Id ?? entry.Categories.FirstOrDefault()?.Id ?? "";
     }
 
-    private void BuildSimpleSkillCategories<T>(
+    /// <summary>
+    /// Every caller must pass the game's display requirements. Quest recipes only meet them during their quest
+    /// step, so skipping them shows finished and upcoming quest content. IsHidden on trees and rocks is not a
+    /// substitute: it is only the player's own eye toggle.
+    /// </summary>
+    private static void BuildSimpleSkillCategories<T>(
         SkillListEntryDto entry,
         IEnumerable<T> items,
+        Func<T, (RecipeCategory? Category, ConditionGroup? DisplayRequirements)> visibility,
         Func<T, (string CatId, string CatName, string SubId, string SubName)> keys,
         Func<T, SkillRecipeDto> map,
         string? activeCatId)
@@ -2161,6 +2174,8 @@ public sealed class MelvorGameBridge : IGameBridge
         var catMap = new Dictionary<string, (SkillCategoryDto Dto, Dictionary<string, SkillSubcategoryDto> Subs)>(StringComparer.Ordinal);
         foreach (var item in items)
         {
+            var (category, displayRequirements) = visibility(item);
+            if (!AreConditionsMet(category?.DisplayRequirements) || !AreConditionsMet(displayRequirements)) continue;
             var (catId, catName, subId, subName) = keys(item);
             if (!catMap.TryGetValue(catId, out var c))
             {
