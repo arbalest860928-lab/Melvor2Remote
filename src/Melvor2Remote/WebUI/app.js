@@ -1532,7 +1532,7 @@
         <div class="prog-track" style="margin-top:6px"><div class="prog-fill green" style="width:${cat.percent}%"></div></div>
         ${cat.hasDetails && open ? `<div style="margin-top:8px">${(cat.entries || []).map((e) => `
           <div class="row-between" style="padding:4px 0;border-top:1px solid var(--border)">
-            <div class="row">${e.isUnknown ? `<span class="game-icon sm" style="text-align:center">?</span>` : imgTag(e.iconUrl, 'game-icon sm')}<span class="${e.isComplete ? 'green' : ''}">${esc(e.name)}</span></div>
+            <div class="row">${!e.isUnknown ? imgTag(e.iconUrl, 'game-icon sm') : e.iconUrl ? `<span class="silhouette">${imgTag(e.iconUrl, 'game-icon sm')}</span>` : `<span class="game-icon sm" style="text-align:center">?</span>`}<span class="${e.isComplete ? 'green' : ''}">${esc(e.name)}</span></div>
             <span class="tiny muted">${esc(e.valueText)}</span>
           </div>`).join('')}</div>` : ''}
       </div>`;

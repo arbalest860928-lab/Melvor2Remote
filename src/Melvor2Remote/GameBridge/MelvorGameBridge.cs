@@ -767,7 +767,7 @@ public sealed class MelvorGameBridge : IGameBridge
             masteryCat.Maximum = masteryCat.Entries.Count;
             result.Categories.Add(masteryCat);
 
-            // 3. Monsters (undefeated first!)
+            // 3. Monsters, as in the game: its order, with undefeated ones as a black silhouette named "???"
             var ec = comp.EnemyCompletion;
             var enemyCat = new CompletionCategoryDto
             {
@@ -782,13 +782,14 @@ public sealed class MelvorGameBridge : IGameBridge
                 return new CompletionEntryDto
                 {
                     Id = en.Id,
-                    Name = en.DisplayName?.Text ?? en.LocalId,
+                    Name = done ? en.DisplayName?.Text ?? en.LocalId : "???",
                     IconUrl = _icons.Register("enemy_" + en.Id, en.Sprite),
                     IsComplete = done,
+                    IsUnknown = !done,
                     ValueText = done ? (zh ? "已擊敗" : "Defeated") : (zh ? "未擊敗" : "Undefeated"),
                     Percent = done ? 100 : 0
                 };
-            }).OrderBy(x => x.IsComplete).ToList();
+            }).ToList();
             enemyCat.Entries = enemyEntries;
             enemyCat.Current = enemyEntries.Count(x => x.IsComplete);
             enemyCat.Maximum = enemyEntries.Count;

@@ -739,7 +739,7 @@ public sealed class MockGameBridge : IGameBridge
                     HasDetails = true,
                     Entries = new()
                     {
-                        new CompletionEntryDto { Id = "ice_golem", Name = "冰霜魔像", IsComplete = false, ValueText = "0 次", Percent = 0 },
+                        new CompletionEntryDto { Id = "ice_golem", Name = "???", IconUrl = "/api/icon/ice_golem", IsComplete = false, IsUnknown = true, ValueText = "0 次", Percent = 0 },
                         new CompletionEntryDto { Id = "frost_wolf", Name = "霜狼", IsComplete = true, ValueText = "42 次", Percent = 100 }
                     }
                 },

@@ -445,6 +445,9 @@ html, body {
   background: rgba(255, 244, 214, 0.03);
 }
 .game-icon.sm { width: 20px; height: 20px; border-radius: 4px; }
+/* Undiscovered entries: black shape on a lighter tile so it stays visible on the dark card. */
+.silhouette { display: inline-flex; flex: 0 0 auto; border-radius: 4px; background: #6b6358; }
+.silhouette .game-icon { filter: brightness(0); background: none; }
 .game-icon.xs { width: 16px; height: 16px; border-radius: 3px; }
 .game-icon.lg { width: 42px; height: 42px; border-radius: 10px; }
 
