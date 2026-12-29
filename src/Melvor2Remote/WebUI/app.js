@@ -58,6 +58,7 @@
     if (m > 0) return `${m}m ${s}s`;
     return `${s}s`;
   };
+  const ICON_RETRY_MS = [1500, 5000, 15000];
   const iconSrc = (url) => {
     if (!url) return '';
     return url + (url.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(state.token);
@@ -69,8 +70,96 @@
     const t = e.target;
     if (t && t.tagName === 'IMG' && t.classList.contains('game-icon')) {
       t.style.visibility = 'hidden';
+      // Panels are patched in place, so a failed icon is no longer recreated by the next render.
+      // Retry transient failures (busy game thread, dropped connection) with backoff.
+      const tries = t.iconTries || 0;
+      if (tries >= ICON_RETRY_MS.length) return;
+      t.iconTries = tries + 1;
+      const src = t.getAttribute('src');
+      setTimeout(() => {
+        if (t.isConnected && t.getAttribute('src') === src) t.setAttribute('src', src);
+      }, ICON_RETRY_MS[tries]);
     }
   }, true);
+  document.addEventListener('load', (e) => {
+    const t = e.target;
+    if (t && t.tagName === 'IMG' && t.classList.contains('game-icon')) t.style.visibility = '';
+  }, true);
+
+  // ---- In-place DOM patching ----
+  // Panels are re-rendered every second. Replacing innerHTML recreated every <img>, and Safari decodes
+  // new images asynchronously, so all icons blinked whenever one number changed. Patching keeps the
+  // existing nodes and touches only what differs.
+  function on(el, type, handler) {
+    el['on' + type] = handler; // Assign (not add) so re-wiring a kept node replaces its handler.
+  }
+
+  const nodeKey = (n) => (n.nodeType === 1 ? n.getAttribute('data-key') || n.id || '' : '');
+
+  function canPatch(oldNode, newNode) {
+    if (oldNode.nodeType !== newNode.nodeType || oldNode.nodeName !== newNode.nodeName) return false;
+    if (nodeKey(oldNode) !== nodeKey(newNode)) return false;
+    // A different icon gets a new node, otherwise the previous picture shows until the new one loads.
+    return oldNode.nodeName !== 'IMG' || oldNode.getAttribute('src') === newNode.getAttribute('src');
+  }
+
+  function patchNode(oldNode, newNode) {
+    if (oldNode.nodeType !== 1) {
+      if (oldNode.nodeValue !== newNode.nodeValue) oldNode.nodeValue = newNode.nodeValue;
+      return;
+    }
+    oldNode.onclick = null;
+    oldNode.oninput = null;
+    for (const { name } of [...oldNode.attributes]) {
+      if (newNode.hasAttribute(name)) continue;
+      if (oldNode.nodeName === 'IMG' && name === 'style') continue; // Owned by the load/error handlers.
+      oldNode.removeAttribute(name);
+    }
+    for (const { name, value } of [...newNode.attributes]) {
+      if (oldNode.getAttribute(name) !== value) oldNode.setAttribute(name, value);
+    }
+    if (oldNode.nodeName === 'INPUT') {
+      if (oldNode !== document.activeElement) oldNode.value = newNode.value;
+      return;
+    }
+    patchChildren(oldNode, newNode);
+  }
+
+  function patchChildren(oldParent, newParent) {
+    const keyed = new Map();
+    for (const c of oldParent.childNodes) {
+      const k = nodeKey(c);
+      if (k) keyed.set(k, c);
+    }
+    let cursor = oldParent.firstChild;
+    for (const next of [...newParent.childNodes]) {
+      const k = nodeKey(next);
+      const match = k ? keyed.get(k) : cursor;
+      if (match && canPatch(match, next)) {
+        if (k) keyed.delete(k);
+        if (match === cursor) cursor = cursor.nextSibling;
+        else oldParent.insertBefore(match, cursor);
+        patchNode(match, next);
+      } else if (!k && cursor && !nodeKey(cursor)) {
+        const stale = cursor;
+        cursor = cursor.nextSibling;
+        oldParent.replaceChild(next, stale);
+      } else {
+        oldParent.insertBefore(next, cursor);
+      }
+    }
+    while (cursor) {
+      const stale = cursor;
+      cursor = cursor.nextSibling;
+      stale.remove();
+    }
+  }
+
+  function patchHtml(el, html) {
+    const tpl = document.createElement('template');
+    tpl.innerHTML = html;
+    patchChildren(el, tpl.content);
+  }
 
   function formatGainsWindowLabel(min) {
     min = Number(min || 60);
@@ -106,6 +195,32 @@
     mainScroll.addEventListener('touchmove', markScrolling, { passive: true });
     mainScroll.addEventListener('scroll', markScrolling, { passive: true });
   }
+
+  // ---- Real screen height on iOS Home Screen apps ----
+  // With a translucent status bar, iOS lays the page out in a viewport that is shorter than the screen
+  // by the top safe area, although it paints the whole screen. dvh / svh / 100% / bottom:0 all inherit
+  // that, so everything docked to the bottom floated above it by the notch height.
+  function syncAppHeight() {
+    if (window.navigator.standalone !== true) return;
+    const probe = document.createElement('div');
+    probe.style.cssText = 'position:fixed;visibility:hidden;padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px)';
+    document.body.appendChild(probe);
+    const insets = probe.offsetHeight;
+    probe.remove();
+    const portrait = window.matchMedia('(orientation: portrait)').matches;
+    const { width, height } = window.screen; // iOS reports portrait dimensions in both orientations.
+    const full = portrait ? Math.max(width, height) : Math.min(width, height);
+    const gap = full - window.innerHeight;
+    const root = document.documentElement.style;
+    // A larger gap means the app really is in a smaller window (iPad Split View / Stage Manager).
+    if (gap >= 0 && gap <= insets + 1) root.setProperty('--app-height', full + 'px');
+    else root.removeProperty('--app-height');
+  }
+  syncAppHeight();
+  window.addEventListener('resize', syncAppHeight);
+  window.addEventListener('pageshow', syncAppHeight);
+  // iOS can leave the page shifted up after the on-screen keyboard closes.
+  document.addEventListener('focusout', () => setTimeout(() => window.scrollTo(0, 0), 50));
 
   // ---- API Helper ----
   async function apiFetch(url, opts = {}) {
@@ -241,6 +356,40 @@
   document.getElementById('modal-backdrop').addEventListener('click', (e) => {
     if (e.target.id === 'modal-backdrop') closeModal();
   });
+
+  // ---- Dropdown menu (attached to the button that opened it) ----
+  function openDropdown(anchor, title, bodyHtml) {
+    const box = document.getElementById('dropdown');
+    const layer = document.getElementById('dropdown-layer');
+    box.setAttribute('aria-label', title);
+    box.innerHTML = `<div class="dropdown-title">${esc(title)}</div>${bodyHtml}`;
+    layer.classList.remove('hidden');
+    box.scrollTop = 0;
+
+    const group = anchor.closest('.eat-group') || anchor;
+    const card = (anchor.closest('.card') || group).getBoundingClientRect();
+    const rect = group.getBoundingClientRect();
+    const layerRect = layer.getBoundingClientRect();
+    const nav = document.getElementById('bottom-nav').getBoundingClientRect();
+    const header = document.getElementById('top-header').getBoundingClientRect();
+    const gap = 6;
+    const below = nav.top - rect.bottom - gap * 2;
+    const above = rect.top - header.bottom - gap * 2;
+    const openUp = below < Math.min(box.scrollHeight, 260) && above > below;
+    box.style.left = card.left + 'px';
+    box.style.width = card.width + 'px';
+    box.style.maxHeight = Math.max(120, openUp ? above : below) + 'px';
+    box.style.top = openUp ? 'auto' : rect.bottom + gap + 'px';
+    box.style.bottom = openUp ? layerRect.bottom - rect.top + gap + 'px' : 'auto';
+  }
+  function closeDropdown() {
+    document.getElementById('dropdown-layer').classList.add('hidden');
+  }
+  // The layer covers the page, so a tap that closes the menu cannot also press "eat" underneath.
+  document.getElementById('dropdown-layer').addEventListener('click', (e) => {
+    if (e.target.id === 'dropdown-layer') closeDropdown();
+  });
+  window.addEventListener('resize', closeDropdown);
 
   // ---- Header title & navigation ----
   function getHeaderTitle() {
@@ -396,51 +545,93 @@
     return line1 + line2;
   }
 
-  function renderDualHpBars(c) {
-    const ePct = Math.max(0, Math.min(100, (c.enemyHp / Math.max(1, c.enemyMaxHp)) * 100));
-    const pPct = Math.max(0, Math.min(100, (c.playerHp / Math.max(1, c.playerMaxHp)) * 100));
-    const maxHitPct = Math.max(0, Math.min(100, (c.enemyMaxHitInclCrit / Math.max(1, c.playerMaxHp)) * 100));
-    const eatPct = Math.max(0, Math.min(100, (c.autoEatThresholdHp / Math.max(1, c.playerMaxHp)) * 100));
-    const risky = c.isAutoEatRisky || c.canBeOneShot;
-    const enemyText = c.isSpawning ? T('等待下一隻...', 'Waiting for next...') : `${fmt(c.enemyHp)} / ${fmt(c.enemyMaxHp)}`;
-    const playerText = `${fmt(c.playerHp)} / ${fmt(c.playerMaxHp)}`;
+  const SKULL_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M8 1a6 6 0 0 0-6 6c0 2.1 1 3.6 2.5 4.5V14a1 1 0 0 0 1 1h5a1 1 0 0 0 1-1v-2.5C13 10.6 14 9.1 14 7a6 6 0 0 0-6-6ZM5.5 6a1.6 1.6 0 1 1 0 3.2 1.6 1.6 0 0 1 0-3.2Zm5 0a1.6 1.6 0 1 1 0 3.2 1.6 1.6 0 0 1 0-3.2ZM8 9.5l1 1.8H7Z"/></svg>';
+  const FOOD_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M3 1.5v3.5a2 2 0 0 0 4 0V1.5M5 1.5v13M12.5 14.5v-13c-2 1-2.8 3.5-2.8 7h2.8"/></svg>';
 
+  // Kill line (biggest enemy hit) and auto-eat line on the player's bar, each with an icon and number above it.
+  // Positions are worked out in CSS so they hold at any width: labels stay inside the bar and are pushed apart
+  // when the lines are close. On a tie the kill line goes on the left.
+  function renderHpMarkers(c) {
+    const max = Math.max(1, c.playerMaxHp);
+    const marks = [
+      { cls: 'kill', hp: c.enemyMaxHitInclCrit, icon: SKULL_ICON, name: T('斬殺線', 'Kill line') },
+      { cls: 'eat', hp: c.autoEatThresholdHp, icon: FOOD_ICON, name: T('進食線', 'Auto-eat line') },
+    ].filter((m) => m.hp > 0).sort((x, y) => x.hp - y.hp); // Stable sort keeps kill first on a tie.
+    if (marks.length === 0) return { labels: '', lines: '' };
+
+    const gap = 6;
+    for (const m of marks) {
+      m.pct = Math.min(100, (m.hp / max) * 100);
+      m.text = fmt(m.hp);
+      m.width = `(16px + ${m.text.length}ch)`;
+    }
+    const [l, r] = marks;
+    l.line = `min(${l.pct}%, 100% - ${r ? 5 : 2}px)`;
+    if (!r) {
+      l.left = `max(0px, min(${l.pct}% - ${l.width} / 2, 100% - ${l.width}))`;
+    } else {
+      const both = `(${l.width} + ${gap}px + ${r.width})`;
+      const mid = `${(l.pct + r.pct) / 2}%`;
+      l.left = `max(0px, min(${l.pct}% - ${l.width} / 2, ${mid} - ${both} / 2, 100% - ${both}))`;
+      r.left = `max(${l.left} + ${l.width} + ${gap}px, min(max(${r.pct}% - ${r.width} / 2, ${mid} + ${both} / 2 - ${r.width}), 100% - ${r.width}))`;
+      r.line = `min(max(${r.pct}%, ${l.line} + 3px), 100% - 2px)`;
+    }
+    const risky = c.isAutoEatRisky || c.canBeOneShot;
+    return {
+      labels: marks.map((m) => `<span class="hp-mark-label ${m.cls} ${m.cls === 'kill' && risky ? 'risky' : ''}" style="left:calc(${m.left});width:calc${m.width}" role="img" aria-label="${esc(m.name)} ${m.text}">${m.icon}${m.text}</span>`).join(''),
+      lines: marks.map((m) => `<div class="hp-marker ${m.cls}" style="left:calc(${m.line})"></div>`).join(''),
+    };
+  }
+
+  function renderDualHpBars(c) {
+    return `<div data-live-hp>${renderHpBarsInner(c)}</div>`;
+  }
+
+  function renderHpBarsInner(c) {
+    const ePct = c.isSpawning ? 0 : Math.max(0, Math.min(100, (c.enemyHp / Math.max(1, c.enemyMaxHp)) * 100));
+    const pPct = Math.max(0, Math.min(100, (c.playerHp / Math.max(1, c.playerMaxHp)) * 100));
+    const enemyText = c.isSpawning ? T('等待下一隻...', 'Waiting for next...') : `${fmt(c.enemyHp)} / ${fmt(c.enemyMaxHp)}`;
+    const enemyName = c.isSpawning ? T('敵人', 'Enemy') : (c.enemyName || T('敵人', 'Enemy'));
+    const marks = renderHpMarkers(c);
     return `
       <div class="hp-block">
-        <div class="row-between tiny muted" style="margin-bottom:3px">
-          <span>${esc(c.isSpawning ? T('敵人', 'Enemy') : (c.enemyName || T('敵人', 'Enemy')))}</span>
-          <span data-live="state-label">${esc(c.stateLabel || '')}</span>
+        <div class="hp-head">
+          <span class="muted hp-name">${esc([enemyName, c.stateLabel].filter(Boolean).join(' · '))}</span>
+          <span class="hp-value">${esc(enemyText)}</span>
         </div>
-        <div class="hp-track">
-          <div class="hp-fill enemy" data-live-bar="enemy-hp" style="width:${c.isSpawning ? 0 : ePct}%"></div>
-          <div class="hp-text" data-live="enemy-hp">${esc(enemyText)}</div>
-        </div>
+        <div class="hp-bar"><div class="hp-track"><div class="hp-fill enemy" style="width:${ePct}%"></div></div></div>
       </div>
       <div class="hp-block">
-        <div class="hp-track">
-          <div class="hp-fill player" data-live-bar="player-hp" style="width:${pPct}%"></div>
-          <div class="hp-marker max-hit" style="left:${maxHitPct}%"></div>
-          <div class="hp-marker auto-eat" style="left:${eatPct}%"></div>
-          <div class="hp-text" data-live="player-hp">${esc(playerText)}</div>
+        <div class="hp-head">
+          <span class="muted hp-name">${T('我方', 'You')}</span>
+          <span class="hp-value">${fmt(c.playerHp)} / ${fmt(c.playerMaxHp)}</span>
         </div>
-        <div class="hp-meta">
-          <span class="${risky ? 'red bold' : ''}" data-live="max-hit">${fmt(c.enemyMaxHitInclCrit)}</span>
-          <span class="gold" data-live="auto-eat">${fmt(c.autoEatThresholdHp)}</span>
-        </div>
+        ${marks.labels ? `<div class="hp-mark-row">${marks.labels}</div>` : ''}
+        <div class="hp-bar"><div class="hp-track"><div class="hp-fill player" style="width:${pPct}%"></div></div>${marks.lines}</div>
       </div>`;
   }
 
+  const CARET_ICON = '<svg class="caret" viewBox="0 0 8 8" aria-hidden="true"><path d="M1 2.5h6L4 6Z" fill="currentColor"/></svg>';
+  const SWAP_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M2 5.5h11M10.5 3 13 5.5 10.5 8M14 10.5H3M5.5 8 3 10.5 5.5 13"/></svg>';
+  const SLIDERS_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M2 5h5M11 5h3M2 11h2M8 11h6"/><circle cx="9" cy="5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="6" cy="11" r="1.8" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>';
+
+  // One button that eats the shown food, with two attached menus. Without food it opens the food menu instead.
   function renderEatControls(c) {
     const food = c.selectedFood;
-    const foodBtnText = food ? `${esc(food.name)} <span class="green">+${fmt(food.healAmount)} HP</span>` : T('選擇食物', 'Select Food');
+    const canEat = !!food && food.quantity > 0;
+    const stats = food ? `+${fmt(food.healAmount)} HP · ${fmt(food.quantity)}${T('個', '')}` : '';
+    const main = food
+      ? `<span class="eat-name">${esc(food.name)}</span><span class="eat-stats">${stats}</span>`
+      : `<span class="eat-name">${T('選擇食物', 'Select Food')}</span>`;
     return `
-      <div class="row-between" style="margin-top:6px;flex-wrap:wrap;gap:6px">
-        <button type="button" class="pill-btn sm" data-action="open-food-modal">${foodBtnText}</button>
-        <div class="split-btn">
-          <button type="button" data-action="eat-once">${T('吃', 'Eat')}</button>
-          <button type="button" data-action="open-eat-mode" aria-label="Auto-Eat Mode">▼</button>
+      <div class="combat-actions">
+        <div class="eat-group">
+          <button type="button" class="eat-main" data-action="${canEat ? 'eat-once' : 'open-food-menu'}"
+            aria-label="${canEat ? `${T('吃一個', 'Eat one')} ${esc(food.name)} ${stats}` : T('選擇食物', 'Select Food')}">${main}</button>
+          <button type="button" class="eat-side" data-action="open-food-menu" aria-haspopup="true" aria-label="${T('選擇食物', 'Select Food')}">${SWAP_ICON}${CARET_ICON}</button>
+          <button type="button" class="eat-side" data-action="open-eat-menu" aria-haspopup="true" aria-label="${T('進食策略', 'Eating strategy')}">${SLIDERS_ICON}${CARET_ICON}</button>
         </div>
-        <button type="button" class="pill-btn sm danger" data-action="stop">${T('停止', 'Stop')}</button>
+        <button type="button" class="pill-btn sm danger" data-action="stop">${T('停止戰鬥', 'Stop Fight')}</button>
       </div>`;
   }
 
@@ -457,20 +648,7 @@
     }
     const c = state.snapshot?.combat;
     if (!c) return;
-    document.querySelectorAll('[data-live="enemy-hp"]').forEach((el) => {
-      el.textContent = c.isSpawning ? T('等待下一隻...', 'Waiting for next...') : `${fmt(c.enemyHp)} / ${fmt(c.enemyMaxHp)}`;
-    });
-    document.querySelectorAll('[data-live="player-hp"]').forEach((el) => {
-      el.textContent = `${fmt(c.playerHp)} / ${fmt(c.playerMaxHp)}`;
-    });
-    document.querySelectorAll('[data-live-bar="enemy-hp"]').forEach((el) => {
-      el.style.width = `${c.isSpawning ? 0 : Math.min(100, (c.enemyHp / Math.max(1, c.enemyMaxHp)) * 100)}%`;
-    });
-    document.querySelectorAll('[data-live-bar="player-hp"]').forEach((el) => {
-      el.style.width = `${Math.min(100, (c.playerHp / Math.max(1, c.playerMaxHp)) * 100)}%`;
-    });
-    document.querySelectorAll('[data-live="max-hit"]').forEach((el) => { el.textContent = fmt(c.enemyMaxHitInclCrit); });
-    document.querySelectorAll('[data-live="auto-eat"]').forEach((el) => { el.textContent = fmt(c.autoEatThresholdHp); });
+    document.querySelectorAll('[data-live-hp]').forEach((el) => patchHtml(el, renderHpBarsInner(c)));
   }
 
   function renderCurrentTab(force) {
@@ -485,7 +663,7 @@
   function renderOverview() {
     const el = document.getElementById('tab-overview');
     const s = state.snapshot;
-    if (!s) { el.innerHTML = `<div class="card muted">${T('載入中...', 'Loading...')}</div>`; return; }
+    if (!s) { patchHtml(el, `<div class="card muted">${T('載入中...', 'Loading...')}</div>`); return; }
 
     let html = '';
     if (s.alerts && s.alerts.length > 0) {
@@ -566,13 +744,10 @@
     } else if (g.items && g.items.length > 0) {
       bankSub += ` · ${T(`近期獲得 ${g.items.length} 項物品`, `${g.items.length} items gained lately`)}`;
     }
-    html += `<button type="button" class="card summary-nav-card" data-goto-bank="1">
-      <div class="grow">
+    html += `<div class="card">
         <div class="summary-gold-main">${fmt(s.bankSummary.gold)} GP</div>
         <div class="small muted" style="margin-top:3px">${bankSub}</div>
-      </div>
-      <span class="chevron" aria-hidden="true">›</span>
-    </button>`;
+    </div>`;
 
     html += `<div class="card">
       <div class="row-between" style="margin-bottom:${g.items.length ? '10px' : '6px'}">
@@ -581,30 +756,23 @@
       </div>
       ${g.items.length === 0 ? `<div class="muted" style="margin-top:4px">${T('統計中...', 'Tracking...')}</div>`
         : g.items.map((it, idx) => `
-          <div class="row-between" style="padding:6px 0;${idx < g.items.length - 1 ? 'border-bottom:1px solid var(--border)' : ''}">
+          <div class="row-between" data-key="gain:${esc(it.itemId || it.name)}" style="padding:6px 0;${idx < g.items.length - 1 ? 'border-bottom:1px solid var(--border)' : ''}">
             <div class="row grow">${imgTag(it.iconUrl, 'game-icon sm')}<span class="grow">${esc(it.name)}</span></div>
             <div class="small" style="text-align:right"><span class="bold">+${fmt(it.gained)}</span> <span class="muted">(${fmt(it.perHour)}/hr)</span></div>
           </div>`).join('')}
     </div>`;
 
-    el.innerHTML = html;
+    patchHtml(el, html);
     wireCommonButtons(el);
     el.querySelectorAll('[data-change-skill]').forEach((b) => {
-      b.addEventListener('click', () => {
+      on(b, 'click', () => {
         state.selectedSkillId = b.dataset.changeSkill;
         state.selectedSkillCatId = '';
         switchTab('skills');
       });
     });
-    el.querySelectorAll('[data-goto-bank]').forEach((b) => {
-      b.addEventListener('click', () => {
-        state.hubSub = 'bank';
-        localStorage.setItem(STORAGE_HUB_SUB, 'bank');
-        switchTab('hub');
-      });
-    });
     const winBtn = document.getElementById('gains-win-btn');
-    if (winBtn) winBtn.addEventListener('click', openGainsWindowModal);
+    if (winBtn) on(winBtn, 'click', openGainsWindowModal);
   }
 
   function openGainsWindowModal() {
@@ -641,7 +809,7 @@
   function renderSkills(force) {
     const el = document.getElementById('tab-skills');
     const data = state.skills;
-    if (!data) { el.innerHTML = `<div class="card muted">${T('載入中...', 'Loading...')}</div>`; return; }
+    if (!data) { patchHtml(el, `<div class="card muted">${T('載入中...', 'Loading...')}</div>`); return; }
 
     // Preserve horizontal scrollLeft on category tabs!
     const oldCatTabs = el.querySelector('.skill-cat-tabs');
@@ -654,7 +822,7 @@
       state.selectedSkillId = active?.id || data.skills[0]?.id || '';
     }
     const skill = data.skills.find((s) => s.id === state.selectedSkillId) || data.skills[0];
-    if (!skill) { el.innerHTML = ''; return; }
+    if (!skill) { patchHtml(el, ''); return; }
 
     let html = `<div class="h-tabs skill-list-tabs">${data.skills.map((s) => `
       <button type="button" class="h-tab ${s.id === skill.id ? 'is-active' : ''} ${s.isLocked ? 'is-locked' : ''}" data-skill-id="${esc(s.id)}">
@@ -703,7 +871,7 @@
           for (const rec of sub.recipes || []) {
             const locked = rec.isLocked;
             const cant = locked || !rec.canStart;
-            html += `<div class="card ${locked ? 'is-locked' : ''} ${rec.isActive ? 'is-active-border' : ''}" data-item-key="${esc(rec.id)}">
+            html += `<div class="card ${locked ? 'is-locked' : ''} ${rec.isActive ? 'is-active-border' : ''}" data-key="rec:${esc(rec.id)}">
               <div class="row-between">
                 <div class="row grow"><span class="icon-tile md">${imgTag(rec.iconUrl)}</span><div class="grow">
                   <div class="bold">${esc(rec.name)} ${locked ? '🔒' : ''}</div>
@@ -720,36 +888,36 @@
       }
     }
 
-    el.innerHTML = html;
+    patchHtml(el, html);
     const newSkillBar = el.querySelector('.skill-list-tabs');
     if (newSkillBar) newSkillBar.scrollLeft = savedSkillScroll;
     const newCatTabs = el.querySelector('.skill-cat-tabs');
     if (newCatTabs) newCatTabs.scrollLeft = savedCatScroll;
 
     el.querySelectorAll('[data-skill-id]').forEach((b) => {
-      b.addEventListener('click', () => {
+      on(b, 'click', () => {
         state.selectedSkillId = b.dataset.skillId;
         state.selectedSkillCatId = '';
         renderSkills(true);
       });
     });
     el.querySelectorAll('[data-cat-id]').forEach((b) => {
-      b.addEventListener('click', () => {
+      on(b, 'click', () => {
         state.selectedSkillCatId = b.dataset.catId;
         renderSkills(true);
       });
     });
     el.querySelectorAll('[data-start-rec]').forEach((b) => {
-      b.addEventListener('click', () => sendCommand({ action: 'start_skill', skillId: b.dataset.startSkill, categoryId: b.dataset.startCat, recipeId: b.dataset.startRec }));
+      on(b, 'click', () => sendCommand({ action: 'start_skill', skillId: b.dataset.startSkill, categoryId: b.dataset.startCat, recipeId: b.dataset.startRec }));
     });
     el.querySelectorAll('[data-farm-cat]').forEach((b) => {
-      b.addEventListener('click', () => {
+      on(b, 'click', () => {
         state.selectedFarmCatId = b.dataset.farmCat;
         renderSkills(true);
       });
     });
     el.querySelectorAll('[data-farm-op]').forEach((b) => {
-      b.addEventListener('click', () => {
+      on(b, 'click', () => {
         const op = b.dataset.farmOp;
         if (op === 'plant') openPlantModal(b.dataset.plotId, b.dataset.farmCatId);
         else sendCommand({ action: 'farm_' + op, plotId: b.dataset.plotId });
@@ -837,7 +1005,7 @@
   function renderCombat(force) {
     const el = document.getElementById('tab-combat');
     const c = state.snapshot?.combat;
-    if (!c) { el.innerHTML = `<div class="card muted">${T('載入中...', 'Loading...')}</div>`; return; }
+    if (!c) { patchHtml(el, `<div class="card muted">${T('載入中...', 'Loading...')}</div>`); return; }
 
     let html = `<div class="seg-bar">
       <button type="button" class="seg-btn ${state.combatSub === 'fight' ? 'is-active' : ''}" data-csub="fight">${T('戰鬥', 'Fight')}</button>
@@ -957,22 +1125,22 @@
       }
     }
 
-    el.innerHTML = html;
-    el.querySelectorAll('[data-csub]').forEach((b) => b.addEventListener('click', () => {
+    patchHtml(el, html);
+    el.querySelectorAll('[data-csub]').forEach((b) => on(b, 'click', () => {
       state.combatSub = b.dataset.csub;
       localStorage.setItem(STORAGE_COMBAT_SUB, state.combatSub);
       renderCombat(true);
     }));
-    el.querySelectorAll('[data-stance]').forEach((b) => b.addEventListener('click', () => sendCommand({ action: 'select_stance', stanceId: b.dataset.stance })));
+    el.querySelectorAll('[data-stance]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'select_stance', stanceId: b.dataset.stance })));
     const xpTog = document.getElementById('xp-toggle');
-    if (xpTog) xpTog.addEventListener('click', () => { state.xpCollapsed = !state.xpCollapsed; renderCombat(true); });
-    el.querySelectorAll('[data-acat]').forEach((b) => b.addEventListener('click', () => { state.selectedAreaCatId = b.dataset.acat; renderCombat(true); }));
-    el.querySelectorAll('[data-fight-enemy]').forEach((b) => b.addEventListener('click', () => sendCommand({ action: 'start_fight', areaId: b.dataset.fightArea, enemyId: b.dataset.fightEnemy })));
-    el.querySelectorAll('[data-dungeon]').forEach((b) => b.addEventListener('click', () => sendCommand({ action: 'start_fight', dungeonId: b.dataset.dungeon })));
-    el.querySelectorAll('[data-loadout]').forEach((b) => b.addEventListener('click', () => sendCommand({ action: 'swap_loadout', loadoutId: b.dataset.loadout })));
-    el.querySelectorAll('[data-gear-slot]').forEach((b) => b.addEventListener('click', () => openGearSlotModal(b.dataset.gearSlot)));
-    el.querySelectorAll('[data-buff-id]').forEach((b) => b.addEventListener('click', () => sendCommand({ action: 'toggle_buff', buffType: b.dataset.buffType, buffId: b.dataset.buffId })));
-    el.querySelectorAll('[data-slayer-op]').forEach((b) => b.addEventListener('click', () => sendCommand({ action: 'slayer_action', masterId: b.dataset.slayerId, buffType: b.dataset.slayerOp })));
+    if (xpTog) on(xpTog, 'click', () => { state.xpCollapsed = !state.xpCollapsed; renderCombat(true); });
+    el.querySelectorAll('[data-acat]').forEach((b) => on(b, 'click', () => { state.selectedAreaCatId = b.dataset.acat; renderCombat(true); }));
+    el.querySelectorAll('[data-fight-enemy]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'start_fight', areaId: b.dataset.fightArea, enemyId: b.dataset.fightEnemy })));
+    el.querySelectorAll('[data-dungeon]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'start_fight', dungeonId: b.dataset.dungeon })));
+    el.querySelectorAll('[data-loadout]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'swap_loadout', loadoutId: b.dataset.loadout })));
+    el.querySelectorAll('[data-gear-slot]').forEach((b) => on(b, 'click', () => openGearSlotModal(b.dataset.gearSlot)));
+    el.querySelectorAll('[data-buff-id]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'toggle_buff', buffType: b.dataset.buffType, buffId: b.dataset.buffId })));
+    el.querySelectorAll('[data-slayer-op]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'slayer_action', masterId: b.dataset.slayerId, buffType: b.dataset.slayerOp })));
     wireCommonButtons(el);
   }
 
@@ -1008,60 +1176,54 @@
     } catch { }
   }
 
-  function openFoodModal() {
-    const foods = state.snapshot?.combat?.availableFoods || [];
-    const html = foods.length === 0 ? `<div class="muted">${T('倉庫沒有食物', 'No food in bank.')}</div>`
-      : foods.map((f) => `
-        <div class="card">
-          <div class="row-between">
-            <div class="row grow">${imgTag(f.iconUrl)}<div class="grow">
-              <div class="bold">${esc(f.name)} ×${fmt(f.quantity)}</div>
-              <div class="small green">${T('回復', 'Heals')} ${fmt(f.healAmount)} HP${f.autoEatHealAmount !== f.healAmount ? ` (${T('自動', 'Auto')} ${fmt(f.autoEatHealAmount)})` : ''}</div>
-              ${f.effects?.length ? `<div class="tiny muted">${esc(f.effects.join(' · '))}</div>` : ''}
-            </div></div>
-            <button type="button" class="pill-btn sm primary" data-pick-food="${esc(f.itemId)}">${T('選擇', 'Select')}</button>
-          </div>
-        </div>`).join('');
-    openModal(T('選擇食物', 'Select Food'), html);
+  function openFoodMenu(anchor) {
+    const c = state.snapshot?.combat;
+    const foods = c?.availableFoods || [];
+    const html = foods.length === 0 ? `<div class="muted dropdown-empty">${T('倉庫沒有食物', 'No food in bank.')}</div>`
+      : foods.map((f) => {
+        const selected = f.itemId === c.selectedFood?.itemId;
+        const auto = f.autoEatHealAmount !== f.healAmount ? `${T('自動', 'Auto')} +${fmt(f.autoEatHealAmount)} HP` : '';
+        const notes = [auto, ...(f.effects || [])].filter(Boolean).join(' · ');
+        return `<button type="button" class="dropdown-item ${selected ? 'is-selected' : ''}" data-pick-food="${esc(f.itemId)}">
+          ${imgTag(f.iconUrl)}
+          <span class="grow"><span class="bold">${esc(f.name)}</span>${notes ? `<span class="tiny muted dropdown-note">${esc(notes)}</span>` : ''}</span>
+          <span class="eat-stats green">+${fmt(f.healAmount)} HP · ${fmt(f.quantity)}${T('個', '')}</span>
+        </button>`;
+      }).join('');
+    openDropdown(anchor, T('選擇食物', 'Select Food'), html);
     document.querySelectorAll('[data-pick-food]').forEach((b) => {
-      b.addEventListener('click', async () => { closeModal(); await sendCommand({ action: 'select_food', itemId: b.dataset.pickFood }); });
+      b.addEventListener('click', async () => { closeDropdown(); await sendCommand({ action: 'select_food', itemId: b.dataset.pickFood }); });
     });
   }
 
-  function openEatModeModal() {
+  function openEatModeMenu(anchor) {
     const ae = state.snapshot?.combat?.autoEat || { mode: 'default', customPercent: 25 };
     let customPct = ae.customPercent || 25;
-    const html = `
-      <div class="eat-option ${ae.mode === 'default' ? 'is-selected' : ''}" data-emode="default">
-        <strong>${T('遊戲預設', 'Game Default')}</strong>
-        <div class="small muted">${T('依照遊戲原本的自動進食規則與門檻', 'Follow vanilla game auto-eat rules.')}</div>
-      </div>
-      <div class="eat-option ${ae.mode === 'optimal' ? 'is-selected' : ''}" data-emode="optimal">
-        <strong class="gold">${T('最佳化', 'Optimal')}</strong>
-        <div class="small muted">${T('進食線動態壓至 max(敵人單次最大傷害含爆擊, 5% 血量上限)，受傷時只吃到剛好超過進食線不浪費', 'Sets threshold to max(enemy max hit incl. crit, 5% max HP) and eats just enough to clear it.')}</div>
-        ${ae.mode === 'optimal' ? `<div class="small ${ae.oneShotWarning ? 'red' : 'green'}" style="margin-top:4px">${esc(ae.summary)}</div>` : ''}
-      </div>
-      <div class="eat-option ${ae.mode === 'custom' ? 'is-selected' : ''}" data-emode="custom">
-        <strong>${T('自訂百分比', 'Custom %')} (<span id="custom-pct-label">${customPct}%</span>)</strong>
-        <div class="small muted">${T('最低 5%，補到不溢出為止', 'Minimum 5%, eats up to non-overflowing HP.')}</div>
-        <input id="custom-pct-slider" type="range" min="5" max="95" value="${customPct}" class="range-slider" />
+    const option = (mode, title, note, extra = '') => `
+      <div class="dropdown-item ${ae.mode === mode ? 'is-selected' : ''}" role="button" tabindex="0" data-emode="${mode}">
+        <span class="grow"><span class="bold">${title}</span><span class="tiny muted dropdown-note">${note}</span>${extra}</span>
       </div>`;
-    openModal(T('自動進食模式', 'Auto-Eat Mode'), html);
+    const html =
+      option('default', T('遊戲預設', 'Game Default'), T('依照遊戲原本的規則與門檻', 'Follow vanilla game auto-eat rules.')) +
+      option('optimal', T('最佳化', 'Optimal'), T('進食線壓到敵人單次最大傷害（最低 5% 血量），只吃到剛好超過', 'Threshold at the enemy max hit (at least 5% HP); eats just enough to clear it.'),
+        ae.mode === 'optimal' && ae.summary ? `<span class="tiny dropdown-note ${ae.oneShotWarning ? 'red' : 'green'}">${esc(ae.summary)}</span>` : '') +
+      option('custom', `${T('自訂百分比', 'Custom %')}（<span id="custom-pct-label">${customPct}%</span>）`, T('最低 5%，補到不溢出為止', 'Minimum 5%, eats up to non-overflowing HP.'),
+        `<input id="custom-pct-slider" type="range" min="5" max="95" value="${customPct}" class="range-slider" aria-label="${T('自訂百分比', 'Custom %')}" />`);
+    openDropdown(anchor, T('進食策略', 'Eating Strategy'), html);
     const slider = document.getElementById('custom-pct-slider');
-    if (slider) {
-      slider.addEventListener('input', () => {
-        customPct = Number(slider.value);
-        document.getElementById('custom-pct-label').textContent = customPct + '%';
-      });
-      slider.addEventListener('change', async () => {
-        await sendCommand({ action: 'eat_mode', eatMode: 'custom', customPercent: customPct });
-      });
-    }
-    document.querySelectorAll('[data-emode]').forEach((card) => {
-      card.addEventListener('click', async (e) => {
-        if (e.target.id === 'custom-pct-slider') return;
-        closeModal();
-        await sendCommand({ action: 'eat_mode', eatMode: card.dataset.emode, customPercent: customPct });
+    slider.addEventListener('input', () => {
+      customPct = Number(slider.value);
+      document.getElementById('custom-pct-label').textContent = customPct + '%';
+    });
+    slider.addEventListener('change', async () => {
+      const ok = await sendCommand({ action: 'eat_mode', eatMode: 'custom', customPercent: customPct });
+      if (ok) document.querySelectorAll('[data-emode]').forEach((o) => o.classList.toggle('is-selected', o.dataset.emode === 'custom'));
+    });
+    document.querySelectorAll('[data-emode]').forEach((o) => {
+      o.addEventListener('click', async (e) => {
+        if (e.target === slider) return;
+        closeDropdown();
+        await sendCommand({ action: 'eat_mode', eatMode: o.dataset.emode, customPercent: customPct });
       });
     });
   }
@@ -1084,11 +1246,11 @@
     else if (state.hubSub === 'quests') html += renderQuestsBody();
     else html += renderCompletionBody();
 
-    el.innerHTML = html;
+    patchHtml(el, html);
     const newSubTabs = el.querySelector('.hub-h-tabs');
     if (newSubTabs) newSubTabs.scrollLeft = savedScroll;
 
-    el.querySelectorAll('[data-hsub]').forEach((b) => b.addEventListener('click', () => {
+    el.querySelectorAll('[data-hsub]').forEach((b) => on(b, 'click', () => {
       state.hubSub = b.dataset.hsub;
       localStorage.setItem(STORAGE_HUB_SUB, state.hubSub);
       updateHeader();
@@ -1098,23 +1260,23 @@
 
     // Bank events
     const searchEl = document.getElementById('bank-search');
-    if (searchEl) searchEl.addEventListener('input', () => { state.bankSearch = searchEl.value; renderHub(true); });
-    el.querySelectorAll('[data-btab]').forEach((b) => b.addEventListener('click', () => {
+    if (searchEl) on(searchEl, 'input', () => { state.bankSearch = searchEl.value; renderHub(true); });
+    el.querySelectorAll('[data-btab]').forEach((b) => on(b, 'click', () => {
       state.selectedBankTab = b.dataset.btab;
       localStorage.setItem(STORAGE_BANK_TAB, state.selectedBankTab);
       renderHub(true);
     }));
-    el.querySelectorAll('[data-sell-id]').forEach((b) => b.addEventListener('click', () => {
+    el.querySelectorAll('[data-sell-id]').forEach((b) => on(b, 'click', () => {
       const it = state.bank?.allItems?.find((x) => x.itemId === b.dataset.sellId);
       if (it) openQuantityModal('sell', it);
     }));
 
     // Shop events
-    el.querySelectorAll('[data-scat]').forEach((b) => b.addEventListener('click', () => {
+    el.querySelectorAll('[data-scat]').forEach((b) => on(b, 'click', () => {
       state.selectedShopCatId = b.dataset.scat;
       renderHub(true);
     }));
-    el.querySelectorAll('[data-buy-id]').forEach((b) => b.addEventListener('click', () => {
+    el.querySelectorAll('[data-buy-id]').forEach((b) => on(b, 'click', () => {
       for (const c of state.shop?.categories || []) {
         const p = c.purchases.find((x) => x.id === b.dataset.buyId);
         if (p) { openQuantityModal('buy', p); break; }
@@ -1122,25 +1284,25 @@
     }));
 
     // Quest events
-    el.querySelectorAll('[data-q-accept]').forEach((b) => b.addEventListener('click', () => sendCommand({ action: 'quest_accept', questId: b.dataset.qAccept })));
-    el.querySelectorAll('[data-q-claim]').forEach((b) => b.addEventListener('click', () => sendCommand({ action: 'quest_claim', questId: b.dataset.qClaim })));
-    el.querySelectorAll('[data-q-confirm]').forEach((b) => b.addEventListener('click', () => sendCommand({ action: 'quest_confirm', questId: b.dataset.qId, taskId: b.dataset.qConfirm })));
-    el.querySelectorAll('[data-q-deliver]').forEach((b) => b.addEventListener('click', () => {
+    el.querySelectorAll('[data-q-accept]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'quest_accept', questId: b.dataset.qAccept })));
+    el.querySelectorAll('[data-q-claim]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'quest_claim', questId: b.dataset.qClaim })));
+    el.querySelectorAll('[data-q-confirm]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'quest_confirm', questId: b.dataset.qId, taskId: b.dataset.qConfirm })));
+    el.querySelectorAll('[data-q-deliver]').forEach((b) => on(b, 'click', () => {
       openModal(T('確認交付物品', 'Confirm Delivery'), `<p>${T('交付物品後無法復原，確定要交付嗎？', 'Handing in items consumes them. Continue?')}</p>`,
         `<button type="button" class="pill-btn grow" id="q-cancel">${T('取消', 'Cancel')}</button><button type="button" class="pill-btn primary grow" id="q-ok">${T('確認交付', 'Deliver')}</button>`);
-      document.getElementById('q-cancel').addEventListener('click', closeModal);
-      document.getElementById('q-ok').addEventListener('click', async () => {
+      on(document.getElementById('q-cancel'), 'click', closeModal);
+      on(document.getElementById('q-ok'), 'click', async () => {
         closeModal();
         await sendCommand({ action: 'quest_deliver', questId: b.dataset.qId, taskId: b.dataset.qDeliver });
       });
     }));
     const lqTog = document.getElementById('lq-toggle');
-    if (lqTog) lqTog.addEventListener('click', () => { state.lockedQuestsOpen = !state.lockedQuestsOpen; renderHub(true); });
+    if (lqTog) on(lqTog, 'click', () => { state.lockedQuestsOpen = !state.lockedQuestsOpen; renderHub(true); });
     const cqTog = document.getElementById('cq-toggle');
-    if (cqTog) cqTog.addEventListener('click', () => { state.completedQuestsOpen = !state.completedQuestsOpen; renderHub(true); });
+    if (cqTog) on(cqTog, 'click', () => { state.completedQuestsOpen = !state.completedQuestsOpen; renderHub(true); });
 
     // Completion expand
-    el.querySelectorAll('[data-comp-toggle]').forEach((b) => b.addEventListener('click', () => {
+    el.querySelectorAll('[data-comp-toggle]').forEach((b) => on(b, 'click', () => {
       const id = b.dataset.compToggle;
       state.expandedCompCats[id] = !state.expandedCompCats[id];
       renderHub(true);
@@ -1186,7 +1348,7 @@
   }
 
   function renderBankTile(it) {
-    return `<button type="button" class="item-tile ${it.isLocked ? 'locked' : ''}" data-sell-id="${esc(it.itemId)}">
+    return `<button type="button" class="item-tile ${it.isLocked ? 'locked' : ''}" data-key="item:${esc(it.itemId)}" data-sell-id="${esc(it.itemId)}">
       <span class="icon-tile md">${imgTag(it.iconUrl)}</span>
       <div class="grow" style="min-width:0">
         <div class="bold" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(it.name)} ${it.isLocked ? '🔒' : ''}</div>
@@ -1216,7 +1378,7 @@
     }
     for (const p of cat?.purchases || []) {
       const locked = p.isLocked;
-      html += `<div class="card ${locked ? 'is-locked' : ''}">
+      html += `<div class="card ${locked ? 'is-locked' : ''}" data-key="shop:${esc(p.id)}">
         <div class="row-between">
           <div class="row grow">${imgTag(p.iconUrl)}<div class="grow">
             <div class="bold">${esc(p.name)} ${locked ? '🔒' : ''}</div>
@@ -1305,8 +1467,14 @@
       return;
     }
     let qty = maxQty > 0 ? 1 : 0;
-    const unitPrice = isSell ? target.unitSellPrice : (target.unitCosts?.[0]?.required || 0);
-    const currencyLabel = isSell ? (target.sellCurrencyName || 'GP') : (target.unitCosts?.[0]?.name || 'GP');
+    // A purchase can cost several things at once (e.g. bars and GP), so list every one of them.
+    const prices = isSell
+      ? [{ required: target.unitSellPrice, name: target.sellCurrencyName || 'GP' }]
+      : (target.unitCosts || []);
+    const priceText = (n) => prices.map((c) => `${fmt(n * c.required)} ${c.name}`).join(' + ');
+    const confirmLabel = (n) => [`${isSell ? T('賣出', 'Sell') : T('購買', 'Buy')}${single ? '' : ' ' + fmt(n)}`, priceText(n)].filter(Boolean).join(' · ');
+    // Upgrades (or anything only one more of can be bought) leave no quantity to choose.
+    const single = !isSell && maxQty <= 1;
 
     const increments = [10, 100, 1000, 10000].filter((n) => n <= maxQty);
 
@@ -1315,9 +1483,12 @@
         ${imgTag(target.iconUrl, 'game-icon lg')}
         <div>
           <div class="bold">${esc(target.name)}</div>
-          <div class="small muted">${isSell ? T('持有', 'Owned') : T('最多可買', 'Max affordable')}: ${fmt(maxQty)} · ${fmt(unitPrice)} ${esc(currencyLabel)}</div>
+          <div class="small muted">${esc([
+            single ? '' : `${isSell ? T('持有', 'Owned') : T('最多可買', 'Max affordable')}: ${fmt(maxQty)}`,
+            priceText(1),
+          ].filter(Boolean).join(' · '))}</div>
         </div>
-      </div>
+      </div>` + (single ? '' : `
       <div class="qty-row">
         <button type="button" class="qty-step-btn" id="q-minus">−</button>
         <input type="number" class="qty-input" id="q-val" min="0" max="${maxQty}" value="${qty}" />
@@ -1328,15 +1499,10 @@
         <button type="button" class="pill-btn sm" id="q-zero">${T('歸零', 'Clear')}</button>
         ${isSell && maxQty > 1 ? `<button type="button" class="pill-btn sm" id="q-keep1">${T('All but one', 'All but one')}</button>` : ''}
         <button type="button" class="pill-btn sm" id="q-all">${isSell ? 'All' : 'Max'}</button>
-      </div>`;
+      </div>`);
 
-    const renderFooter = () => {
-      const total = qty * unitPrice;
-      const label = isSell
-        ? `Sell ${fmt(qty)} · ${fmt(total)} ${currencyLabel}`
-        : `Buy ${fmt(qty)}${unitPrice > 0 ? ` · ${fmt(total)} ${currencyLabel}` : ''}`;
-      return `<button type="button" class="pill-btn primary full" id="q-confirm" ${qty <= 0 ? 'disabled' : ''}>${esc(label)}</button>`;
-    };
+    const renderFooter = () =>
+      `<button type="button" class="pill-btn primary full" id="q-confirm" ${qty <= 0 ? 'disabled' : ''}>${esc(confirmLabel(qty))}</button>`;
 
     const syncUi = () => {
       qty = Math.max(0, Math.min(maxQty, Math.floor(qty)));
@@ -1344,15 +1510,22 @@
       if (input) input.value = String(qty);
       const btn = document.getElementById('q-confirm');
       if (btn) {
-        const total = qty * unitPrice;
         btn.disabled = qty <= 0;
-        btn.textContent = isSell
-          ? `Sell ${fmt(qty)} · ${fmt(total)} ${currencyLabel}`
-          : `Buy ${fmt(qty)}${unitPrice > 0 ? ` · ${fmt(total)} ${currencyLabel}` : ''}`;
+        btn.textContent = confirmLabel(qty);
       }
     };
 
     openModal(isSell ? T('賣出物品', 'Sell Item') : T('購買物品', 'Buy Item'), renderBody(), renderFooter());
+
+    document.getElementById('q-confirm').addEventListener('click', async () => {
+      const typed = single ? qty : parseInt(document.getElementById('q-val').value, 10) || qty;
+      const clamped = Math.max(0, Math.min(maxQty, typed));
+      if (clamped <= 0) return;
+      closeModal();
+      if (isSell) await sendCommand({ action: 'sell_item', itemId: target.itemId, quantity: clamped });
+      else await sendCommand({ action: 'buy_shop', purchaseId: target.id, quantity: clamped });
+    });
+    if (single) return;
 
     const bindHold = (el, delta) => {
       let timer = 0;
@@ -1370,11 +1543,8 @@
       const btn = document.getElementById('q-confirm');
       if (btn) {
         const clamped = Math.max(0, Math.min(maxQty, qty));
-        const total = clamped * unitPrice;
         btn.disabled = clamped <= 0;
-        btn.textContent = isSell
-          ? `Sell ${fmt(clamped)} · ${fmt(total)} ${currencyLabel}`
-          : `Buy ${fmt(clamped)}${unitPrice > 0 ? ` · ${fmt(total)} ${currencyLabel}` : ''}`;
+        btn.textContent = confirmLabel(clamped);
       }
     });
     document.querySelectorAll('[data-q-add]').forEach((b) => b.addEventListener('click', () => {
@@ -1385,14 +1555,6 @@
     const k1 = document.getElementById('q-keep1');
     if (k1) k1.addEventListener('click', () => { qty = Math.max(0, maxQty - 1); syncUi(); });
     document.getElementById('q-all').addEventListener('click', () => { qty = maxQty; syncUi(); });
-
-    document.getElementById('q-confirm').addEventListener('click', async () => {
-      const clamped = Math.max(0, Math.min(maxQty, parseInt(document.getElementById('q-val').value, 10) || qty));
-      if (clamped <= 0) return;
-      closeModal();
-      if (isSell) await sendCommand({ action: 'sell_item', itemId: target.itemId, quantity: clamped });
-      else await sendCommand({ action: 'buy_shop', purchaseId: target.id, quantity: clamped });
-    });
   }
 
   // ---- TAB 5: 更多 (More - minimal + Discord background alerts) ----
@@ -1403,7 +1565,7 @@
     const dcStatusClass = !d.hasWebhook ? 'muted' : (d.enabled ? 'green' : 'amber');
     const dcStatusText = !d.hasWebhook ? T('未設定', 'Not set') : (d.enabled ? T('已啟用', 'Enabled') : T('已暫停', 'Paused'));
 
-    el.innerHTML = `
+    patchHtml(el, `
       <div class="card">
         <strong>${T('加入主畫面 App', 'Install Home Screen App')}</strong>
         <div class="small muted" style="margin:6px 0 10px">${T('產生專屬綁定票證後，透過 Safari「分享 → 加入主畫面」即可全螢幕開啟，不需重新掃 QR Code。', 'Generates a one-time install ticket so your Home Screen app pairs automatically.')}</div>
@@ -1439,9 +1601,9 @@
           <div class="tiny muted">v${esc(s?.serverVersion || '1.0.0')} · ${s?.allowControls ? T('已允許控制', 'Controls ON') : T('唯讀模式', 'View Only')} · ${isStandalone() ? 'PWA' : 'Browser'}</div>
         </div>
         <button type="button" class="pill-btn sm" id="reload-btn">${T('重新載入', 'Reload')}</button>
-      </div>`;
+      </div>`);
 
-    document.getElementById('pwa-install-btn').addEventListener('click', async () => {
+    on(document.getElementById('pwa-install-btn'), 'click', async () => {
       try {
         const res = await apiFetch('/api/auth/pwa-ticket', { method: 'POST', body: '{}' });
         if (res.ok && res.ticket) {
@@ -1459,7 +1621,7 @@
     });
     const dcQuick = document.getElementById('discord-quick-toggle');
     if (dcQuick) {
-      dcQuick.addEventListener('click', async () => {
+      on(dcQuick, 'click', async () => {
         await sendCommand({
           action: 'save_discord_settings',
           flag: !d.enabled,
@@ -1471,13 +1633,13 @@
       });
     }
     const dcCfg = document.getElementById('discord-config-btn');
-    if (dcCfg) dcCfg.addEventListener('click', openDiscordModal);
-    document.getElementById('sound-toggle').addEventListener('click', () => {
+    if (dcCfg) on(dcCfg, 'click', openDiscordModal);
+    on(document.getElementById('sound-toggle'), 'click', () => {
       state.soundEnabled = !state.soundEnabled;
       localStorage.setItem(STORAGE_SOUND, state.soundEnabled ? '1' : '0');
       renderMore();
     });
-    document.getElementById('reload-btn').addEventListener('click', () => location.reload());
+    on(document.getElementById('reload-btn'), 'click', () => location.reload());
   }
 
   function openDiscordModal() {
@@ -1546,12 +1708,12 @@
   }
 
   function wireCommonButtons(container) {
-    container.querySelectorAll('[data-action="stop"]').forEach((b) => b.addEventListener('click', () => sendCommand({ action: 'stop' })));
-    container.querySelectorAll('[data-action="eat-once"]').forEach((b) => b.addEventListener('click', () => sendCommand({ action: 'eat_once' })));
-    container.querySelectorAll('[data-action="open-food-modal"]').forEach((b) => b.addEventListener('click', openFoodModal));
-    container.querySelectorAll('[data-action="open-eat-mode"]').forEach((b) => b.addEventListener('click', openEatModeModal));
-    container.querySelectorAll('[data-cmd]').forEach((b) => b.addEventListener('click', () => sendCommand({ action: b.dataset.cmd })));
-    container.querySelectorAll('[data-goto]').forEach((b) => b.addEventListener('click', () => switchTab(b.dataset.goto)));
+    container.querySelectorAll('[data-action="stop"]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'stop' })));
+    container.querySelectorAll('[data-action="eat-once"]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'eat_once' })));
+    container.querySelectorAll('[data-action="open-food-menu"]').forEach((b) => on(b, 'click', () => openFoodMenu(b)));
+    container.querySelectorAll('[data-action="open-eat-menu"]').forEach((b) => on(b, 'click', () => openEatModeMenu(b)));
+    container.querySelectorAll('[data-cmd]').forEach((b) => on(b, 'click', () => sendCommand({ action: b.dataset.cmd })));
+    container.querySelectorAll('[data-goto]').forEach((b) => on(b, 'click', () => switchTab(b.dataset.goto)));
   }
 
   // ---- Boot & Polling ----
