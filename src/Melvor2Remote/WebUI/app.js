@@ -27,6 +27,10 @@
     soundEnabled: localStorage.getItem(STORAGE_SOUND) === '1',
 
     snapshot: null,
+    snapshotPolling: false,
+    tabFetchSeq: 0,
+    tabAppliedSeq: 0,
+    pendingSkill: null, // Recipe whose start/stop was tapped and not answered yet: { recId, stopping }
     skills: null,
     bank: null,
     shop: null,
@@ -247,16 +251,32 @@
     }, payload);
     try {
       const data = await postCommand(JSON.stringify(body));
+      if (data.snapshot) applySnapshot(data.snapshot, true);
       if (!data.ok) {
         showToast(data.error || T('操作失敗', 'Action failed'), true);
         return false;
       }
       if (!silentToast && data.message) showToast(data.message, false);
-      await refreshAll(true);
+      if (!data.snapshot) await refreshAll(true);
+      // The open tab's lists are not in the snapshot. Not awaited: the result is already on screen.
+      if (state.tab === 'skills' || state.tab === 'hub') fetchTabData(state.tab);
       return true;
     } catch (e) {
       if (e.message !== 'Unauthorized') showToast(T('連線中斷，請先確認操作是否已生效', 'Connection lost. Check whether the action took effect.'), true);
       return false;
+    }
+  }
+
+  // Shows the tap was received at once, then the real state as soon as the game answers.
+  async function sendSkillCommand(recId, payload) {
+    const pending = { recId, stopping: payload.action === 'stop' };
+    state.pendingSkill = pending;
+    renderCurrentTab(true);
+    try {
+      await sendCommand(payload);
+    } finally {
+      if (state.pendingSkill === pending) state.pendingSkill = null;
+      renderCurrentTab(true);
     }
   }
 
@@ -269,7 +289,7 @@
   async function postCommand(json) {
     for (let attempt = 1; ; attempt++) {
       try {
-        return await apiFetch('/api/command', { method: 'POST', body: json });
+        return await apiFetch(`/api/command?window=${state.gainsWindow}`, { method: 'POST', body: json });
       } catch (e) {
         if (e.message === 'Unauthorized' || attempt >= 3) throw e;
         await new Promise(r => setTimeout(r, 1000 * attempt));
@@ -465,14 +485,15 @@
   // ---- Data Fetching ----
   async function fetchTabData(tab) {
     if (!state.token) return;
+    const key = tab === 'skills' ? 'skills' : tab === 'hub' ? state.hubSub : '';
+    if (!key) return;
+    const seq = ++state.tabFetchSeq;
     try {
-      if (tab === 'skills') state.skills = await apiFetch('/api/skills');
-      else if (tab === 'hub') {
-        if (state.hubSub === 'bank') state.bank = await apiFetch('/api/bank');
-        else if (state.hubSub === 'shop') state.shop = await apiFetch('/api/shop');
-        else if (state.hubSub === 'quests') state.quests = await apiFetch('/api/quests');
-        else if (state.hubSub === 'completion') state.completion = await apiFetch('/api/completion');
-      }
+      const data = await apiFetch('/api/' + key);
+      // Never let a slow old answer replace a newer one.
+      if (seq < state.tabAppliedSeq) return;
+      state.tabAppliedSeq = seq;
+      state[key] = data;
       renderCurrentTab(false);
     } catch { }
   }
@@ -480,29 +501,43 @@
   async function refreshAll(forceRender = false) {
     if (!state.token) return;
     try {
-      const snap = await apiFetch(`/api/snapshot?window=${state.gainsWindow}`);
-      state.snapshot = snap;
-      if (snap.locale) state.locale = snap.locale;
-      state.gainsWindow = snap.gains?.windowMinutes || state.gainsWindow;
-
-      const key = (snap.alerts || []).map((a) => a.id).join(',');
-      if (state.soundEnabled && key && key !== state.lastAlertKey && snap.alerts.some((a) => a.severity === 'danger')) {
-        try { navigator.vibrate?.([120, 60, 120]); } catch { }
-      }
-      state.lastAlertKey = key;
-
-      updateHeader();
-      if (forceRender || !state.isScrolling) {
-        renderCurrentTab(forceRender);
-      } else {
-        // Lightweight live numeric patching during scroll so scrollTop never jumps!
-        patchLiveNumbers();
-      }
+      applySnapshot(await apiFetch(`/api/snapshot?window=${state.gainsWindow}`, { signal: AbortSignal.timeout?.(8000) }), forceRender);
     } catch (e) {
       if (e.message !== 'Unauthorized') {
         state.lastConnectedOk = false;
         updateHeader();
       }
+    }
+  }
+
+  // One poll at a time: on a slow link, polls used to pile up and take the connections a command needs.
+  async function pollSnapshot() {
+    if (!state.token || state.snapshotPolling) return;
+    state.snapshotPolling = true;
+    try { await refreshAll(false); } finally { state.snapshotPolling = false; }
+  }
+
+  function applySnapshot(snap, forceRender) {
+    // A poll sent before a command can arrive after the command's own snapshot and would undo it on screen.
+    // (A large step back is the PC clock being corrected, not an old answer.)
+    const age = (state.snapshot?.serverTimeMs || 0) - (snap.serverTimeMs || 0);
+    if (age > 0 && age < 30000) return;
+    state.snapshot = snap;
+    if (snap.locale) state.locale = snap.locale;
+    state.gainsWindow = snap.gains?.windowMinutes || state.gainsWindow;
+
+    const key = (snap.alerts || []).map((a) => a.id).join(',');
+    if (state.soundEnabled && key && key !== state.lastAlertKey && snap.alerts.some((a) => a.severity === 'danger')) {
+      try { navigator.vibrate?.([120, 60, 120]); } catch { }
+    }
+    state.lastAlertKey = key;
+
+    updateHeader();
+    if (forceRender || !state.isScrolling) {
+      renderCurrentTab(forceRender);
+    } else {
+      // Lightweight live numeric patching during scroll so scrollTop never jumps!
+      patchLiveNumbers();
     }
   }
 
@@ -782,7 +817,34 @@
   }
 
   // ---- TAB 2: 技能 (Skills) ----
+  // The recipe lists are large and fetched only every few seconds. What is running, its level and its
+  // counts come with every snapshot, so take them from there instead of waiting for the next list.
+  function syncSkillsWithSnapshot() {
+    if (!state.skills || !state.snapshot?.hasActiveCharacter) return;
+    const running = new Map((state.snapshot.activeActivities || [])
+      .filter((a) => a.kind === 'skill').map((a) => [a.entityId, a]));
+    for (const skill of state.skills.skills) {
+      const act = running.get(skill.id);
+      skill.isActive = !!act;
+      if (act) {
+        skill.level = act.level;
+        skill.progress = act.levelProgress;
+        skill.xpToNext = act.xpToNext;
+        skill.isAtLevelCap = act.isAtLevelCap;
+      }
+      for (const cat of skill.categories || []) {
+        for (const sub of cat.subcategories || []) {
+          for (const rec of sub.recipes || []) {
+            rec.isActive = !!act && act.targetId === rec.id;
+            if (rec.isActive && act.itemInfo) rec.itemInfo = act.itemInfo;
+          }
+        }
+      }
+    }
+  }
+
   function renderSkills(force) {
+    syncSkillsWithSnapshot();
     const el = document.getElementById('tab-skills');
     const data = state.skills;
     if (!data) { patchHtml(el, `<div class="card muted">${T('載入中...', 'Loading...')}</div>`); return; }
@@ -854,7 +916,8 @@
                   ${locked ? `<div class="lock-conditions">${esc(rec.unlockConditions.join(' · '))}</div>` : renderRecipeCountLines(rec.itemInfo)}
                 </div></div>
                 ${locked ? `<span class="lock-badge">🔒</span>`
-                  : rec.isActive ? `<button type="button" class="pill-btn sm danger" data-action="stop">${T('停止', 'Stop')}</button>`
+                  : state.pendingSkill?.recId === rec.id ? `<button type="button" class="pill-btn sm" disabled>${state.pendingSkill.stopping ? T('停止中…', 'Stopping…') : T('啟動中…', 'Starting…')}</button>`
+                  : rec.isActive ? `<button type="button" class="pill-btn sm danger" data-stop-rec="${esc(rec.id)}">${T('停止', 'Stop')}</button>`
                   : cant ? `<span class="tiny red">${esc(rec.blockedReason || T('材料不足', 'Short'))}</span>`
                   : `<button type="button" class="pill-btn sm primary" data-start-skill="${esc(skill.id)}" data-start-cat="${esc(cat.id)}" data-start-rec="${esc(rec.id)}">${T('開始', 'Start')}</button>`}
               </div>
@@ -884,7 +947,10 @@
       });
     });
     el.querySelectorAll('[data-start-rec]').forEach((b) => {
-      on(b, 'click', () => sendCommand({ action: 'start_skill', skillId: b.dataset.startSkill, categoryId: b.dataset.startCat, recipeId: b.dataset.startRec }));
+      on(b, 'click', () => sendSkillCommand(b.dataset.startRec, { action: 'start_skill', skillId: b.dataset.startSkill, categoryId: b.dataset.startCat, recipeId: b.dataset.startRec }));
+    });
+    el.querySelectorAll('[data-stop-rec]').forEach((b) => {
+      on(b, 'click', () => sendSkillCommand(b.dataset.stopRec, { action: 'stop' }));
     });
     el.querySelectorAll('[data-farm-cat]').forEach((b) => {
       on(b, 'click', () => {
@@ -1705,7 +1771,7 @@
       await refreshAll(true);
       fetchTabData(state.tab);
     }
-    setInterval(() => { if (state.token) refreshAll(false); }, 1000);
+    setInterval(pollSnapshot, 1000);
     setInterval(() => {
       if (state.token && !state.isScrolling && (state.tab === 'skills' || state.tab === 'hub'))
         fetchTabData(state.tab);
