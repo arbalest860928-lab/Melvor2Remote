@@ -832,13 +832,36 @@ html, body {
 .ing-chip strong { color: var(--text); font-weight: 700; }
 .ing-chip.short { color: var(--red); font-weight: 600; }
 .ing-chip.short strong { color: var(--red); }
-/* Recipe lines under an item name. A long material name wraps beside its icon, never through a number. */
-.recipe-info { display: flex; flex-direction: column; gap: 3px; margin-top: 3px; }
-.recipe-info .ing-line { gap: 3px 10px; margin-top: 0; }
-.recipe-info .ing-chip { max-width: 100%; align-items: flex-start; }
-.ing-text { min-width: 0; overflow-wrap: break-word; }
-.ing-times strong { color: var(--text); font-weight: 700; }
-.nowrap { white-space: nowrap; }
+/* Recipe card: the button is centred, as far from the text on its left as from the card's edge on its right
+   (18px padding + 1px border). Every button takes the same width, so the numbers line up from card to card. */
+.recipe-row { display: flex; align-items: center; gap: 19px; }
+.recipe-row > .pill-btn, .recipe-row > .action-space {
+  flex: 0 0 54px;
+  width: 54px;
+  padding-left: 0;
+  padding-right: 0;
+  text-align: center;
+}
+.recipe-row > .pill-btn.pending { font-size: 11px; }
+.recipe-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.recipe-info strong { color: var(--text); font-weight: 700; }
+.need-grid {
+  display: grid;
+  grid-template-columns: auto 16px minmax(0, 1fr);
+  gap: 4px 5px;
+}
+/* The number drops below the material only when both do not fit on one line. */
+.need-body { display: flex; flex-wrap: wrap; column-gap: 6px; overflow-wrap: break-word; min-width: 0; }
+.need-body > span:first-child { min-width: 0; }
+.need-right { margin-left: auto; text-align: right; word-break: keep-all; }
+.need-right.short { color: var(--red); font-weight: 600; }
 .blocked-note { flex: 0 0 auto; max-width: 72px; text-align: right; }
 
 /* ---- Bank search & items ---- */

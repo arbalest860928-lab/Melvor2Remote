@@ -20,6 +20,7 @@ using GamesByMalcs.Melvor2.Components.Shop;
 using GamesByMalcs.Melvor2.Components.SlayerTasks;
 using GamesByMalcs.Melvor2.Components.Toolbelt;
 using GamesByMalcs.Melvor2.Conditions;
+using GamesByMalcs.Melvor2.Core;
 using GamesByMalcs.Melvor2.Core.InventoryWalletTransactions;
 using GamesByMalcs.Melvor2.Data;
 using GamesByMalcs.Melvor2.Data.Currencies;
@@ -1484,9 +1485,9 @@ public sealed class MelvorGameBridge : IGameBridge
         return act switch
         {
             WoodcuttingActionComponent wc when wc.CuttingTree != null =>
-                new RecipeCountInfoDto { Owned = GetItemQty(wc.CuttingTree.Recipe.Product?.Item) },
+                WithShortNumbers(new RecipeCountInfoDto { Owned = GetItemQty(wc.CuttingTree.Recipe.Product?.Item) }),
             MiningActionComponent mn when mn.CurrentRock != null =>
-                new RecipeCountInfoDto { Owned = GetItemQty(mn.CurrentRock.Recipe.Product?.Item) },
+                WithShortNumbers(new RecipeCountInfoDto { Owned = GetItemQty(mn.CurrentRock.Recipe.Product?.Item) }),
             FishingActionComponent fi when fi.CurrentRecipe != null =>
                 BuildFishingItemInfo(fi.Entity, fi.CurrentRecipe, zh),
             HuntingActionComponent hu when hu.CurrentAnimal != null =>
@@ -1903,7 +1904,7 @@ public sealed class MelvorGameBridge : IGameBridge
                             CanStart = AreConditionsMet(t.Recipe.Requirements),
                             UnlockConditions = ExtractConditions(t.Recipe.Requirements),
                             IntervalSeconds = Math.Round(t.Stats.Interval.Value / 1000.0, 2),
-                            ItemInfo = new RecipeCountInfoDto { Owned = GetItemQty(t.Recipe.Product?.Item) }
+                            ItemInfo = WithShortNumbers(new RecipeCountInfoDto { Owned = GetItemQty(t.Recipe.Product?.Item) })
                         },
                         wc.CuttingTree?.Category?.Id);
                     return entry;
@@ -1924,7 +1925,7 @@ public sealed class MelvorGameBridge : IGameBridge
                             CanStart = AreConditionsMet(r.Recipe.Requirements),
                             UnlockConditions = ExtractConditions(r.Recipe.Requirements),
                             IntervalSeconds = Math.Round(r.Stats.Interval.Value / 1000.0, 2),
-                            ItemInfo = new RecipeCountInfoDto { Owned = GetItemQty(r.Recipe.Product?.Item) }
+                            ItemInfo = WithShortNumbers(new RecipeCountInfoDto { Owned = GetItemQty(r.Recipe.Product?.Item) })
                         },
                         mn.CurrentRock?.Category?.Id);
                     return entry;
@@ -2198,6 +2199,24 @@ public sealed class MelvorGameBridge : IGameBridge
             : entry.Categories.FirstOrDefault()?.Id ?? "";
     }
 
+    // Up to 999,999 is shown in full. A stack can hold 2,147,483,647 and gold far more, so longer numbers
+    // use the game's own formatter, which also follows the game language.
+    private const long ShortNumberFrom = 1_000_000;
+
+    private static string? ShortNumber(long? n) => n >= ShortNumberFrom ? NumberFormatter.Format(n.Value) : null;
+
+    private static RecipeCountInfoDto WithShortNumbers(RecipeCountInfoDto info)
+    {
+        info.OwnedText = ShortNumber(info.Owned);
+        info.CraftableItemsText = ShortNumber(info.CraftableItems);
+        foreach (var i in info.Ingredients)
+        {
+            i.RequiredText = ShortNumber(i.Required);
+            i.AvailableText = ShortNumber(i.Available);
+        }
+        return info;
+    }
+
     private RecipeCountInfoDto BuildRecipeCountInfo(
         Item? productItem,
         int outputQty,
@@ -2259,7 +2278,7 @@ public sealed class MelvorGameBridge : IGameBridge
 
         info.MissingGoldOnly = missingGold && !missingNonGold;
         info.CraftableTimes = info.MissingGoldOnly ? null : minTimes;
-        return info;
+        return WithShortNumbers(info);
     }
 
     private FarmingSummaryDto BuildFarmingSummary()
@@ -2730,7 +2749,7 @@ public sealed class MelvorGameBridge : IGameBridge
 
     private RecipeCountInfoDto BuildFishingItemInfo(GameEntity entity, ActiveFishingRecipe rec, bool zh)
     {
-        int owned = 0;
+        long owned = 0;
         if (rec.PriorityProduct != null)
         {
             owned = GetItemQty(rec.PriorityProduct);
@@ -2764,7 +2783,7 @@ public sealed class MelvorGameBridge : IGameBridge
                 info.EquippedSupplyCount = tbBait.Value.Quantity;
             }
         }
-        return info;
+        return WithShortNumbers(info);
     }
 
     private RecipeCountInfoDto BuildHuntingItemInfo(HuntingActionComponent hu, ActiveHuntingAnimal animal, bool zh)
@@ -2790,7 +2809,7 @@ public sealed class MelvorGameBridge : IGameBridge
                 info.EquippedSupplyCount = tbTrap.Value.Quantity;
             }
         }
-        return info;
+        return WithShortNumbers(info);
     }
 
     private static (string Name, int Quantity)? FindToolbeltSupply(ToolbeltComponent? tb, Func<ToolbeltCapability?, bool> predicate)

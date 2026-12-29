@@ -576,24 +576,27 @@
   }
 
   // ---- Helper HTML fragments ----
-  // Shown under the item name: what it takes and how many times it can be made, then how many are owned.
+  // Shown under the item name: one line per material, then how many are owned.
   // Materials show icon and name together, so they can be told apart with or without reading the language.
+  // On the right: how many items the materials make or, when they are not enough for one go, what is left of each.
+  // The *Text values come from the game's number formatter and are only sent for very long numbers.
   function renderRecipeCountLines(info) {
     if (!info) return '';
-    const cost = (info.ingredients || []).map((i) =>
-      `<span class="ing-chip ${i.insufficient ? 'short' : ''}">${imgTag(i.iconUrl, 'game-icon xs')}<span class="ing-text">${esc(i.name)} <strong>×${fmt(i.required)}</strong> <span class="nowrap">${T('剩', 'have')} ${fmt(i.available)}</span></span></span>`);
-    if (info.craftableTimes !== null && info.craftableTimes !== undefined && !info.missingGoldOnly) {
-      cost.push(`<span class="ing-times nowrap">${T('可做', 'Can make')} <strong>${fmt(info.craftableTimes)}</strong> ${T('次', 'x')}</span>`);
-    }
-    let html = cost.length > 0 ? `<div class="ing-line">${cost.join('')}</div>` : '';
-    if (info.equippedSupplyLabel) {
-      html += `<div class="small muted">${esc(info.equippedSupplyLabel)}: ${fmt(info.equippedSupplyCount)}</div>`;
-    }
-    const owned = [`${T('持有', 'Owned')} ${fmt(info.owned)}`];
-    if (info.outputQuantity > 1) {
-      owned.push(`${T('每次', 'Each')} ${fmt(info.outputQuantity)}`);
-    }
-    return `<div class="recipe-info">${html}<div class="small muted">${owned.join(' · ')}</div></div>`;
+    const ings = info.ingredients || [];
+    const short = ings.some((i) => i.insufficient);
+    const rows = ings.map((i, n) => {
+      let right = '';
+      if (short) {
+        right = `<span class="need-right ${i.insufficient ? 'short' : ''}">${T('剩', 'Left')} ${esc(i.availableText || fmt(i.available))}</span>`;
+      } else if (n === ings.length - 1 && info.craftableItems != null) {
+        right = `<span class="need-right">${T('可做', 'Can make')} <strong>${esc(info.craftableItemsText || fmt(info.craftableItems))}</strong></span>`;
+      }
+      return `<span class="need-label">${n === 0 ? T('需要', 'Needs') : ''}</span>${imgTag(i.iconUrl, 'game-icon xs')}
+        <span class="need-body"><span>${esc(i.name)} <strong>×${esc(i.requiredText || fmt(i.required))}</strong></span>${right}</span>`;
+    }).join('');
+    const supply = info.equippedSupplyLabel
+      ? `<div>${esc(info.equippedSupplyLabel)}: ${fmt(info.equippedSupplyCount)}</div>` : '';
+    return `<div class="recipe-info">${rows ? `<div class="need-grid">${rows}</div>` : ''}${supply}<div>${T('持有', 'Owned')} ${esc(info.ownedText || fmt(info.owned))}</div></div>`;
   }
 
   const SKULL_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M8 1a6 6 0 0 0-6 6c0 2.1 1 3.6 2.5 4.5V14a1 1 0 0 0 1 1h5a1 1 0 0 0 1-1v-2.5C13 10.6 14 9.1 14 7a6 6 0 0 0-6-6ZM5.5 6a1.6 1.6 0 1 1 0 3.2 1.6 1.6 0 0 1 0-3.2Zm5 0a1.6 1.6 0 1 1 0 3.2 1.6 1.6 0 0 1 0-3.2ZM8 9.5l1 1.8H7Z"/></svg>';
@@ -950,14 +953,15 @@
             const locked = rec.isLocked;
             const cant = locked || !rec.canStart;
             html += `<div class="card ${locked ? 'is-locked' : ''} ${rec.isActive ? 'is-active-border' : ''}" data-key="rec:${esc(rec.id)}">
-              <div class="row-between">
+              <div class="recipe-row">
                 <div class="row grow"><span class="icon-tile md">${imgTag(rec.iconUrl)}</span><div class="grow">
                   <div class="bold">${esc(rec.name)} ${locked ? '🔒' : ''}</div>
                   ${locked ? `<div class="lock-conditions">${esc(rec.unlockConditions.join(' · '))}</div>` : renderRecipeCountLines(rec.itemInfo)}
                 </div></div>
                 ${locked ? `<span class="lock-badge">🔒</span>`
-                  : state.pendingSkill?.recId === rec.id ? `<button type="button" class="pill-btn sm" disabled>${state.pendingSkill.stopping ? T('停止中…', 'Stopping…') : T('啟動中…', 'Starting…')}</button>`
+                  : state.pendingSkill?.recId === rec.id ? `<button type="button" class="pill-btn sm pending" disabled>${state.pendingSkill.stopping ? T('停止中…', 'Stopping…') : T('啟動中…', 'Starting…')}</button>`
                   : rec.isActive ? `<button type="button" class="pill-btn sm danger" data-stop-rec="${esc(rec.id)}">${T('停止', 'Stop')}</button>`
+                  : cant && rec.itemInfo?.ingredients?.some((i) => i.insufficient) ? '<span class="action-space"></span>'
                   : cant ? `<span class="tiny red blocked-note">${esc(rec.blockedReason || T('材料不足', 'Short'))}</span>`
                   : `<button type="button" class="pill-btn sm primary" data-start-skill="${esc(skill.id)}" data-start-cat="${esc(cat.id)}" data-start-rec="${esc(rec.id)}">${T('開始', 'Start')}</button>`}
               </div>
