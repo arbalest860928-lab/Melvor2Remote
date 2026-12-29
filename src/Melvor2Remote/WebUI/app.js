@@ -607,6 +607,105 @@
     return `<div class="recipe-info">${rows ? `<div class="need-grid">${rows}</div>` : ''}${supply}<div>${T('持有', 'Owned')} ${fmt(info.owned)}</div></div>`;
   }
 
+  // ---- Fishing: catch chances, priority fish and bait ----
+  // Rare finds go down to 0.006%, so small chances keep two digits instead of rounding to 0.
+  function fmtChance(chance) {
+    const pct = chance * 100;
+    if (pct <= 0) return '0%';
+    return (pct >= 1 ? Math.round(pct * 10) / 10 : Number(pct.toPrecision(2))) + '%';
+  }
+
+  function renderFishingSpot(rec) {
+    const spot = rec.fishing;
+    const rows = (label, items, cls = '') => items.map((i, n) =>
+      `<span class="need-label">${n === 0 ? label : ''}</span>${imgTag(i.iconUrl, 'game-icon xs')}
+        <span class="need-body ${cls}"><span>${esc(i.name)}</span><strong class="need-right">${fmtChance(i.chance)}</strong></span>`).join('');
+    return `<div class="recipe-info">
+      <div class="need-grid">${rows(T('漁獲', 'Fish'), spot.fish)}${rows(T('雜物', 'Junk'), spot.junk ? [spot.junk] : [])}${rows(T('特殊', 'Special'), spot.specials, 'special')}</div>
+      <div>${T('持有', 'Owned')} ${fmt(rec.itemInfo?.owned)}</div>
+    </div>`;
+  }
+
+  function renderPicker(attr, label, item, qty, locked) {
+    return `<button type="button" class="picker" ${attr} aria-haspopup="true">
+      <span class="picker-label">${label}</span>
+      ${item ? imgTag(item.iconUrl, 'game-icon sm') : ''}
+      <span class="picker-value ${item ? '' : 'muted'}">${item ? esc(item.name) : T('不指定', 'None')}</span>
+      ${qty == null ? '' : `<span class="picker-qty ${qty > 0 ? '' : 'red'}">×${fmt(qty)}</span>`}
+      ${locked ? '🔒' : CARET_ICON}
+    </button>`;
+  }
+
+  function renderPriorityPicker(rec) {
+    const spot = rec.fishing;
+    return renderPicker(`data-fish-priority="${esc(rec.id)}"`, T('優先', 'Priority'),
+      spot.fish.find((f) => f.id === spot.priorityItemId), null, !spot.priorityUnlocked);
+  }
+
+  function renderBaitPicker(bait) {
+    const item = bait.options.find((o) => o.id === bait.selectedItemId);
+    return renderPicker('data-fish-bait="1"', T('魚餌', 'Bait'), item, item?.quantity, false);
+  }
+
+  // Shows the choice at once. The list fetched after the command brings the new chances, or the old choice if it failed.
+  async function sendFishingChoice(payload, apply) {
+    closeDropdown();
+    apply();
+    renderSkills(true);
+    if (!await sendCommand(payload)) fetchTabData('skills');
+  }
+
+  function fishingOption(item, selected, note, right, disabled = false) {
+    return `<button type="button" class="dropdown-item ${selected ? 'is-selected' : ''}" data-pick="${esc(item?.id || '')}" ${disabled ? 'disabled' : ''}>
+      ${item ? imgTag(item.iconUrl) : ''}
+      <span class="grow"><span class="bold">${item ? esc(item.name) : T('不指定', 'None')}</span>${note ? `<span class="tiny muted dropdown-note">${esc(note)}</span>` : ''}</span>
+      ${right ? `<span class="eat-stats">${right}</span>` : ''}
+    </button>`;
+  }
+
+  function wireFishingOptions(onPick) {
+    document.querySelectorAll('#dropdown [data-pick]').forEach((b) => b.addEventListener('click', () => onPick(b.dataset.pick)));
+  }
+
+  function findFishingRecipe(id) {
+    for (const s of state.skills?.skills || [])
+      for (const c of s.categories || [])
+        for (const sub of c.subcategories || [])
+          for (const rec of sub.recipes || [])
+            if (rec.fishing && rec.id === id) return rec;
+    return null;
+  }
+
+  function openPriorityMenu(anchor) {
+    const recipeId = anchor.dataset.fishPriority;
+    const spot = findFishingRecipe(recipeId)?.fishing;
+    if (!spot) return;
+    if (!spot.priorityUnlocked) {
+      openDropdown(anchor, T('優先魚類尚未解鎖', 'Priority fish is locked'), `<div class="lock-conditions dropdown-empty">🔒 ${esc(spot.priorityConditions.join(' · '))}</div>`);
+      return;
+    }
+    openDropdown(anchor, T('優先魚類：每次多一次機會釣到它', 'Priority fish: one extra chance to catch it'),
+      fishingOption(null, !spot.priorityItemId) +
+      spot.fish.map((f) => fishingOption(f, f.id === spot.priorityItemId, '', fmtChance(f.chance))).join(''));
+    wireFishingOptions((itemId) => sendFishingChoice({ action: 'fishing_priority', recipeId, itemId }, () => {
+      const rec = findFishingRecipe(recipeId);
+      if (rec) rec.fishing.priorityItemId = itemId || null;
+    }));
+  }
+
+  function openBaitMenu(anchor) {
+    const fishing = () => state.skills?.skills.find((s) => s.bait);
+    const bait = fishing()?.bait;
+    if (!bait) return;
+    openDropdown(anchor, T('魚餌：所有釣點共用', 'Bait: used at every spot'),
+      fishingOption(null, !bait.selectedItemId) +
+      bait.options.map((o) => fishingOption(o, o.id === bait.selectedItemId, (o.effects || []).join(' · '), `×${fmt(o.quantity)}`, o.quantity < 1)).join(''));
+    wireFishingOptions((itemId) => sendFishingChoice({ action: 'fishing_bait', itemId }, () => {
+      const skill = fishing();
+      if (skill) skill.bait.selectedItemId = itemId || null;
+    }));
+  }
+
   const SKULL_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M8 1a6 6 0 0 0-6 6c0 2.1 1 3.6 2.5 4.5V14a1 1 0 0 0 1 1h5a1 1 0 0 0 1-1v-2.5C13 10.6 14 9.1 14 7a6 6 0 0 0-6-6ZM5.5 6a1.6 1.6 0 1 1 0 3.2 1.6 1.6 0 0 1 0-3.2Zm5 0a1.6 1.6 0 1 1 0 3.2 1.6 1.6 0 0 1 0-3.2ZM8 9.5l1 1.8H7Z"/></svg>';
   const FOOD_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M3 1.5v3.5a2 2 0 0 0 4 0V1.5M5 1.5v13M12.5 14.5v-13c-2 1-2.8 3.5-2.8 7h2.8"/></svg>';
 
@@ -1038,6 +1137,7 @@
         state.selectedSkillCatId = skill.activeCategoryId || cats[0]?.id || '';
       }
       const cat = cats.find((c) => c.id === state.selectedSkillCatId) || cats[0];
+      if (skill.bait) html += renderBaitPicker(skill.bait);
       if (cats.length > 1) {
         html += `<div class="h-tabs skill-cat-tabs">${cats.map((c) => `
           <button type="button" class="h-tab ${c.id === cat?.id ? 'is-active' : ''} ${c.isLocked ? 'is-locked' : ''}" data-cat-id="${esc(c.id)}">
@@ -1060,7 +1160,7 @@
               <div class="recipe-row">
                 <div class="row grow"><span class="icon-tile md">${imgTag(rec.iconUrl)}</span><div class="grow">
                   <div class="bold">${esc(rec.name)} ${locked ? '🔒' : ''}</div>
-                  ${locked ? `<div class="lock-conditions">${esc(rec.unlockConditions.join(' · '))}</div>` : renderRecipeCountLines(rec.itemInfo)}
+                  ${locked ? `<div class="lock-conditions">${esc(rec.unlockConditions.join(' · '))}</div>` : rec.fishing ? renderFishingSpot(rec) : renderRecipeCountLines(rec.itemInfo)}
                 </div></div>
                 ${locked ? `<span class="lock-badge">🔒</span>`
                   : state.pendingSkill?.recId === rec.id ? `<button type="button" class="pill-btn sm pending" disabled>${state.pendingSkill.stopping ? T('停止中…', 'Stopping…') : T('啟動中…', 'Starting…')}</button>`
@@ -1069,6 +1169,7 @@
                   : cant ? `<span class="tiny red blocked-note">${esc(rec.blockedReason || T('材料不足', 'Short'))}</span>`
                   : `<button type="button" class="pill-btn sm primary" data-start-skill="${esc(skill.id)}" data-start-cat="${esc(cat.id)}" data-start-rec="${esc(rec.id)}">${T('開始', 'Start')}</button>`}
               </div>
+              ${rec.fishing ? renderPriorityPicker(rec) : ''}
             </div>`;
           }
         }
@@ -1102,6 +1203,8 @@
     el.querySelectorAll('[data-stop-rec]').forEach((b) => {
       on(b, 'click', () => sendSkillCommand(b.dataset.stopRec, { action: 'stop' }));
     });
+    el.querySelectorAll('[data-fish-priority]').forEach((b) => on(b, 'click', () => openPriorityMenu(b)));
+    el.querySelectorAll('[data-fish-bait]').forEach((b) => on(b, 'click', () => openBaitMenu(b)));
     el.querySelectorAll('[data-farm-cat]').forEach((b) => {
       on(b, 'click', () => {
         state.selectedFarmCatId = b.dataset.farmCat;

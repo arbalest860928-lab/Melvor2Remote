@@ -18,6 +18,8 @@ public sealed class MockGameBridge : IGameBridge
     private string _selectedStance = "slash";
     private string _activeSkill = "smithing";
     private string _activeRecipe = "iron_platebody";
+    private string? _bait = "basic_bait";
+    private readonly Dictionary<string, string?> _priority = new() { ["sardine_shoal"] = "raw_sardine" };
     private int _playerHp = 260;
     private const int PlayerMaxHp = 400;
     private int _enemyHp = 185;
@@ -548,7 +550,7 @@ public sealed class MockGameBridge : IGameBridge
                     },
                     new SkillListEntryDto { Id = "mining", Name = "採礦", IconUrl = "/api/icon/ore_iron", Level = 41, LevelCap = 99, Progress = 0.62 },
                     new SkillListEntryDto { Id = "woodcutting", Name = "伐木", Level = 35, LevelCap = 99, Progress = 0.48 },
-                    new SkillListEntryDto { Id = "fishing", Name = "釣魚", Level = 29, LevelCap = 99, Progress = 0.22 },
+                    BuildFishing(),
                     new SkillListEntryDto { Id = "cooking", Name = "烹飪", Level = 31, LevelCap = 99, Progress = 0.74 },
                     new SkillListEntryDto { Id = "firemaking", Name = "生火", Level = 27, LevelCap = 99, Progress = 0.36 },
                     new SkillListEntryDto
@@ -613,6 +615,76 @@ public sealed class MockGameBridge : IGameBridge
                 }
             };
         }
+    }
+
+    private SkillListEntryDto BuildFishing()
+    {
+        // Numbers of the first location in the game data. Basic bait adds 3 points of fish chance.
+        double bait = _bait == "basic_bait" ? 0.03 : 0;
+        static ItemChanceDto Item(string id, string name, double chance) =>
+            new() { Id = id, Name = name, IconUrl = "/api/icon/item_" + id, Chance = chance };
+        SkillRecipeDto Spot(string id, string name, double fish, (string Id, string Name, double Share)[] catches, ItemChanceDto special, bool unlocked = true) => new()
+        {
+            Id = id,
+            CategoryId = "shallow",
+            Name = name,
+            IconUrl = "/api/icon/rec_" + id,
+            IsActive = _activeSkill == "fishing" && _activeRecipe == id,
+            CanStart = true,
+            ItemInfo = new RecipeCountInfoDto { Owned = 1240, EquippedSupplyLabel = "魚餌 (基礎魚餌)", EquippedSupplyCount = 86 },
+            Fishing = new FishingSpotDto
+            {
+                Fish = catches.Select(c => Item(c.Id, c.Name, (fish + bait) * c.Share)).ToList(),
+                Junk = Item("junk", "垃圾", 1 - fish - bait),
+                Specials = new() { special },
+                PriorityItemId = _priority.GetValueOrDefault(id),
+                PriorityUnlocked = unlocked,
+                PriorityConditions = unlocked ? new() : new() { "精通公會階級達到「熟練釣手」" }
+            }
+        };
+
+        return new SkillListEntryDto
+        {
+            Id = "fishing",
+            Name = "釣魚",
+            Level = 29,
+            LevelCap = 99,
+            Progress = 0.22,
+            IsActive = _activeSkill == "fishing",
+            ActiveCategoryId = "shallow",
+            Bait = new FishingBaitDto
+            {
+                SelectedItemId = _bait,
+                Options = new()
+                {
+                    new() { Id = "basic_bait", Name = "基礎魚餌", IconUrl = "/api/icon/item_basic_bait", Quantity = 86, Effects = new() { "+3% 釣到魚的機率" } },
+                    new() { Id = "glowfin_bait", Name = "螢光鰭魚餌", IconUrl = "/api/icon/item_glowfin_bait", Quantity = 12, Effects = new() { "+20% 特殊物品機率" } },
+                    new() { Id = "giant_bait", Name = "巨魚魚餌", IconUrl = "/api/icon/item_giant_bait", Quantity = 0, Effects = new() { "+8% 雙倍機率" } }
+                }
+            },
+            Categories = new()
+            {
+                new SkillCategoryDto
+                {
+                    Id = "shallow",
+                    Name = "淺灘海岸",
+                    Subcategories = new()
+                    {
+                        new SkillSubcategoryDto
+                        {
+                            Id = "default",
+                            Recipes = new()
+                            {
+                                Spot("shallow_pools", "淺水池", 0.8, [("raw_shrimp", "生蝦", 1)], Item("bait_box", "魚餌盒", 0.01), unlocked: false),
+                                Spot("sardine_shoal", "沙丁魚群", 0.8, [("raw_sardine", "生沙丁魚", 0.5), ("raw_shrimp", "生蝦", 0.5)], Item("pearl_clam", "珍珠蚌", 0.005)),
+                                Spot("lobster_reef", "龍蝦礁", 0.9, [("raw_sardine", "生沙丁魚", 4 / 9.0), ("raw_lobster", "生龍蝦", 5 / 9.0)], Item("lost_ring", "失落的釣魚戒指", 0.00006)),
+                                new SkillRecipeDto { Id = "locked_spot", CategoryId = "shallow", Name = "深水區", IsLocked = true, UnlockConditions = new() { "釣魚等級達到 40" } }
+                            }
+                        }
+                    }
+                }
+            }
+        };
     }
 
     public BankSnapshotDto GetBankSnapshot()
@@ -880,6 +952,12 @@ public sealed class MockGameBridge : IGameBridge
                     _activeSkill = req.SkillId ?? "smithing";
                     _activeRecipe = req.RecipeId ?? _activeRecipe;
                     return CommandResult.Success("已開始製作");
+                case "fishing_priority":
+                    _priority[req.RecipeId ?? ""] = string.IsNullOrEmpty(req.ItemId) ? null : req.ItemId;
+                    return CommandResult.Success("已更新優先魚類");
+                case "fishing_bait":
+                    _bait = string.IsNullOrEmpty(req.ItemId) ? null : req.ItemId;
+                    return CommandResult.Success("已更新魚餌");
                 case "sell_item":
                     if (req.ItemId == null || !_bank.TryGetValue(req.ItemId, out var entry))
                         return CommandResult.Fail("找不到物品");

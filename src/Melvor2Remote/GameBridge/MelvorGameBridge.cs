@@ -931,6 +931,8 @@ public sealed class MelvorGameBridge : IGameBridge
                     "select_stance" => CmdSelectStance(req.StanceId),
                     "start_fight" => CmdStartFight(req.AreaId, req.EnemyId, req.DungeonId),
                     "start_skill" => CmdStartSkill(req.SkillId, req.CategoryId, req.RecipeId),
+                    "fishing_priority" => CmdFishingPriority(req.RecipeId, req.ItemId),
+                    "fishing_bait" => CmdFishingBait(req.ItemId),
                     "equip_item" => CmdEquipItem(game, req.SlotId, req.ItemId),
                     "unequip_item" => CmdUnequipItem(game, req.ItemId),
                     "swap_loadout" => CmdSwapLoadout(req.LoadoutId),
@@ -1050,6 +1052,43 @@ public sealed class MelvorGameBridge : IGameBridge
 
         _combat.Areas.SelectEnemy(ca, enemy);
         return CommandResult.Success($"Fighting {enemy.DisplayName?.Text}.");
+    }
+
+    /// <summary>An empty item id clears the choice, like pressing the chosen button again in the game.</summary>
+    private CommandResult CmdFishingPriority(string? recipeId, string? itemId)
+    {
+        var entity = _skillEntities.OfType<FishingEntity>().FirstOrDefault();
+        var spot = entity?.Action.Recipes.Values.FirstOrDefault(r => r.Recipe.Id == recipeId);
+        if (entity == null || spot == null) return CommandResult.Fail("Fishing spot not found.");
+        if (!IsSkillUnlocked(entity) || !AreConditionsMet(spot.Recipe.DisplayRequirements) || !AreConditionsMet(spot.Recipe.Requirements))
+            return CommandResult.Fail("Fishing recipe is locked.");
+
+        Item? fish = null;
+        if (!string.IsNullOrEmpty(itemId))
+        {
+            fish = spot.Recipe.RandomProducts.Items.FirstOrDefault(p => p.Item.Id == itemId)?.Item;
+            if (fish == null) return CommandResult.Fail("This fish is not at this spot.");
+            if (!AreConditionsMet(spot.Location.PriorityRequirements)) return CommandResult.Fail("Priority fish is locked.");
+        }
+        spot.SetPriorityProduct(fish);
+        return CommandResult.Success(fish == null ? "Priority fish cleared." : $"Priority: {SafePlural(fish.DisplayName, 1)}.");
+    }
+
+    private CommandResult CmdFishingBait(string? itemId)
+    {
+        var entity = _skillEntities.OfType<FishingEntity>().FirstOrDefault();
+        if (entity == null) return CommandResult.Fail("Skill not found.");
+        if (!IsSkillUnlocked(entity)) return CommandResult.Fail("Skill is locked.");
+
+        Item? bait = null;
+        if (!string.IsNullOrEmpty(itemId))
+        {
+            bait = entity.BaitComponent.BaitItems.FirstOrDefault(i => i.Id == itemId);
+            if (bait == null) return CommandResult.Fail("Bait not found.");
+            if (GetItemQty(bait) < 1) return CommandResult.Fail("No bait of this type in the bank.");
+        }
+        entity.BaitComponent.SelectBait(bait);
+        return CommandResult.Success(bait == null ? "Bait cleared." : $"Bait: {SafePlural(bait.DisplayName, 1)}.");
     }
 
     private CommandResult CmdStartSkill(string? skillId, string? categoryId, string? recipeId)
@@ -1949,6 +1988,7 @@ public sealed class MelvorGameBridge : IGameBridge
 
                 case FishingActionComponent fi:
                     entry.IsActive = fi.IsStarted;
+                    if (skillUnlocked && entity is FishingEntity fishing) entry.Bait = BuildFishingBait(fishing.BaitComponent);
                     BuildSimpleSkillCategories(entry, fi.Recipes.Values,
                         r => (r.Location, r.Recipe.DisplayRequirements),
                         r => (r.Location.Id, r.Location.DisplayName?.Text ?? r.Location.LocalId, r.Subcategory?.Id ?? "default", r.Subcategory?.DisplayName?.Text ?? ""),
@@ -1962,7 +2002,8 @@ public sealed class MelvorGameBridge : IGameBridge
                             IsLocked = !AreConditionsMet(r.Recipe.Requirements),
                             CanStart = AreConditionsMet(r.Recipe.Requirements),
                             UnlockConditions = ExtractConditions(r.Recipe.Requirements),
-                            ItemInfo = BuildFishingItemInfo(entity, r, zh)
+                            ItemInfo = BuildFishingItemInfo(entity, r, zh),
+                            Fishing = BuildFishingSpot(r)
                         },
                         fi.CurrentRecipe?.Location.Id);
                     return entry;
@@ -2809,6 +2850,49 @@ public sealed class MelvorGameBridge : IGameBridge
 
     private List<string> GetSkillUnlockConditions(GameEntity entity) =>
         _skillNavOptions.TryGetValue(entity.Id, out var opt) ? ExtractConditions(opt.Requirements) : new List<string>();
+
+    private FishingBaitDto BuildFishingBait(FishingBaitComponent bait) => new()
+    {
+        SelectedItemId = bait.SelectedBait?.Id,
+        Options = bait.BaitItems.Select(i => new FishingBaitOptionDto
+        {
+            Id = i.Id,
+            Name = SafePlural(i.DisplayName, 1),
+            IconUrl = _icons.Register("item_" + i.Id, i.Icon),
+            Quantity = GetItemQty(i),
+            Effects = i.Capabilities.TryGet<FishingBaitCapability>(out var cap) ? ExtractModifierValues(cap?.Bonuses) : new()
+        }).ToList()
+    };
+
+    /// <summary>
+    /// Null while the spot is locked, because the game shows "???" for its fish until then.
+    /// The game lists each fish's share among the fish; times the fish chance it is comparable with junk and other spots.
+    /// </summary>
+    private FishingSpotDto? BuildFishingSpot(ActiveFishingRecipe spot)
+    {
+        if (!AreConditionsMet(spot.Recipe.Requirements)) return null;
+
+        ItemChanceDto Chance(Item item, double chance) => new()
+        {
+            Id = item.Id,
+            Name = SafePlural(item.DisplayName, 1),
+            IconUrl = _icons.Register("item_" + item.Id, item.Icon),
+            Chance = chance
+        };
+
+        var products = spot.Recipe.RandomProducts;
+        double fishChance = spot.Stats.FishChance.Value;
+        double junkChance = spot.Stats.JunkChance.Value;
+        return new FishingSpotDto
+        {
+            Fish = products.Items.Select(p => Chance(p.Item, fishChance * products.GetItemChance(p))).ToList(),
+            Junk = junkChance > 0 && spot.Recipe.JunkItem != null ? Chance(spot.Recipe.JunkItem, junkChance) : null,
+            Specials = spot.Stats.SpecialProductChances.Values.Select(n => Chance(n.Value.Item, n.Value.Chance)).ToList(),
+            PriorityItemId = spot.PriorityProduct?.Id,
+            PriorityUnlocked = AreConditionsMet(spot.Location.PriorityRequirements),
+            PriorityConditions = ExtractConditions(spot.Location.PriorityRequirements)
+        };
+    }
 
     private RecipeCountInfoDto BuildFishingItemInfo(GameEntity entity, ActiveFishingRecipe rec, bool zh)
     {

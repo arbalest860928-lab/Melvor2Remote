@@ -405,6 +405,43 @@ public sealed class SkillListEntryDto
     public List<string> UnlockConditions { get; set; } = new();
     public string ActiveCategoryId { get; set; } = "";
     public List<SkillCategoryDto> Categories { get; set; } = new();
+    /// <summary>Fishing only: one bait is used at every spot.</summary>
+    public FishingBaitDto? Bait { get; set; }
+}
+
+public sealed class FishingBaitDto
+{
+    public string? SelectedItemId { get; set; }
+    public List<FishingBaitOptionDto> Options { get; set; } = new();
+}
+
+public sealed class FishingBaitOptionDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public int Quantity { get; set; }
+    public List<string> Effects { get; set; } = new();
+}
+
+/// <summary>What one unlocked fishing spot can give. Chances are 0..1 per catch.</summary>
+public sealed class FishingSpotDto
+{
+    public List<ItemChanceDto> Fish { get; set; } = new();
+    public ItemChanceDto? Junk { get; set; }
+    /// <summary>Rolled separately, on top of the fish or junk.</summary>
+    public List<ItemChanceDto> Specials { get; set; } = new();
+    public string? PriorityItemId { get; set; }
+    public bool PriorityUnlocked { get; set; }
+    public List<string> PriorityConditions { get; set; } = new();
+}
+
+public sealed class ItemChanceDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public double Chance { get; set; }
 }
 
 public sealed class SkillCategoryDto
@@ -437,6 +474,7 @@ public sealed class SkillRecipeDto
     public string? BlockedReason { get; set; }
     public double IntervalSeconds { get; set; }
     public RecipeCountInfoDto ItemInfo { get; set; } = new();
+    public FishingSpotDto? Fishing { get; set; }
 }
 
 /// <summary>What the Overview shows for a skill that runs by itself, without being the active action.</summary>
