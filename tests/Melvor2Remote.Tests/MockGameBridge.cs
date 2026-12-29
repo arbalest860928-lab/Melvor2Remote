@@ -179,10 +179,33 @@ public sealed class MockGameBridge : IGameBridge
                 },
                 FarmingSummary = new FarmingSummaryDto
                 {
+                    IsVisible = true,
+                    Name = "農耕",
+                    IconUrl = "/api/icon/skill_farming",
+                    Level = 24,
+                    NextCropName = "馬鈴薯",
+                    NextCropIconUrl = "/api/icon/crop_potato",
+                    NextCropSeconds = 754,
+                    NextCropProgress = 0.62,
                     TotalPlots = 4,
                     ReadyCount = _farmStates.Values.Count(s => s == "ready"),
                     GrowingCount = _farmStates.Values.Count(s => s == "growing"),
                     EmptyCount = _farmStates.Values.Count(s => s == "empty")
+                },
+                RanchingSummary = new RanchingSummaryDto
+                {
+                    IsVisible = true,
+                    Name = "畜牧",
+                    IconUrl = "/api/icon/skill_ranching",
+                    Level = 12,
+                    EnclosureCount = 2,
+                    AnimalCount = 12,
+                    Happiness = 0.92,
+                    NextProductSeconds = 2045,
+                    FeedSeconds = 190800,
+                    RequiresAttention = true,
+                    AnimalsWantingPets = 3,
+                    Issues = new() { new EnclosureIssueDto { Name = "雞舍", Kind = "repair", Value = 0.72 } }
                 },
                 Gains = new GainsSnapshotDto
                 {

@@ -737,7 +737,7 @@
           </div>
           <div class="small muted" style="margin-top:2px">${esc(a.detail)}</div>
         </div>`).join('');
-    } else {
+    } else if (!s.ranchingSummary?.requiresAttention && !s.ranchingSummary?.isFeedShort) {
       html += `<div class="overview-status">${T('目前無待處理事項。', 'No issues detected.')}</div>`;
     }
 
@@ -798,11 +798,11 @@
       }
     }
 
+    html += renderPassiveSkills(s.farmingSummary, s.ranchingSummary);
+
     const g = s.gains || { windowMinutes: 60, effectiveMinutes: 0, items: [] };
     let bankSub = `${s.bankSummary.usedSlots} / ${s.bankSummary.maxSlots} ${T('倉庫空間', 'bank slots')}`;
-    if (s.farmingSummary.readyCount > 0) {
-      bankSub += ` · <span class="green">${s.farmingSummary.readyCount} ${T('可收成', 'ready')}</span>`;
-    } else if (g.items && g.items.length > 0) {
+    if (g.items && g.items.length > 0) {
       bankSub += ` · ${T(`近期獲得 ${g.items.length} 項物品`, `${g.items.length} items gained lately`)}`;
     }
     html += `<div class="card">
@@ -834,6 +834,89 @@
     });
     const winBtn = document.getElementById('gains-win-btn');
     if (winBtn) on(winBtn, 'click', openGainsWindowModal);
+  }
+
+  // Farming and Ranching run by themselves next to the active action, so they share one card.
+  function renderPassiveSkills(farm, ranch) {
+    const rows = [];
+    if (farm?.isVisible) rows.push(renderPassiveRow('farm', farm, T(`${fmt(farm.totalPlots)} 塊農地`, `${fmt(farm.totalPlots)} plots`), farmingStatus(farm)));
+    if (ranch?.isVisible) rows.push(renderPassiveRow('ranch', ranch, T(`${fmt(ranch.animalCount)} 隻動物`, `${fmt(ranch.animalCount)} animals`), ranchingStatus(ranch)));
+    return rows.length ? `<div class="card passive-card" data-key="passive-skills">${rows.join('')}</div>` : '';
+  }
+
+  function renderPassiveRow(key, skill, size, status) {
+    const chip = skill.isLocked ? ['', `🔒 ${T('未解鎖', 'Locked')}`] : status.chip;
+    return `<div class="passive-row" data-key="passive:${key}">
+      <div class="row" style="gap:12px">
+        <span class="icon-tile md">${imgTag(skill.iconUrl)}</span>
+        <div class="grow">
+          <div class="passive-name">${esc(skill.name)}</div>
+          <div class="small muted">${skill.isLocked ? esc(skill.unlockConditions.join(' · ')) : `${T('等級', 'Level')} ${skill.level} · ${size}`}</div>
+        </div>
+        <span class="passive-chip ${chip[0]}">${chip[1]}</span>
+      </div>
+      ${skill.isLocked ? '' : status.body}
+    </div>`;
+  }
+
+  const passiveStats = (stats) => `<div class="passive-stats">${stats.map(([label, value, cls]) =>
+    `<div><div class="passive-value ${cls || ''}">${value}</div><div class="tiny muted">${label}</div></div>`).join('')}</div>`;
+  const passiveNotes = (notes) => notes.map(([cls, text]) => `<div class="passive-note ${cls}">${text}</div>`).join('');
+  // Feed can last for weeks, where hours alone are hard to read.
+  const fmtLongTime = (sec) => (sec >= 172800 ? `${fmt(Math.floor(sec / 86400))}d ${Math.floor((sec % 86400) / 3600)}h` : fmtTime(sec));
+  const pct = (v) => `${Math.floor((v || 0) * 100 + 1e-6)}%`;
+
+  function farmingStatus(f) {
+    const chip = f.readyCount > 0 ? ['green', T('可收成', 'Ready')]
+      : f.emptyCount > 0 ? ['gold', T('有空地', 'Empty plots')]
+      : f.growingCount > 0 ? ['', T('生長中', 'Growing')]
+      : f.bonusCount > 0 ? ['green', T('加成中', 'Giving bonus')]
+      : ['', T('尚無農地', 'No plots')];
+    if (f.totalPlots === 0) return { chip, body: '' };
+    const stats = [
+      [T('可收成', 'Ready'), fmt(f.readyCount), f.readyCount > 0 ? 'green' : ''],
+      [T('生長中', 'Growing'), fmt(f.growingCount)],
+      [T('空地', 'Empty'), fmt(f.emptyCount), f.emptyCount > 0 ? 'gold' : ''],
+    ];
+    if (f.bonusCount > 0) stats.push([T('加成中', 'Bonus'), fmt(f.bonusCount)]);
+    const next = !f.nextCropName ? '' : `<div class="passive-next">
+      <div class="row-between small">
+        <span class="row grow">${imgTag(f.nextCropIconUrl, 'game-icon sm')}<span class="grow passive-crop">${esc(f.nextCropName)}</span></span>
+        <span>${T(`${fmtTime(f.nextCropSeconds)} 後成熟`, `ready in ${fmtTime(f.nextCropSeconds)}`)}</span>
+      </div>
+      <div class="prog-track thin"><div class="prog-fill green" style="width:${Math.round(f.nextCropProgress * 100)}%"></div></div>
+    </div>`;
+    const notes = f.waterableCount > 0 ? [['', T(`${f.waterableCount} 塊農地可以澆水`, `${f.waterableCount} plots can be watered`)]] : [];
+    return { chip, body: passiveStats(stats) + next + passiveNotes(notes) };
+  }
+
+  function ranchingStatus(r) {
+    if (r.animalCount === 0) {
+      return { chip: ['', r.enclosureCount > 0 ? T('尚無動物', 'No animals') : T('尚無圍欄', 'No enclosure')], body: '' };
+    }
+    const notes = [];
+    if (r.isFeedShort) notes.push(['red', T('飼料不夠下一餐', 'Not enough feed for the next meal')]);
+    // Enclosures wear down together, so name the worst one and count the rest instead of listing them all.
+    for (const kind of ['hungry', 'repair', 'unhappy']) {
+      const found = r.issues.filter((i) => i.kind === kind).sort((x, y) => x.value - y.value);
+      if (!found.length) continue;
+      const name = esc(found[0].name), value = pct(found[0].value), n = found.length;
+      const zh = n > 1 ? `${name}等 ${n} 處` : name, en = n > 1 ? `${name} and ${n - 1} more` : name;
+      const low = n > 1 ? '最低 ' : '', lowEn = n > 1 ? 'lowest ' : '';
+      notes.push(kind === 'repair' ? ['gold', T(`${zh}需要修理，維護度${low || ' '}${value}`, `Needs repair: ${en}, ${lowEn}${value}`)]
+        : kind === 'hungry' ? ['red', T(`${zh}的動物餓了，飽足度${low || ' '}${value}`, `Hungry animals: ${en}, ${lowEn}${value} fed`)]
+        : ['gold', T(`${zh}的動物心情偏低，${low}${value}`, `Unhappy animals: ${en}, ${lowEn}${value}`)]);
+    }
+    if (r.animalsWantingPets > 0) notes.push(['gold', T(`${fmt(r.animalsWantingPets)} 隻動物想被撫摸`, `${fmt(r.animalsWantingPets)} animals want to be petted`)]);
+    const chip = notes.length || r.requiresAttention ? [r.isFeedShort ? 'red' : 'gold', T('需要照料', 'Needs care')] : ['green', T('狀況良好', 'All good')];
+    return {
+      chip,
+      body: passiveStats([
+        [T('心情', 'Happiness'), pct(r.happiness), r.happiness <= 0.75 ? 'gold' : ''],
+        [T('下次產出', 'Next produce'), fmtTime(r.nextProductSeconds)],
+        [T('飼料可撐', 'Feed lasts'), r.feedSeconds == null ? T('不需飼料', 'Not needed') : fmtLongTime(r.feedSeconds), r.isFeedShort ? 'red' : ''],
+      ]) + passiveNotes(notes),
+    };
   }
 
   function openGainsWindowModal() {

@@ -34,6 +34,7 @@ using GamesByMalcs.Melvor2.Entities.Combat;
 using GamesByMalcs.Melvor2.Entities.CompletionLog;
 using GamesByMalcs.Melvor2.Entities.Cooking;
 using GamesByMalcs.Melvor2.Entities.Farming;
+using GamesByMalcs.Melvor2.Entities.Ranching;
 using GamesByMalcs.Melvor2.Entities.Firemaking;
 using GamesByMalcs.Melvor2.Entities.Fishing;
 using GamesByMalcs.Melvor2.Entities.Herblore;
@@ -76,6 +77,7 @@ public sealed class MelvorGameBridge : IGameBridge
     private BankEntity? _bank;
     private CombatEntity? _combat;
     private FarmingEntity? _farming;
+    private RanchingEntity? _ranching;
     private ShopEntity? _shop;
     private QuestsEntity? _quests;
     private CompletionLogEntity? _completion;
@@ -179,6 +181,7 @@ public sealed class MelvorGameBridge : IGameBridge
         _bank = null;
         _combat = null;
         _farming = null;
+        _ranching = null;
         _shop = null;
         _quests = null;
         _completion = null;
@@ -215,6 +218,7 @@ public sealed class MelvorGameBridge : IGameBridge
                     case BankEntity b: _bank = b; break;
                     case CombatEntity c: _combat = c; break;
                     case FarmingEntity f: _farming = f; break;
+                    case RanchingEntity r: _ranching = r; break;
                     case ShopEntity s: _shop = s; break;
                     case QuestsEntity q: _quests = q; break;
                     case CompletionLogEntity cl: _completion = cl; break;
@@ -437,6 +441,7 @@ public sealed class MelvorGameBridge : IGameBridge
                 ServerTimeMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
                 BankSummary = BuildBankSummary(),
                 FarmingSummary = BuildFarmingSummary(),
+                RanchingSummary = BuildRanchingSummary(),
                 Gains = _gains.BuildSnapshot(gainsWindowMinutes),
                 Discord = DiscordAlertNotifier.BuildSettingsDto(_config.Snapshot())
             };
@@ -2262,18 +2267,94 @@ public sealed class MelvorGameBridge : IGameBridge
         return info;
     }
 
+    private void FillPassiveSkill(PassiveSkillSummaryDto s, GameEntity entity, ExperienceComponent xp)
+    {
+        s.IsVisible = IsSkillDisplayed(entity);
+        s.Name = entity.DisplayName?.Text ?? entity.LocalId;
+        s.IconUrl = _icons.Register("entity_" + entity.Id, entity.Icon);
+        s.Level = xp.Level;
+        s.IsLocked = !IsSkillUnlocked(entity);
+        if (s.IsLocked) s.UnlockConditions = GetSkillUnlockConditions(entity);
+    }
+
+    private static double TicksToSeconds(int ticks) => Math.Max(0, Math.Round(ticks * GamesByMalcs.Melvor2.Core.Constants.TickInterval / 1000.0));
+
     private FarmingSummaryDto BuildFarmingSummary()
     {
         var s = new FarmingSummaryDto();
         if (_farming == null) return s;
+        FillPassiveSkill(s, _farming, _farming.Experience);
+        ActiveFarmingPlot? next = null;
         foreach (var p in _farming.Passive.ActivePlots.Values)
         {
             if (!p.IsPurchased) continue;
             s.TotalPlots++;
+            if (p.CanWater) s.WaterableCount++;
             if (p.CanHarvest) s.ReadyCount++;
-            else if (p.PlantedRecipe != null) s.GrowingCount++;
-            else s.EmptyCount++;
+            else if (p.PlantedRecipe == null) s.EmptyCount++;
+            // Growing crops may give part of their bonus too, but only a finished one can no longer take water.
+            else if (!p.State.CanWater) s.BonusCount++;
+            else
+            {
+                s.GrowingCount++;
+                if (p.State.Timer != null && (next == null || p.State.Timer.TicksLeft < next.State.Timer!.TicksLeft)) next = p;
+            }
         }
+        if (next is { PlantedRecipe: { } crop, State.Timer: { } timer })
+        {
+            s.NextCropName = crop.DisplayName?.Text;
+            s.NextCropIconUrl = _icons.Register("rec_" + crop.Recipe.Id, crop.Icon);
+            s.NextCropSeconds = TicksToSeconds(timer.TicksLeft);
+            s.NextCropProgress = Math.Clamp(timer.Progress, 0, 1);
+        }
+        return s;
+    }
+
+    private RanchingSummaryDto BuildRanchingSummary()
+    {
+        // The game marks an enclosure for attention at or below this value.
+        const double AttentionLevel = 0.75;
+
+        var s = new RanchingSummaryDto();
+        if (_ranching == null) return s;
+        FillPassiveSkill(s, _ranching, _ranching.Experience);
+        var ranch = _ranching.Passive;
+        s.RequiresAttention = ranch.RequiresAttention;
+        s.AnimalsWantingPets = ranch.GetAnimalsRequiringPets();
+
+        double happiness = 0;
+        var feed = new Dictionary<Item, long>();
+        foreach (var land in ranch.ActiveLand.Values)
+        {
+            if (!land.IsPurchased || land.ActiveEnclosure is not { } enclosure) continue;
+            s.EnclosureCount++;
+            if (enclosure.ActiveAnimals.Count == 0) continue;
+            foreach (var animal in enclosure.ActiveAnimals)
+            {
+                s.AnimalCount++;
+                happiness += animal.Happiness;
+                foreach (var food in animal.Recipe.Eats)
+                    feed[food.Item] = feed.GetValueOrDefault(food.Item) + food.Quantity;
+            }
+
+            string name = enclosure.CurrentEnclosure.DisplayName?.Text ?? "";
+            bool worn = enclosure.Maintenance <= AttentionLevel, hungry = enclosure.AvgHunger <= AttentionLevel;
+            if (worn) s.Issues.Add(new EnclosureIssueDto { Name = name, Kind = "repair", Value = enclosure.Maintenance });
+            if (hungry) s.Issues.Add(new EnclosureIssueDto { Name = name, Kind = "hungry", Value = enclosure.AvgHunger });
+            // Low happiness follows from the two above; name it only when it has another cause.
+            if (!worn && !hungry && (enclosure.AvgHappiness <= AttentionLevel || enclosure.AvgSatisfaction <= AttentionLevel))
+                s.Issues.Add(new EnclosureIssueDto { Name = name, Kind = "unhappy", Value = Math.Min(enclosure.AvgHappiness, enclosure.AvgSatisfaction) });
+        }
+        if (s.AnimalCount == 0) return s;
+
+        s.Happiness = Math.Clamp(happiness / s.AnimalCount, 0, 1);
+        s.NextProductSeconds = TicksToSeconds(ranch.ProductTimer.TicksLeft);
+        var supply = FeedSupply.Compute(
+            feed.Select(f => ((long)GetItemQty(f.Key), f.Value)),
+            TicksToSeconds(ranch.FoodConsumptionTimer.TicksLeft),
+            ranch.FoodConsumptionTimer.WaitTime / 1000.0);
+        s.FeedSeconds = supply?.Seconds;
+        s.IsFeedShort = supply?.NextMealShort ?? false;
         return s;
     }
 

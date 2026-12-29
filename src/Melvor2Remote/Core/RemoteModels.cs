@@ -105,6 +105,7 @@ public sealed class RemoteSnapshot
     public CombatSnapshotDto? Combat { get; set; }
     public BankSummaryDto BankSummary { get; set; } = new();
     public FarmingSummaryDto FarmingSummary { get; set; } = new();
+    public RanchingSummaryDto RanchingSummary { get; set; } = new();
     public GainsSnapshotDto Gains { get; set; } = new();
     public DiscordSettingsDto Discord { get; set; } = new();
 }
@@ -438,12 +439,49 @@ public sealed class SkillRecipeDto
     public RecipeCountInfoDto ItemInfo { get; set; } = new();
 }
 
-public sealed class FarmingSummaryDto
+/// <summary>What the Overview shows for a skill that runs by itself, without being the active action.</summary>
+public abstract class PassiveSkillSummaryDto
+{
+    public bool IsVisible { get; set; } // False while the game itself does not list the skill yet.
+    public string Name { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public int Level { get; set; }
+    public bool IsLocked { get; set; }
+    public List<string> UnlockConditions { get; set; } = new();
+}
+
+public sealed class FarmingSummaryDto : PassiveSkillSummaryDto
 {
     public int TotalPlots { get; set; }
     public int ReadyCount { get; set; }
     public int GrowingCount { get; set; }
+    public int BonusCount { get; set; } // Fully grown and giving a bonus instead of a harvest.
     public int EmptyCount { get; set; }
+    public int WaterableCount { get; set; }
+    public string? NextCropName { get; set; } // The growing crop that is ready first.
+    public string? NextCropIconUrl { get; set; }
+    public double NextCropSeconds { get; set; }
+    public double NextCropProgress { get; set; }
+}
+
+public sealed class RanchingSummaryDto : PassiveSkillSummaryDto
+{
+    public int EnclosureCount { get; set; }
+    public int AnimalCount { get; set; }
+    public double Happiness { get; set; } // 0..1, average of all animals. Scales what they produce.
+    public double NextProductSeconds { get; set; }
+    public double? FeedSeconds { get; set; } // Null when no animal needs feed.
+    public bool IsFeedShort { get; set; } // The next meal cannot be served in full.
+    public bool RequiresAttention { get; set; } // The game's own marker.
+    public int AnimalsWantingPets { get; set; }
+    public List<EnclosureIssueDto> Issues { get; set; } = new();
+}
+
+public sealed class EnclosureIssueDto
+{
+    public string Name { get; set; } = "";
+    public string Kind { get; set; } = ""; // repair | hungry | unhappy
+    public double Value { get; set; } // 0..1
 }
 
 public sealed class FarmingDetailDto
