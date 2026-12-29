@@ -92,7 +92,7 @@ public sealed class ModLoaderEntry : IMod
         using var process = Process.GetCurrentProcess();
         double sinceLaunch = (DateTime.Now - process.StartTime).TotalSeconds;
         log(FormattableString.Invariant(
-            $"Melvor2Remote v1.0.0 ready (loader {Loader.Version}), {sinceLaunch:0.0} s after the game was launched; set up in {Stopwatch.GetElapsedTime(began).TotalMilliseconds:0} ms in the background."));
+            $"Melvor2Remote v{ModVersion.Current} ready (loader {Loader.Version}), {sinceLaunch:0.0} s after the game was launched; set up in {Stopwatch.GetElapsedTime(began).TotalMilliseconds:0} ms in the background."));
         return new Services(bridge, server, panel);
     }
 }

@@ -99,7 +99,7 @@ public sealed class RemoteSnapshot
     public string Locale { get; set; } = "en";
     public string CharacterName { get; set; } = "";
     public bool AllowControls { get; set; }
-    public string ServerVersion { get; set; } = "1.0.0";
+    public string ServerVersion { get; set; } = ModVersion.Current;
     public long ServerTimeMs { get; set; }
     public List<AlertDto> Alerts { get; set; } = new();
     public List<ActiveActivityDto> ActiveActivities { get; set; } = new();

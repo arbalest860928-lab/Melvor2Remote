@@ -1973,7 +1973,7 @@
       <div class="card row-between">
         <div>
           <strong>${T('介面資訊', 'Connection')}</strong>
-          <div class="tiny muted">v${esc(s?.serverVersion || '1.0.0')} · ${s?.allowControls ? T('已允許控制', 'Controls ON') : T('唯讀模式', 'View Only')} · ${isStandalone() ? 'PWA' : 'Browser'}</div>
+          <div class="tiny muted">v${esc(s?.serverVersion || '')} · ${s?.allowControls ? T('已允許控制', 'Controls ON') : T('唯讀模式', 'View Only')} · ${isStandalone() ? 'PWA' : 'Browser'}</div>
         </div>
         <button type="button" class="pill-btn sm" id="reload-btn">${T('重新載入', 'Reload')}</button>
       </div>`);
