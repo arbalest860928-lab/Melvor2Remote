@@ -1859,6 +1859,8 @@ public sealed class MelvorGameBridge : IGameBridge
             Level = xp?.Level ?? 1,
             LevelCap = xp?.LevelCap ?? 120,
             Progress = ComputeLevelProgress(xp),
+            XpToNext = ComputeXpToNext(xp),
+            IsAtLevelCap = xp?.IsAtLevelCap ?? false,
             IsFarming = true,
             IsLocked = !unlocked,
             UnlockConditions = unlocked ? new() : GetSkillUnlockConditions(entity)
