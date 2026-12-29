@@ -609,31 +609,43 @@ public sealed class MelvorGameBridge : IGameBridge
     /// </summary>
     private string? RegisterShopIcon(ShopComponent shop, ShopPurchase purchase)
     {
-        if (HasArtwork(purchase.Icon)) return _icons.Register("shop_" + purchase.Id, purchase.Icon);
+        if (IconCache.HasArtwork(purchase.Icon)) return _icons.Register("shop_" + purchase.Id, purchase.Icon);
 
         foreach (var provided in purchase.Provides.Items)
-            if (HasArtwork(provided.Item?.Icon)) return _icons.Register("item_" + provided.Item!.Id, provided.Item.Icon);
+            if (IconCache.HasArtwork(provided.Item?.Icon)) return _icons.Register("item_" + provided.Item!.Id, provided.Item.Icon);
 
         foreach (var (part, tool) in ToolParts)
         {
             if (!purchase.Id.EndsWith(part, StringComparison.Ordinal)) continue;
             string toolId = purchase.Id[..^part.Length] + tool;
             var finished = shop.Purchases.FirstOrDefault(x => x.Id == toolId);
-            if (HasArtwork(finished?.Icon)) return _icons.Register("shop_" + toolId, finished!.Icon);
+            if (IconCache.HasArtwork(finished?.Icon)) return _icons.Register("shop_" + toolId, finished!.Icon);
         }
 
         var sub = purchase.Subcategory;
-        if (HasArtwork(sub?.Icon)) return _icons.Register("shopsub_" + sub!.Id, sub.Icon);
+        if (IconCache.HasArtwork(sub?.Icon)) return _icons.Register("shopsub_" + sub!.Id, sub.Icon);
         var cat = purchase.Category;
-        if (HasArtwork(cat?.Icon)) return _icons.Register("shopcat_" + cat!.Id, cat.Icon);
-        return _icons.Register("shop_" + purchase.Id, purchase.Icon);
+        if (IconCache.HasArtwork(cat?.Icon)) return _icons.Register("shopcat_" + cat!.Id, cat.Icon);
+        return null;
     }
 
     // Id endings of tool parts, with the ending of the finished tool that has artwork.
     private static readonly (string Part, string Tool)[] ToolParts = [("Head", ""), ("Reel", "FishingRod")];
 
-    private static bool HasArtwork(Texture2D? icon) =>
-        icon != null && !icon.ResourcePath.EndsWith("/missing_artwork.png", StringComparison.Ordinal);
+    /// <summary>
+    /// The game draws no icon for fishing spots. Its own spot list reveals the catch once the spot is unlocked, so
+    /// show it only then and the location before that. The most valuable catch differs between all spots of a location.
+    /// </summary>
+    private Texture2D?[] FishingSpotStandIns(ActiveFishingRecipe spot, GameEntity entity)
+    {
+        if (!AreConditionsMet(spot.Recipe.Requirements))
+            return [spot.Location?.Icon, entity.Icon];
+
+        var bestCatch = spot.Recipe.RandomProducts?.Items.MaxBy(p => p.Item?.SellsFor?.Quantity ?? 0)?.Item;
+        return [spot.PriorityProduct?.Icon, bestCatch?.Icon, spot.Location?.Icon, entity.Icon];
+    }
+
+    private string? RegisterEnemyIcon(Enemy enemy) => _icons.Register("enemy_" + enemy.Id, enemy.Sprite, _combat?.Icon);
 
     public QuestsSnapshotDto GetQuestsSnapshot()
     {
@@ -818,7 +830,7 @@ public sealed class MelvorGameBridge : IGameBridge
                     {
                         Id = ap.Pet.Id,
                         Name = unlocked ? (ap.Pet.DisplayName?.Text ?? ap.Pet.LocalId) : "?",
-                        IconUrl = unlocked ? _icons.Register("pet_" + ap.Pet.Id, ap.Pet.Icon) : null,
+                        IconUrl = unlocked ? _icons.Register("pet_" + ap.Pet.Id, ap.Pet.Icon, (ap.Pet.Trigger as ChancePerExperienceTrigger)?.Component.Entity.Icon) : null,
                         IsComplete = unlocked,
                         IsUnknown = !unlocked,
                         ValueText = unlocked ? (zh ? "已獲得" : "Unlocked") : "?",
@@ -1441,7 +1453,7 @@ public sealed class MelvorGameBridge : IGameBridge
                     EntityName = _combat.DisplayName?.Text ?? "Combat",
                     TargetId = enemy?.Id ?? "",
                     TargetName = enemy?.DisplayName?.Text ?? "",
-                    IconUrl = enemy != null ? _icons.Register("enemy_" + enemy.Id, enemy.Sprite) : null,
+                    IconUrl = enemy != null ? RegisterEnemyIcon(enemy) : null,
                     Progress = 0
                 });
                 continue;
@@ -1459,7 +1471,6 @@ public sealed class MelvorGameBridge : IGameBridge
             double remSec = Math.Max(0, waitSec * (1.0 - progress));
             var desc = act.CurrentDescription;
             RecipeCountInfoDto? itemInfo = BuildActiveSkillItemInfo(act);
-            var (primaryIcon, fallbackIcon) = ResolveActiveSkillIcons(act, desc, entity);
 
             list.Add(new ActiveActivityDto
             {
@@ -1468,7 +1479,7 @@ public sealed class MelvorGameBridge : IGameBridge
                 EntityName = entity.DisplayName?.Text ?? entity.LocalId,
                 TargetId = desc?.Id ?? "",
                 TargetName = desc?.DisplayName?.Text ?? "",
-                IconUrl = _icons.Register("act_" + entity.Id + "_" + (desc?.Id ?? ""), primaryIcon, fallbackIcon),
+                IconUrl = _icons.Register("act_" + entity.Id + "_" + (desc?.Id ?? ""), desc?.Icon, ActiveSkillStandIns(act, entity)),
                 Level = level,
                 LevelCap = levelCap,
                 LevelProgress = levelProgress,
@@ -1598,7 +1609,7 @@ public sealed class MelvorGameBridge : IGameBridge
             AreaName = _combat.Areas.CurrentArea?.DisplayName?.Text ?? "",
             EnemyId = enemyData?.Id ?? "",
             EnemyName = spawning ? (zh ? "等待下一隻..." : "Waiting for next...") : (enemyData?.DisplayName?.Text ?? ""),
-            EnemyIconUrl = (!spawning && enemyData != null) ? _icons.Register("enemy_" + enemyData.Id, enemyData.Sprite) : null,
+            EnemyIconUrl = (!spawning && enemyData != null) ? RegisterEnemyIcon(enemyData) : null,
             EnemyHp = enemyHp,
             EnemyMaxHp = Math.Max(1, enemyMaxHp),
             EnemyMaxHit = enemyMaxHit,
@@ -1726,7 +1737,7 @@ public sealed class MelvorGameBridge : IGameBridge
             {
                 Id = ap.Data.Id,
                 Name = ap.DisplayName?.Text ?? ap.Data.LocalId,
-                IconUrl = _icons.Register("prayer_" + ap.Data.Id, ap.Icon),
+                IconUrl = _icons.Register("prayer_" + ap.Data.Id, ap.Icon, _combat.Prayer.Entity.Icon),
                 IsActive = _combat.Prayer.IsPrayerActive(ap.Data),
                 IsLocked = !unlocked,
                 UnlockConditions = unlocked ? new() : ExtractConditions(ap.UnlockRequirements),
@@ -1742,7 +1753,7 @@ public sealed class MelvorGameBridge : IGameBridge
             {
                 Id = sp.Data.Id,
                 Name = sp.Data.DisplayName?.Text ?? sp.Data.LocalId,
-                IconUrl = _icons.Register("spell_" + sp.Data.Id, sp.Data.Icon),
+                IconUrl = _icons.Register("spell_" + sp.Data.Id, sp.Data.Icon, sp.Data.Element?.Icon),
                 IsActive = sp.IsSelected,
                 IsLocked = !sp.IsAvailable,
                 UnlockConditions = sp.IsAvailable ? new() : new List<string> { zh ? "條件尚未滿足" : "Requirements not met" }
@@ -1757,7 +1768,7 @@ public sealed class MelvorGameBridge : IGameBridge
             {
                 Id = im.Data.Id,
                 Name = im.Data.DisplayName?.Text ?? im.Data.LocalId,
-                IconUrl = _icons.Register("imb_" + im.Data.Id, im.Data.Icon),
+                IconUrl = _icons.Register("imb_" + im.Data.Id, im.Data.Icon, im.Data.Element?.Icon),
                 IsActive = im.IsSelected,
                 IsLocked = !im.IsAvailable,
                 UnlockConditions = im.IsAvailable ? new() : new List<string> { zh ? "條件尚未滿足" : "Requirements not met" },
@@ -1787,7 +1798,7 @@ public sealed class MelvorGameBridge : IGameBridge
                     AutoSlayerEnabled = sm.AutoSlayerEnabled,
                     TaskEnemyId = task?.Id,
                     TaskEnemyName = task?.DisplayName?.Text,
-                    TaskEnemyIconUrl = task != null ? _icons.Register("enemy_" + task.Id, task.Sprite) : null,
+                    TaskEnemyIconUrl = task != null ? RegisterEnemyIcon(task) : null,
                     TaskAreaId = task != null ? sm.GetCurrentTaskArea(task)?.Id : null,
                     KillsRemaining = Math.Max(0, sm.TaskLength - sm.TaskProgress),
                     TaskLength = sm.TaskLength,
@@ -1834,7 +1845,7 @@ public sealed class MelvorGameBridge : IGameBridge
                         {
                             Id = en.Id,
                             Name = en.DisplayName?.Text ?? en.LocalId,
-                            IconUrl = _icons.Register("enemy_" + en.Id, en.Sprite),
+                            IconUrl = RegisterEnemyIcon(en),
                             CombatLevel = en.CombatLevel,
                             MaxHp = en.BaseMaxHitpoints,
                             IsFighting = fighting && _combat.Areas.CurrentArea?.Area == ca && _combat.Areas.SelectedEnemy == en,
@@ -1904,7 +1915,7 @@ public sealed class MelvorGameBridge : IGameBridge
                             Id = t.Recipe.Id,
                             CategoryId = t.Category?.Id ?? "trees",
                             Name = t.Recipe.DisplayName?.Text ?? t.Recipe.LocalId,
-                            IconUrl = _icons.Register("rec_" + t.Recipe.Id, t.Recipe.Icon),
+                            IconUrl = _icons.Register("rec_" + t.Recipe.Id, t.Recipe.Icon, entity.Icon),
                             IsActive = wc.IsStarted && wc.CuttingTree == t,
                             IsLocked = !AreConditionsMet(t.Recipe.Requirements),
                             CanStart = AreConditionsMet(t.Recipe.Requirements),
@@ -1925,7 +1936,7 @@ public sealed class MelvorGameBridge : IGameBridge
                             Id = r.Recipe.Id,
                             CategoryId = r.Category?.Id ?? "rocks",
                             Name = r.Recipe.DisplayName?.Text ?? r.Recipe.LocalId,
-                            IconUrl = _icons.Register("rec_" + r.Recipe.Id, r.Recipe.Icon),
+                            IconUrl = _icons.Register("rec_" + r.Recipe.Id, r.Recipe.Icon, entity.Icon),
                             IsActive = mn.IsStarted && mn.CurrentRock == r,
                             IsLocked = !AreConditionsMet(r.Recipe.Requirements),
                             CanStart = AreConditionsMet(r.Recipe.Requirements),
@@ -1946,7 +1957,7 @@ public sealed class MelvorGameBridge : IGameBridge
                             Id = r.Recipe.Id,
                             CategoryId = r.Location.Id,
                             Name = r.Recipe.DisplayName?.Text ?? r.Recipe.LocalId,
-                            IconUrl = _icons.Register("rec_" + r.Recipe.Id, r.Recipe.Icon, r.PriorityProduct?.Icon ?? r.Recipe.RandomProducts?.Items.FirstOrDefault()?.Item?.Icon ?? entity.Icon),
+                            IconUrl = _icons.Register("rec_" + r.Recipe.Id, r.Recipe.Icon, FishingSpotStandIns(r, entity)),
                             IsActive = fi.IsStarted && fi.CurrentRecipe == r,
                             IsLocked = !AreConditionsMet(r.Recipe.Requirements),
                             CanStart = AreConditionsMet(r.Recipe.Requirements),
@@ -2011,7 +2022,7 @@ public sealed class MelvorGameBridge : IGameBridge
                                 Id = r.Recipe.Id,
                                 CategoryId = r.Recipe.Category?.Id ?? "thieving",
                                 Name = r.Recipe.DisplayName?.Text ?? r.Recipe.LocalId,
-                                IconUrl = _icons.Register("rec_" + r.Recipe.Id, r.Recipe.Icon),
+                                IconUrl = _icons.Register("rec_" + r.Recipe.Id, r.Recipe.Icon, entity.Icon),
                                 IsActive = th.IsStarted && th.CurrentRecipe == r,
                                 IsLocked = !ok,
                                 CanStart = ok,
@@ -2031,7 +2042,7 @@ public sealed class MelvorGameBridge : IGameBridge
                             Id = c.Course.Id,
                             CategoryId = c.Course.Location?.Id ?? "agility",
                             Name = c.Course.DisplayName?.Text ?? c.Course.LocalId,
-                            IconUrl = _icons.Register("rec_" + c.Course.Id, c.Course.Icon),
+                            IconUrl = _icons.Register("rec_" + c.Course.Id, c.Course.Icon, entity.Icon),
                             IsActive = ag.IsStarted && ag.CurrentCourse == c,
                             IsLocked = !AreConditionsMet(c.Course.Requirements),
                             CanStart = AreConditionsMet(c.Course.Requirements),
@@ -2053,7 +2064,7 @@ public sealed class MelvorGameBridge : IGameBridge
                                 Id = c.Constellation.Id,
                                 CategoryId = c.Constellation.Category?.Id ?? "astrology",
                                 Name = c.Constellation.DisplayName?.Text ?? c.Constellation.LocalId,
-                                IconUrl = _icons.Register("rec_" + c.Constellation.Id, c.Constellation.Icon),
+                                IconUrl = _icons.Register("rec_" + c.Constellation.Id, c.Constellation.Icon, entity.Icon),
                                 IsActive = ast.IsStarted && ast.StudiedConstellation == c,
                                 IsLocked = !ok,
                                 CanStart = ok,
@@ -2076,7 +2087,7 @@ public sealed class MelvorGameBridge : IGameBridge
                                 Id = a.Animal.Id,
                                 CategoryId = a.Animal.Location?.Id ?? "hunting",
                                 Name = a.Animal.DisplayName?.Text ?? a.Animal.LocalId,
-                                IconUrl = _icons.Register("rec_" + a.Animal.Id, a.Animal.Icon),
+                                IconUrl = _icons.Register("rec_" + a.Animal.Id, a.Animal.Icon, a.Animal.Location?.Icon, entity.Icon),
                                 IsActive = hu.IsStarted && hu.CurrentAnimal == a,
                                 IsLocked = !ok,
                                 CanStart = ok,
@@ -2145,7 +2156,7 @@ public sealed class MelvorGameBridge : IGameBridge
                     Id = recId,
                     CategoryId = catDto.Id,
                     Name = (rec.Recipe as IDescribedObject)?.DisplayName?.Text ?? recId,
-                    IconUrl = _icons.Register("rec_" + recId, (rec.Recipe as IDescribedObject)?.Icon),
+                    IconUrl = _icons.Register("rec_" + recId, (rec.Recipe as IDescribedObject)?.Icon, getProductItem(rec)?.Icon, cat.Data.Icon),
                     IsActive = ReferenceEquals(rec, activeRecipe),
                     IsLocked = !recUnlocked,
                     CanStart = recUnlocked && hasMaterials,
@@ -2761,29 +2772,17 @@ public sealed class MelvorGameBridge : IGameBridge
         return Math.Max(0L, (long)Math.Ceiling(next - xp.Xp));
     }
 
-    private static (Texture2D? Primary, Texture2D? Fallback) ResolveActiveSkillIcons(ActionComponent act, IDescribedObject? desc, GameEntity entity)
+    private Texture2D?[] ActiveSkillStandIns(ActionComponent act, GameEntity entity) => act switch
     {
-        return act switch
-        {
-            FishingActionComponent fi when fi.CurrentRecipe != null => (
-                desc?.Icon ?? fi.CurrentRecipe.PriorityProduct?.Icon ?? fi.CurrentRecipe.Recipe.RandomProducts?.Items.FirstOrDefault()?.Item?.Icon ?? fi.CurrentRecipe.Location?.Icon ?? entity.Icon,
-                fi.CurrentRecipe.PriorityProduct?.Icon ?? fi.CurrentRecipe.Recipe.RandomProducts?.Items.FirstOrDefault()?.Item?.Icon ?? entity.Icon
-            ),
-            WoodcuttingActionComponent wc when wc.CuttingTree != null => (
-                desc?.Icon ?? wc.CuttingTree.Recipe.Product?.Item?.Icon ?? entity.Icon,
-                wc.CuttingTree.Recipe.Product?.Item?.Icon ?? entity.Icon
-            ),
-            MiningActionComponent mn when mn.CurrentRock != null => (
-                desc?.Icon ?? mn.CurrentRock.Recipe.Product?.Item?.Icon ?? entity.Icon,
-                mn.CurrentRock.Recipe.Product?.Item?.Icon ?? entity.Icon
-            ),
-            HuntingActionComponent hu when hu.CurrentAnimal != null => (
-                desc?.Icon ?? hu.CurrentAnimal.Animal.Icon ?? entity.Icon,
-                entity.Icon
-            ),
-            _ => (desc?.Icon ?? entity.Icon, entity.Icon)
-        };
-    }
+        FishingActionComponent { CurrentRecipe: { } spot } => FishingSpotStandIns(spot, entity),
+        WoodcuttingActionComponent { CuttingTree: { } tree } => [tree.Recipe.Product?.Item?.Icon, entity.Icon],
+        MiningActionComponent { CurrentRock: { } rock } => [rock.Recipe.Product?.Item?.Icon, entity.Icon],
+        HuntingActionComponent { CurrentAnimal: { } animal } => [animal.Animal.Icon, animal.Animal.Location?.Icon, entity.Icon],
+        ArtisanActionComponent { CreatingRecipe: { } made } => [made.Recipe.Products.FirstOrDefault()?.Item?.Icon, entity.Icon],
+        CookingActionComponent { CreatingRecipe: { } dish } => [dish.Recipe.Products.FirstOrDefault()?.Item?.Icon, entity.Icon],
+        HerbloreActionComponent { CreatingRecipe: { } potion } => [potion.Recipe.Products.FirstOrDefault()?.Item?.Icon, entity.Icon],
+        _ => [entity.Icon]
+    };
 
     private static bool HasActiveSkillAction(GameEntity entity) =>
         entity.Components.Values.Any(c => c is ActionComponent && c is not CombatActionComponent);
