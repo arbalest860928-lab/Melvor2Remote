@@ -189,7 +189,7 @@ public sealed class AutoEatController
         _lastDelta = 0;
     }
 
-    public void Tick(Game game, CombatEntity combat, AutoEatMode mode, int customPercent, int enemyMaxHit, double enemyCritChance, double enemyCritMultiplier, int foodHealAmount, string locale, bool isFighting)
+    public void Tick(Game game, CombatEntity combat, AutoEatMode mode, int customPercent, int enemyMaxHit, double enemyCritChance, double enemyCritMultiplier, int foodHealAmount, bool isFighting)
     {
         if (!ReferenceEquals(_boundGame, game))
         {
@@ -227,7 +227,7 @@ public sealed class AutoEatController
             currentVanilla,
             food.Stats.AutoEatLimit.Value,
             food.Stats.AutoEatEfficiency.Value,
-            locale);
+            locale: "en"); // Only the summary text is localized, and it is not used here.
 
         // Lower (or adjust) the in-game threshold modifier to 0 while fighting in Optimal/Custom
         // so the game's built-in 25% auto-eat never fires before our target line (we keep a 5% floor safety).

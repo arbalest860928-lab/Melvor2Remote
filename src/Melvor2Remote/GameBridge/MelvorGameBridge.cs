@@ -20,6 +20,7 @@ using GamesByMalcs.Melvor2.Components.Shop;
 using GamesByMalcs.Melvor2.Components.SlayerTasks;
 using GamesByMalcs.Melvor2.Components.Toolbelt;
 using GamesByMalcs.Melvor2.Conditions;
+using GamesByMalcs.Melvor2.Core.InventoryWalletTransactions;
 using GamesByMalcs.Melvor2.Data;
 using GamesByMalcs.Melvor2.Data.Currencies;
 using GamesByMalcs.Melvor2.Data.Items;
@@ -84,6 +85,9 @@ public sealed class MelvorGameBridge : IGameBridge
 
     private Dictionary<string, List<ItemClassification>>? _itemClassIndex;
     private string _cachedIndexLocale = "";
+    private int _mainThreadId;
+    private (int Hp, int MaxHit, double CritChance, double CritMult) _lastOfflineCheck = (-1, 0, 0, 0);
+    private string _lastAutoEatError = "";
     private ulong _lastAutoEatTickMs;
     private ulong _lastDiscordCheckMs;
     private int _lastKnownEnemyMaxHit;
@@ -109,6 +113,7 @@ public sealed class MelvorGameBridge : IGameBridge
 
     public void OnMainThreadFrame()
     {
+        _mainThreadId = System.Environment.CurrentManagedThreadId;
         _dispatcher.Drain();
 
         if (_isComputingOffline()) return;
@@ -168,6 +173,7 @@ public sealed class MelvorGameBridge : IGameBridge
         if (_combat != null)
         {
             try { _combat.Player.Health.Damaged -= OnPlayerDamaged; } catch { }
+            try { _combat.Action.Ticked -= OnCombatTicked; } catch { }
         }
 
         _bank = null;
@@ -232,7 +238,10 @@ public sealed class MelvorGameBridge : IGameBridge
             if (_bank != null)
                 _bank.Inventory.ItemQuantityChanged += OnBankItemQuantityChanged;
             if (_combat != null)
+            {
                 _combat.Player.Health.Damaged += OnPlayerDamaged;
+                _combat.Action.Ticked += OnCombatTicked;
+            }
         }
         catch (Exception ex)
         {
@@ -242,7 +251,27 @@ public sealed class MelvorGameBridge : IGameBridge
 
     private void OnPlayerDamaged(object? sender, HealthDamagedEventArgs e)
     {
-        if (_isComputingOffline() || _boundGame == null) return;
+        // Must also run while the game catches up on offline time (PC sleep, requested offline hours).
+        // The vanilla threshold is still lowered to 5% then, so skipping here would leave the player unfed.
+        // Raised synchronously by whichever thread is ticking the game, so touching game state is safe.
+        if (_boundGame == null) return;
+        TickAutoEat(_boundGame);
+    }
+
+    /// <summary>
+    /// Offline catch-up ticks the game on a background thread while frames do nothing. This replaces the 10 Hz
+    /// frame check there, so a stronger enemy is accounted for before its first hit.
+    /// </summary>
+    private void OnCombatTicked(object? sender, ActionTickedEventArgs e)
+    {
+        if (System.Environment.CurrentManagedThreadId == _mainThreadId) return;
+        if (_boundGame == null || _combat == null) return;
+
+        // Hours of ticks are replayed at once: do the full evaluation only when an input changed.
+        ReadEnemyDamageProfile(_combat, out int maxHit, out double critChance, out double critMult);
+        var current = (_combat.Player.Health.Current, maxHit, critChance, critMult);
+        if (current == _lastOfflineCheck) return;
+        _lastOfflineCheck = current;
         TickAutoEat(_boundGame);
     }
 
@@ -296,11 +325,13 @@ public sealed class MelvorGameBridge : IGameBridge
                 critChance,
                 critMult,
                 foodHeal,
-                GetLocale(),
                 fighting);
         }
         catch (Exception ex)
         {
+            // May repeat every tick during offline catch-up: log each distinct error once.
+            if (ex.Message == _lastAutoEatError) return;
+            _lastAutoEatError = ex.Message;
             _log($"AutoEat tick skipped: {ex.Message}");
         }
     }
@@ -1292,14 +1323,27 @@ public sealed class MelvorGameBridge : IGameBridge
             return CommandResult.Fail("Shop item is locked.");
 
         int capped = _shop.Shop.CapPurchaseQuantity(purchase, quantity);
-        if (capped <= 0) return CommandResult.Fail("Cannot afford or limit reached.");
-        _shop.Shop.ProcessPurchase(purchase, capped);
-
+        if (capped <= 0) return CommandResult.Fail("Purchase limit reached.");
         bool zh = IsChinese(GetLocale());
+        // CapPurchaseQuantity only applies the buy limit; affordability and bank space are decided here.
+        var outcome = _shop.Shop.ProcessPurchase(purchase, capped);
+        if (outcome != InventoryWalletTransactionResult.Success)
+            return CommandResult.Fail(DescribePurchaseFailure(outcome, zh));
+
         string name = purchase.DisplayName?.Text ?? purchase.LocalId;
         string msg = zh ? $"已購買 {capped:N0} {name}" : $"Bought {capped:N0} {name}";
         return CommandResult.Success(msg);
     }
+
+    private static string DescribePurchaseFailure(InventoryWalletTransactionResult outcome, bool zh) => outcome switch
+    {
+        InventoryWalletTransactionResult.CantAffordItems => zh ? "材料不足，未購買" : "Not enough materials.",
+        InventoryWalletTransactionResult.CantAffordCurrencies => zh ? "貨幣不足，未購買" : "Not enough currency.",
+        InventoryWalletTransactionResult.NotEnoughInventorySpace => zh ? "倉庫空間不足，未購買" : "Not enough bank space.",
+        InventoryWalletTransactionResult.NotEnoughCurrencySpace => zh ? "貨幣已達持有上限，未購買" : "Currency limit reached.",
+        InventoryWalletTransactionResult.RequirementsNotMet => zh ? "尚未達成購買條件" : "Requirements not met.",
+        _ => zh ? "購買失敗" : "Purchase failed."
+    };
 
     private CommandResult CmdQuestAccept(string? questId)
     {
