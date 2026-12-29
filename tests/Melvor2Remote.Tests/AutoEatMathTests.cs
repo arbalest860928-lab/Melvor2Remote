@@ -6,6 +6,24 @@ namespace Melvor2Remote.Tests;
 
 public class AutoEatMathTests
 {
+    [Theory]
+    [InlineData(null, "default")] // new install, no settings file
+    [InlineData("{}", "default")]
+    [InlineData("{\"autoEatMode\":null}", "default")]
+    [InlineData("{\"autoEatMode\":\"unknown\"}", "default")]
+    [InlineData("{\"autoEatMode\":\"optimal\"}", "optimal")] // explicit choices survive an update
+    [InlineData("{\"autoEatMode\":\"custom\"}", "custom")]
+    public void EatMode_FollowsGameUnlessChosen(string? savedJson, string expected)
+    {
+        string dir = Directory.CreateTempSubdirectory("melvor2remote_eat_").FullName;
+        try
+        {
+            if (savedJson != null) File.WriteAllText(Path.Combine(dir, "remote-config.json"), savedJson);
+            Assert.Equal(expected, new RemoteConfig(dir).Snapshot().AutoEatMode);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
     [Fact]
     public void Optimal_Example400HpHit48Food60Curr40_EatsExactlyOneTo100()
     {

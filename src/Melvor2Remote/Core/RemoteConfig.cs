@@ -62,6 +62,8 @@ public sealed class RemoteConfig
                     }
                     if (loaded.Port is <= 0 or > 65535) loaded.Port = 17842;
                     loaded.CustomAutoEatPercent = Math.Clamp(loaded.CustomAutoEatPercent, 5, 95);
+                    // Anything but an explicit choice of the mod's own modes means the game's own eating rules.
+                    if (loaded.AutoEatMode is not ("optimal" or "custom")) loaded.AutoEatMode = "default";
                     loaded.GainsWindowMinutes = Math.Clamp(loaded.GainsWindowMinutes, 1, 1440);
                     loaded.DiscordWebhookUrl ??= "";
                     return loaded;

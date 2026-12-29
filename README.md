@@ -11,7 +11,7 @@ Clean-room, MIT-licensed mobile browser remote control mod for **Melvor Idle 2**
 - **Standalone iPhone Home Screen App (PWA)** — One-time install ticket bridges Safari and standalone Home Screen storage; dedicated 6-char pairing code entry if a token expires.
 - **Claude-inspired Dark & Gold UI** — Fixed `100dvh` shell eliminating iOS standalone short-page bottom bar float; icon-only bottom nav; dynamic header titles (`總覽`/`Overview`, `技能`/`Skills`, `戰鬥`/`Combat`, dynamic Hub titles `倉庫`/`商店`/`任務`/`完成度`, `更多`/`More`); top non-blocking toast (`pointer-events: none`).
 - **Locked State Parity** — Locked skills, subcategories, recipes, areas, enemies, slayer masters, shop items, and quests are dimmed/blocked with exact localized unlock conditions and zero Start/Fight buttons.
-- **Optimal / Default / Custom Auto-Eat** — Dynamically adjusts threshold to `max(enemyMaxHitInclCrit, 5% max HP)` during combat and eats only enough food to clear the threshold without wasting food; restores vanilla threshold cleanly on stop.
+- **Optimal / Default / Custom Auto-Eat** — Dynamically adjusts threshold to `max(enemyMaxHitInclCrit, 5% max HP)` during combat and eats only enough food to clear the threshold without wasting food; restores vanilla threshold cleanly on stop. `Default` follows the game and is the initial setting; the other two are not game features and are marked with a warning sign.
 - **5 Focused Tabs**:
   - **總覽 / Overview**: Alerts, active combat/skill cards with live item counts, bank/farming summary, rolling-window Gains/hr tracker.
   - **技能 / Skills**: Native subcategories only, 2-line owned/craftable/ingredient counts, full Farming controls.
