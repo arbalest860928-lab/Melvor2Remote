@@ -187,14 +187,14 @@
   }
 
   // ---- Toast (top overlay, pointer-events: none) ----
-  function showToast(text, isError = false) {
+  function showToast(text, isError = false, durationMs = 2200) {
     const el = document.getElementById('top-toast');
     if (!el) return;
     el.textContent = text;
     el.classList.toggle('error', !!isError);
     el.classList.add('show');
     clearTimeout(state.toastTimer);
-    state.toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+    state.toastTimer = setTimeout(() => el.classList.remove('show'), durationMs);
   }
 
   // ---- Scroll lock guard (prevents structural rebuilds while user drags/scrolls) ----
@@ -545,7 +545,10 @@
   async function refreshAll(forceRender = false) {
     if (!state.token) return;
     try {
-      applySnapshot(await apiFetch(`/api/snapshot?window=${state.gainsWindow}`, { signal: AbortSignal.timeout?.(8000) }), forceRender);
+      const snap = await apiFetch(`/api/snapshot?window=${state.gainsWindow}`, { signal: AbortSignal.timeout?.(8000) });
+      // While the game catches up after the PC wakes, the answer is an error, not a snapshot. Keep the last one on screen.
+      if (!snap.serverTimeMs) throw new Error('No snapshot');
+      applySnapshot(snap, forceRender);
     } catch (e) {
       if (e.message !== 'Unauthorized') {
         state.lastConnectedOk = false;
@@ -777,10 +780,20 @@
   const SWAP_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M2 5.5h11M10.5 3 13 5.5 10.5 8M14 10.5H3M5.5 8 3 10.5 5.5 13"/></svg>';
   const SLIDERS_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M2 5h5M11 5h3M2 11h2M8 11h6"/><circle cx="9" cy="5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="6" cy="11" r="1.8" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>';
 
+  const WARN_ICON = '<svg class="warn-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M8 2 1.500 13.500h13ZM8 6.500v3.200M8 11.700v.05"/></svg>';
+
+  // The game has no eating settings: every mode but the default is this mod's own and gets a warning sign.
+  function modEatModeName(c) {
+    const mode = c.autoEat?.mode;
+    return mode === 'optimal' ? T('最佳化', 'Optimal') : mode === 'custom' ? T('自訂百分比', 'Custom %') : '';
+  }
+
   // One button that eats the shown food, with two attached menus. Without food it opens the food menu instead.
   function renderEatControls(c) {
     const food = c.selectedFood;
     const canEat = !!food && food.quantity > 0;
+    const modMode = modEatModeName(c);
+    const strategyLabel = T('進食策略', 'Eating strategy') + (modMode ? T(`：${modMode}（非遊戲原有功能）`, `: ${modMode} (not a game feature)`) : '');
     const stats = food ? `+${fmt(food.healAmount)} HP · ${fmt(food.quantity)}${T('個', '')}` : '';
     const main = food
       ? `<span class="eat-name">${esc(food.name)}</span><span class="eat-stats">${stats}</span>`
@@ -791,7 +804,7 @@
           <button type="button" class="eat-main" data-action="${canEat ? 'eat-once' : 'open-food-menu'}"
             aria-label="${canEat ? `${T('吃一個', 'Eat one')} ${esc(food.name)} ${stats}` : T('選擇食物', 'Select Food')}">${main}</button>
           <button type="button" class="eat-side" data-action="open-food-menu" aria-haspopup="true" aria-label="${T('選擇食物', 'Select Food')}">${SWAP_ICON}${CARET_ICON}</button>
-          <button type="button" class="eat-side" data-action="open-eat-menu" aria-haspopup="true" aria-label="${T('進食策略', 'Eating strategy')}">${SLIDERS_ICON}${CARET_ICON}</button>
+          <button type="button" class="eat-side ${modMode ? 'is-modded' : ''}" data-action="open-eat-menu" aria-haspopup="true" aria-label="${strategyLabel}">${SLIDERS_ICON}${CARET_ICON}</button>
         </div>
         <button type="button" class="pill-btn sm danger" data-action="stop">${T('停止戰鬥', 'Stop Fight')}</button>
       </div>`;
@@ -858,7 +871,7 @@
                   <div class="hero-target-sub">${esc(s.combat.enemyName || '')}</div>
                 </div>
               </div>
-              <span class="tiny muted">${esc(s.combat.autoEat?.mode?.toUpperCase() || 'DEFAULT')}</span>
+              ${modEatModeName(s.combat) ? `<span class="tiny eat-mod-tag">${WARN_ICON}${modEatModeName(s.combat)}</span>` : ''}
             </div>
             ${renderDualHpBars(s.combat)}
             ${renderEatControls(s.combat)}
@@ -1551,9 +1564,19 @@
   function openEatModeMenu(anchor) {
     const ae = state.snapshot?.combat?.autoEat || { mode: 'default', customPercent: 25 };
     let customPct = ae.customPercent || 25;
+    let currentMode = ae.mode;
+    const chooseMode = async (mode) => {
+      const ok = await sendCommand({ action: 'eat_mode', eatMode: mode, customPercent: customPct }, true);
+      if (!ok || mode === currentMode) return ok;
+      currentMode = mode;
+      // Explained once, on switching to it. Longer than other notices, so it can be read.
+      if (mode === 'default') showToast(T('已切換為遊戲預設', 'Switched to Game Default'));
+      else showToast(T('非遊戲原有功能，會改變進食方式', 'Not a game feature; changes how you eat'), false, 5000);
+      return ok;
+    };
     const option = (mode, title, note, extra = '') => `
       <div class="dropdown-item ${ae.mode === mode ? 'is-selected' : ''}" role="button" tabindex="0" data-emode="${mode}">
-        <span class="grow"><span class="bold">${title}</span><span class="tiny muted dropdown-note">${note}</span>${extra}</span>
+        <span class="grow"><span class="bold">${mode === 'default' ? '' : WARN_ICON}${title}</span><span class="tiny muted dropdown-note">${note}</span>${extra}</span>
       </div>`;
     const html =
       option('default', T('遊戲預設', 'Game Default'), T('依照遊戲原本的規則與門檻', 'Follow vanilla game auto-eat rules.')) +
@@ -1568,14 +1591,14 @@
       document.getElementById('custom-pct-label').textContent = customPct + '%';
     });
     slider.addEventListener('change', async () => {
-      const ok = await sendCommand({ action: 'eat_mode', eatMode: 'custom', customPercent: customPct });
+      const ok = await chooseMode('custom');
       if (ok) document.querySelectorAll('[data-emode]').forEach((o) => o.classList.toggle('is-selected', o.dataset.emode === 'custom'));
     });
     document.querySelectorAll('[data-emode]').forEach((o) => {
       o.addEventListener('click', async (e) => {
         if (e.target === slider) return;
         closeDropdown();
-        await sendCommand({ action: 'eat_mode', eatMode: o.dataset.emode, customPercent: customPct });
+        await chooseMode(o.dataset.emode);
       });
     });
   }
