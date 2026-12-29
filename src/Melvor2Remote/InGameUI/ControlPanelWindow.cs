@@ -31,7 +31,9 @@ public sealed class ControlPanelWindow
     private CheckBox? _discordEnableBox;
     private LineEdit? _discordUrlEdit;
     private Button? _discordSaveBtn;
+    private Button? _discordHintsBtn;
     private Button? _discordTestBtn;
+    private Control? _hintsOverlay;
     private Button? _closeBtn;
 
     private List<NetworkEndpointOption> _endpoints = new();
@@ -74,6 +76,10 @@ public sealed class ControlPanelWindow
         {
             PopulateNetworks();
             RefreshUi();
+        }
+        else if (_hintsOverlay != null && GodotObject.IsInstanceValid(_hintsOverlay))
+        {
+            _hintsOverlay.Visible = false;
         }
     }
 
@@ -120,7 +126,7 @@ public sealed class ControlPanelWindow
         center.SetAnchorsPreset(Control.LayoutPreset.FullRect);
         _layer.AddChild(center);
 
-        var panel = new PanelContainer { CustomMinimumSize = new Vector2(460, 0) };
+        var panel = new PanelContainer { CustomMinimumSize = new Vector2(480, 0) };
         var style = new StyleBoxFlat
         {
             BgColor = new Color(0.067f, 0.075f, 0.094f, 0.98f),
@@ -240,6 +246,14 @@ public sealed class ControlPanelWindow
         };
         dcRow1.AddChild(_discordEnableBox);
 
+        _discordHintsBtn = new Button { Text = "Hints / 提示" };
+        _discordHintsBtn.Pressed += () =>
+        {
+            if (_hintsOverlay != null && GodotObject.IsInstanceValid(_hintsOverlay))
+                _hintsOverlay.Visible = true;
+        };
+        dcRow1.AddChild(_discordHintsBtn);
+
         _discordTestBtn = new Button { Text = "Test / 測試" };
         _discordTestBtn.Pressed += () =>
         {
@@ -298,12 +312,96 @@ public sealed class ControlPanelWindow
         btnRow.AddChild(signOutBtn);
 
         _closeBtn = new Button { Text = string.IsNullOrEmpty(_keyLabel) ? "Close" : $"Close ({_keyLabel})" };
-        _closeBtn.Pressed += () => { if (_layer != null) _layer.Visible = false; };
+        _closeBtn.Pressed += () =>
+        {
+            if (_hintsOverlay != null && GodotObject.IsInstanceValid(_hintsOverlay))
+                _hintsOverlay.Visible = false;
+            if (_layer != null) _layer.Visible = false;
+        };
         btnRow.AddChild(_closeBtn);
+
+        _hintsOverlay = BuildDiscordHintsOverlay();
+        _layer.AddChild(_hintsOverlay);
 
         _tree.Root.AddChild(_layer);
         PopulateNetworks();
         RefreshUi();
+    }
+
+    private Control BuildDiscordHintsOverlay()
+    {
+        var overlay = new Control { Name = "DiscordHintsOverlay", Visible = false };
+        overlay.SetAnchorsPreset(Control.LayoutPreset.FullRect);
+
+        var backdrop = new ColorRect { Color = new Color(0f, 0f, 0f, 0.65f) };
+        backdrop.SetAnchorsPreset(Control.LayoutPreset.FullRect);
+        backdrop.GuiInput += e =>
+        {
+            if (e is InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left })
+                overlay.Visible = false;
+        };
+        overlay.AddChild(backdrop);
+
+        var center = new CenterContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        center.SetAnchorsPreset(Control.LayoutPreset.FullRect);
+        overlay.AddChild(center);
+
+        var card = new PanelContainer { CustomMinimumSize = new Vector2(460, 0) };
+        var cardStyle = new StyleBoxFlat
+        {
+            BgColor = new Color(0.067f, 0.075f, 0.094f, 0.99f),
+            BorderColor = new Color(0.898f, 0.722f, 0.294f, 0.92f)
+        };
+        cardStyle.SetBorderWidthAll(1);
+        cardStyle.SetCornerRadiusAll(16);
+        cardStyle.SetContentMarginAll(20);
+        card.AddThemeStyleboxOverride("panel", cardStyle);
+        center.AddChild(card);
+
+        var box = new VBoxContainer();
+        box.AddThemeConstantOverride("separation", 10);
+        card.AddChild(box);
+
+        var heading = new Label { Text = "Discord Setup Hints / Discord 推播設定提示" };
+        heading.AddThemeFontSizeOverride("font_size", 18);
+        heading.AddThemeColorOverride("font_color", new Color(0.898f, 0.722f, 0.294f));
+        box.AddChild(heading);
+
+        box.AddChild(new HSeparator());
+
+        var guide = new Label
+        {
+            Text =
+                "1. 建立 Webhook（請用電腦版 Discord）\n" +
+                "   新增私人伺服器 → 點頻道旁齒輪「編輯頻道」→「整合 (Integrations)」→「Webhook」→「新 Webhook」→「複製 Webhook 網址」。\n" +
+                "   (Desktop Discord: Private server → Edit Channel → Integrations → Webhooks → New Webhook → Copy Webhook URL.)\n\n" +
+                "2. 貼上與測試\n" +
+                "   回到本視窗下方欄位按 Ctrl+V 貼上網址 → 按「Save」→ 按「Test / 測試」確認頻道收到測試訊息。\n" +
+                "   (Paste URL with Ctrl+V → Save → Test.)\n\n" +
+                "3. 手機鎖屏通知（關鍵）\n" +
+                "   打開手機 Discord App → 長按該頻道 →「通知設定 (Notifications)」→ 改為「所有訊息 (All Messages)」，關掉網頁或鎖屏才會每則都跳通知！\n" +
+                "   (Mobile Discord: Long-press channel → Notifications → All Messages.)\n\n" +
+                "4. 進階分類\n" +
+                "   可在手機遠端畫面「更多 → Discord 背景通知」勾選要接收的通知項目。",
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            CustomMinimumSize = new Vector2(420, 0)
+        };
+        guide.AddThemeFontSizeOverride("font_size", 13);
+        guide.AddThemeColorOverride("font_color", new Color(0.92f, 0.91f, 0.88f));
+        box.AddChild(guide);
+
+        var footer = new HBoxContainer();
+        box.AddChild(footer);
+
+        var okBtn = new Button
+        {
+            Text = "Got it / 知道了",
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
+        };
+        okBtn.Pressed += () => overlay.Visible = false;
+        footer.AddChild(okBtn);
+
+        return overlay;
     }
 
     private static CheckBox CreateCompactCheckBox(string text)
