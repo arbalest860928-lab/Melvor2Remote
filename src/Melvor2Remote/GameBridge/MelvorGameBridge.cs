@@ -113,6 +113,9 @@ public sealed class MelvorGameBridge : IGameBridge
         _discord = discord ?? new DiscordAlertNotifier(config, log: log);
     }
 
+    /// <summary>True while a loaded save is in use.</summary>
+    public bool IsGameOpen => _boundGame != null;
+
     public void OnMainThreadFrame()
     {
         _mainThreadId = System.Environment.CurrentManagedThreadId;
