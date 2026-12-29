@@ -190,4 +190,47 @@ public class AuthAndServerTests : IDisposable
         Assert.DoesNotContain(token, configText);
         Assert.Contains(AuthManager.HashToken(token), configText);
     }
+
+    [Theory]
+    [InlineData("100.93.1.2", "100.93.1.2,192.168.1.10", "100.93.1.2")]   // saved choice still there
+    [InlineData("192.168.1.10", "100.93.1.2,192.168.1.10", "192.168.1.10")] // LAN choice wins over the Tailscale default
+    [InlineData("100.93.1.2", "192.168.1.10", "100.93.1.2")]              // Tailscale still connecting
+    [InlineData("100.93.1.2", "100.70.3.4,192.168.1.10", "100.70.3.4")]   // Tailscale address changed
+    [InlineData("192.168.1.10", "100.93.1.2,192.168.1.77", "192.168.1.77")] // DHCP gave a new address
+    [InlineData("192.168.1.10", "127.0.0.1", "192.168.1.10")]             // no network yet
+    [InlineData("127.0.0.1", "100.93.1.2,192.168.1.10", "100.93.1.2")]    // never keep loopback
+    [InlineData("", "100.93.1.2,192.168.1.10", "100.93.1.2")]             // nothing saved
+    public void ResolveStartIp_KeepsTheSavedNetwork(string saved, string available, string expected)
+    {
+        var endpoints = available.Split(',')
+            .Select(ip => new NetworkEndpointOption(ip, ip, NetworkDiscovery.IsTailscaleAddress(IPAddress.Parse(ip)), "nic"))
+            .ToList();
+        Assert.Equal(expected, NetworkDiscovery.ResolveStartIp(saved, endpoints));
+    }
+
+    [Fact]
+    public async Task Restart_KeepsPairedPhoneControlsAndQrAddress()
+    {
+        _config.Update(c =>
+        {
+            c.KeepPairedAndControlsOnRestart = true;
+            c.AllowControls = true;
+            c.SelectedInterfaceIp = "100.93.1.2";
+        });
+        string token = _auth.ExchangePairingCode(_auth.CurrentPairingCode, "Phone")!;
+        _server.Stop();
+
+        // Same steps as a game restart: everything is rebuilt from the file on disk.
+        var config = new RemoteConfig(_tempDir);
+        var auth = new AuthManager(config);
+        using var server = new RemoteHttpServer(_bridge, auth, config);
+        var bootEndpoints = new List<NetworkEndpointOption> { new("192.168.1.10", "LAN", false, "nic") }; // Tailscale not up yet
+        server.Start(NetworkDiscovery.ResolveStartIp(config.Snapshot().SelectedInterfaceIp, bootEndpoints), 0);
+
+        Assert.StartsWith($"http://100.93.1.2:{server.Port}/?pair=", server.GetPairingUrl());
+        Assert.True(config.Snapshot().AllowControls);
+        using var http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{server.Port}") };
+        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/api/snapshot")).StatusCode);
+    }
 }

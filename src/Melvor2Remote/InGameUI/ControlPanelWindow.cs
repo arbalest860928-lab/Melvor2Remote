@@ -104,10 +104,8 @@ public sealed class ControlPanelWindow
     {
         var snap = _config.Snapshot();
         if (!snap.AutoStart) return;
-        PopulateNetworks();
-        string ip = snap.SelectedInterfaceIp;
-        if (string.IsNullOrEmpty(ip) || !_endpoints.Any(e => e.Ip == ip))
-            ip = _endpoints.FirstOrDefault()?.Ip ?? "127.0.0.1";
+        // The window (and its network list) does not exist yet, so look the addresses up directly.
+        string ip = NetworkDiscovery.ResolveStartIp(snap.SelectedInterfaceIp, NetworkDiscovery.GetAvailableEndpoints());
         try
         {
             _server.Start(ip, snap.Port);
@@ -416,17 +414,17 @@ public sealed class ControlPanelWindow
         if (_networkSelect == null) return;
         _endpoints = NetworkDiscovery.GetAvailableEndpoints();
         _networkSelect.Clear();
-        var savedIp = _config.Snapshot().SelectedInterfaceIp;
-        int selectedIdx = 0;
+
+        // Show the address actually in use; while stopped, the one Start would use.
+        string currentIp = _server.IsRunning
+            ? _server.BoundIp
+            : NetworkDiscovery.ResolveStartIp(_config.Snapshot().SelectedInterfaceIp, _endpoints);
+        if (!_endpoints.Any(e => e.Ip == currentIp))
+            _endpoints.Add(new NetworkEndpointOption(currentIp, $"{currentIp} (not connected / 尚未連線)", false, ""));
 
         for (int i = 0; i < _endpoints.Count; i++)
-        {
             _networkSelect.AddItem(_endpoints[i].Label, i);
-            if (!string.IsNullOrEmpty(savedIp) && _endpoints[i].Ip == savedIp)
-                selectedIdx = i;
-        }
-        if (_endpoints.Count > 0)
-            _networkSelect.Select(selectedIdx);
+        _networkSelect.Select(_endpoints.FindIndex(e => e.Ip == currentIp));
     }
 
     private void OnNetworkSelected(long index)

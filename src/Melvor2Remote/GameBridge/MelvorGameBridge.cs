@@ -34,6 +34,7 @@ using GamesByMalcs.Melvor2.Entities.Combat;
 using GamesByMalcs.Melvor2.Entities.CompletionLog;
 using GamesByMalcs.Melvor2.Entities.Cooking;
 using GamesByMalcs.Melvor2.Entities.Farming;
+using GamesByMalcs.Melvor2.Entities.Ranching;
 using GamesByMalcs.Melvor2.Entities.Firemaking;
 using GamesByMalcs.Melvor2.Entities.Fishing;
 using GamesByMalcs.Melvor2.Entities.Herblore;
@@ -76,6 +77,7 @@ public sealed class MelvorGameBridge : IGameBridge
     private BankEntity? _bank;
     private CombatEntity? _combat;
     private FarmingEntity? _farming;
+    private RanchingEntity? _ranching;
     private ShopEntity? _shop;
     private QuestsEntity? _quests;
     private CompletionLogEntity? _completion;
@@ -110,6 +112,9 @@ public sealed class MelvorGameBridge : IGameBridge
         _icons = new IconCache(log);
         _discord = discord ?? new DiscordAlertNotifier(config, log: log);
     }
+
+    /// <summary>True while a loaded save is in use.</summary>
+    public bool IsGameOpen => _boundGame != null;
 
     public void OnMainThreadFrame()
     {
@@ -179,6 +184,7 @@ public sealed class MelvorGameBridge : IGameBridge
         _bank = null;
         _combat = null;
         _farming = null;
+        _ranching = null;
         _shop = null;
         _quests = null;
         _completion = null;
@@ -215,6 +221,7 @@ public sealed class MelvorGameBridge : IGameBridge
                     case BankEntity b: _bank = b; break;
                     case CombatEntity c: _combat = c; break;
                     case FarmingEntity f: _farming = f; break;
+                    case RanchingEntity r: _ranching = r; break;
                     case ShopEntity s: _shop = s; break;
                     case QuestsEntity q: _quests = q; break;
                     case CompletionLogEntity cl: _completion = cl; break;
@@ -437,6 +444,7 @@ public sealed class MelvorGameBridge : IGameBridge
                 ServerTimeMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
                 BankSummary = BuildBankSummary(),
                 FarmingSummary = BuildFarmingSummary(),
+                RanchingSummary = BuildRanchingSummary(),
                 Gains = _gains.BuildSnapshot(gainsWindowMinutes),
                 Discord = DiscordAlertNotifier.BuildSettingsDto(_config.Snapshot())
             };
@@ -779,7 +787,7 @@ public sealed class MelvorGameBridge : IGameBridge
             masteryCat.Maximum = masteryCat.Entries.Count;
             result.Categories.Add(masteryCat);
 
-            // 3. Monsters (undefeated first!)
+            // 3. Monsters, as in the game: its order, with undefeated ones as a black silhouette named "???"
             var ec = comp.EnemyCompletion;
             var enemyCat = new CompletionCategoryDto
             {
@@ -794,13 +802,14 @@ public sealed class MelvorGameBridge : IGameBridge
                 return new CompletionEntryDto
                 {
                     Id = en.Id,
-                    Name = en.DisplayName?.Text ?? en.LocalId,
+                    Name = done ? en.DisplayName?.Text ?? en.LocalId : "???",
                     IconUrl = _icons.Register("enemy_" + en.Id, en.Sprite),
                     IsComplete = done,
+                    IsUnknown = !done,
                     ValueText = done ? (zh ? "已擊敗" : "Defeated") : (zh ? "未擊敗" : "Undefeated"),
                     Percent = done ? 100 : 0
                 };
-            }).OrderBy(x => x.IsComplete).ToList();
+            }).ToList();
             enemyCat.Entries = enemyEntries;
             enemyCat.Current = enemyEntries.Count(x => x.IsComplete);
             enemyCat.Maximum = enemyEntries.Count;
@@ -925,12 +934,16 @@ public sealed class MelvorGameBridge : IGameBridge
                     "select_stance" => CmdSelectStance(req.StanceId),
                     "start_fight" => CmdStartFight(req.AreaId, req.EnemyId, req.DungeonId),
                     "start_skill" => CmdStartSkill(req.SkillId, req.CategoryId, req.RecipeId),
+                    "fishing_priority" => CmdFishingPriority(req.RecipeId, req.ItemId),
+                    "fishing_bait" => CmdFishingBait(req.ItemId),
                     "equip_item" => CmdEquipItem(game, req.SlotId, req.ItemId),
                     "unequip_item" => CmdUnequipItem(game, req.ItemId),
                     "swap_loadout" => CmdSwapLoadout(req.LoadoutId),
                     "toggle_buff" => CmdToggleBuff(req.BuffType, req.BuffId),
                     "slayer_action" => CmdSlayerAction(req.MasterId, req.BuffType),
                     "farm_harvest_all" => CmdFarmHarvestAll(),
+                    "ranch_pet_all" => CmdRanchPetAll(),
+                    "ranch_repair_critical" => CmdRanchRepairCritical(req.PlanId),
                     "farm_harvest" => CmdFarmPlotAction(req.PlotId, "harvest"),
                     "farm_water" => CmdFarmPlotAction(req.PlotId, "water"),
                     "farm_buy" => CmdFarmPlotAction(req.PlotId, "buy"),
@@ -1046,6 +1059,43 @@ public sealed class MelvorGameBridge : IGameBridge
         return CommandResult.Success($"Fighting {enemy.DisplayName?.Text}.");
     }
 
+    /// <summary>An empty item id clears the choice, like pressing the chosen button again in the game.</summary>
+    private CommandResult CmdFishingPriority(string? recipeId, string? itemId)
+    {
+        var entity = _skillEntities.OfType<FishingEntity>().FirstOrDefault();
+        var spot = entity?.Action.Recipes.Values.FirstOrDefault(r => r.Recipe.Id == recipeId);
+        if (entity == null || spot == null) return CommandResult.Fail("Fishing spot not found.");
+        if (!IsSkillUnlocked(entity) || !AreConditionsMet(spot.Recipe.DisplayRequirements) || !AreConditionsMet(spot.Recipe.Requirements))
+            return CommandResult.Fail("Fishing recipe is locked.");
+
+        Item? fish = null;
+        if (!string.IsNullOrEmpty(itemId))
+        {
+            fish = spot.Recipe.RandomProducts.Items.FirstOrDefault(p => p.Item.Id == itemId)?.Item;
+            if (fish == null) return CommandResult.Fail("This fish is not at this spot.");
+            if (!AreConditionsMet(spot.Location.PriorityRequirements)) return CommandResult.Fail("Priority fish is locked.");
+        }
+        spot.SetPriorityProduct(fish);
+        return CommandResult.Success(fish == null ? "Priority fish cleared." : $"Priority: {SafePlural(fish.DisplayName, 1)}.");
+    }
+
+    private CommandResult CmdFishingBait(string? itemId)
+    {
+        var entity = _skillEntities.OfType<FishingEntity>().FirstOrDefault();
+        if (entity == null) return CommandResult.Fail("Skill not found.");
+        if (!IsSkillUnlocked(entity)) return CommandResult.Fail("Skill is locked.");
+
+        Item? bait = null;
+        if (!string.IsNullOrEmpty(itemId))
+        {
+            bait = entity.BaitComponent.BaitItems.FirstOrDefault(i => i.Id == itemId);
+            if (bait == null) return CommandResult.Fail("Bait not found.");
+            if (GetItemQty(bait) < 1) return CommandResult.Fail("No bait of this type in the bank.");
+        }
+        entity.BaitComponent.SelectBait(bait);
+        return CommandResult.Success(bait == null ? "Bait cleared." : $"Bait: {SafePlural(bait.DisplayName, 1)}.");
+    }
+
     private CommandResult CmdStartSkill(string? skillId, string? categoryId, string? recipeId)
     {
         if (string.IsNullOrEmpty(skillId) || string.IsNullOrEmpty(recipeId))
@@ -1063,7 +1113,7 @@ public sealed class MelvorGameBridge : IGameBridge
                 {
                     var tree = wc.Trees.Values.FirstOrDefault(t => t.Recipe.Id == recipeId);
                     if (tree == null) return CommandResult.Fail("Tree not found.");
-                    if (!AreConditionsMet(tree.Recipe.Requirements)) return CommandResult.Fail("Tree is locked.");
+                    if (!AreConditionsMet(tree.Recipe.DisplayRequirements) || !AreConditionsMet(tree.Recipe.Requirements)) return CommandResult.Fail("Tree is locked.");
                     if (!wc.IsStarted || wc.CuttingTree != tree) wc.SelectTree(tree);
                     return CommandResult.Success($"Cutting {tree.Recipe.DisplayName?.Text}.");
                 }
@@ -1071,7 +1121,7 @@ public sealed class MelvorGameBridge : IGameBridge
                 {
                     var rock = mn.Rocks.Values.FirstOrDefault(r => r.Recipe.Id == recipeId);
                     if (rock == null) return CommandResult.Fail("Rock not found.");
-                    if (!AreConditionsMet(rock.Recipe.Requirements)) return CommandResult.Fail("Rock is locked.");
+                    if (!AreConditionsMet(rock.Recipe.DisplayRequirements) || !AreConditionsMet(rock.Recipe.Requirements)) return CommandResult.Fail("Rock is locked.");
                     if (!mn.IsStarted || mn.CurrentRock != rock) mn.SelectRock(rock);
                     return CommandResult.Success($"Mining {rock.Recipe.DisplayName?.Text}.");
                 }
@@ -1079,7 +1129,7 @@ public sealed class MelvorGameBridge : IGameBridge
                 {
                     var rec = fi.Recipes.Values.FirstOrDefault(r => r.Recipe.Id == recipeId);
                     if (rec == null) return CommandResult.Fail("Fishing spot not found.");
-                    if (!AreConditionsMet(rec.Recipe.Requirements)) return CommandResult.Fail("Fishing recipe is locked.");
+                    if (!AreConditionsMet(rec.Recipe.DisplayRequirements) || !AreConditionsMet(rec.Recipe.Requirements)) return CommandResult.Fail("Fishing recipe is locked.");
                     if (fi.CurrentLocation != rec.ActiveLocation) fi.SetCurrentLocation(rec.ActiveLocation);
                     if (!fi.IsStarted || fi.CurrentRecipe != rec) fi.SelectRecipe(rec);
                     return CommandResult.Success($"Fishing {rec.Recipe.DisplayName?.Text}.");
@@ -1096,7 +1146,7 @@ public sealed class MelvorGameBridge : IGameBridge
                 {
                     var rec = th.ActiveRecipes.Values.FirstOrDefault(r => r.Recipe.Id == recipeId);
                     if (rec == null) return CommandResult.Fail("Target not found.");
-                    if (!AreConditionsMet(rec.Recipe.Requirements) || !AreConditionsMet(rec.Recipe.AccessRequirements))
+                    if (!AreConditionsMet(rec.Recipe.DisplayRequirements) || !AreConditionsMet(rec.Recipe.Requirements) || !AreConditionsMet(rec.Recipe.AccessRequirements))
                         return CommandResult.Fail("Thieving target is locked.");
                     if (!th.IsStarted || th.CurrentRecipe != rec) th.TryStartActiveRecipe(rec);
                     return CommandResult.Success($"Thieving {rec.Recipe.DisplayName?.Text}.");
@@ -1105,7 +1155,7 @@ public sealed class MelvorGameBridge : IGameBridge
                 {
                     var course = ag.Courses.Values.FirstOrDefault(c => c.Course.Id == recipeId);
                     if (course == null) return CommandResult.Fail("Course not found.");
-                    if (!AreConditionsMet(course.Course.Requirements)) return CommandResult.Fail("Course is locked.");
+                    if (!AreConditionsMet(course.Course.DisplayRequirements) || !AreConditionsMet(course.Course.Requirements)) return CommandResult.Fail("Course is locked.");
                     if (!ag.IsStarted || ag.CurrentCourse != course) ag.SelectCourse(course);
                     return CommandResult.Success($"Running {course.Course.DisplayName?.Text}.");
                 }
@@ -1146,7 +1196,7 @@ public sealed class MelvorGameBridge : IGameBridge
         var match = allRecipes.FirstOrDefault(r => (r.Recipe as INamespacedObject)?.Id == recipeId);
         if (match == null) return CommandResult.Fail("Recipe not found.");
         if (!AreConditionsMet(match.Category?.Requirements)) return CommandResult.Fail("Category is locked.");
-        if (!AreConditionsMet(match.Recipe.Requirements)) return CommandResult.Fail("Recipe is locked.");
+        if (!AreConditionsMet(match.Recipe.DisplayRequirements) || !AreConditionsMet(match.Recipe.Requirements)) return CommandResult.Fail("Recipe is locked.");
         if (comp.SelectedRecipe != match) comp.SelectRecipe(match);
         if (!comp.IsStarted || comp.CreatingRecipe != match) comp.TryStart();
         return CommandResult.Success($"Started {(match.Recipe as IDescribedObject)?.DisplayName?.Text ?? recipeId}.");
@@ -1249,16 +1299,103 @@ public sealed class MelvorGameBridge : IGameBridge
     {
         if (_farming == null) return CommandResult.Fail("Farming unavailable.");
         if (!IsSkillUnlocked(_farming)) return CommandResult.Fail("Skill is locked.");
-        int count = 0;
-        foreach (var plot in _farming.Passive.ActivePlots.Values)
+        bool zh = IsChinese(GetLocale());
+        int count = 0, left = 0;
+        foreach (var plot in _farming.Passive.ActivePlots.Values.ToList())
         {
-            if (plot.IsPurchased && plot.CanHarvest)
+            if (!plot.IsPurchased || !plot.CanHarvest) continue;
+            // The game leaves the crop standing when the bank has no room for it.
+            bool harvested = false;
+            void OnHarvested(object? sender, FarmingRecipeHarvestedEventArgs e) => harvested = true;
+            plot.RecipeHarvested += OnHarvested;
+            try { plot.Harvest(); }
+            finally { plot.RecipeHarvested -= OnHarvested; }
+            if (harvested) count++; else left++;
+        }
+        if (left > 0)
+            return CommandResult.Fail(zh ? $"倉庫空間不足：已收成 {count} 塊，還有 {left} 塊" : $"Bank is full: harvested {count}, {left} left.");
+        return CommandResult.Success(zh ? $"已收成 {count} 塊農地" : $"Harvested {count} plot(s).");
+    }
+
+    private CommandResult CmdRanchPetAll()
+    {
+        if (_ranching == null) return CommandResult.Fail("Ranching unavailable.");
+        if (!IsSkillUnlocked(_ranching)) return CommandResult.Fail("Skill is locked.");
+        bool zh = IsChinese(GetLocale());
+        int count = _ranching.Passive.GetAnimalsRequiringPets();
+        if (count == 0) return CommandResult.Success(zh ? "目前沒有動物想被撫摸" : "No animal wants to be petted.");
+        _ranching.Passive.PetAllAnimals();
+        return CommandResult.Success(zh ? $"已撫摸 {count} 隻動物" : $"Petted {count} animal(s).");
+    }
+
+    private CommandResult CmdRanchRepairCritical(string? planId)
+    {
+        if (_ranching == null) return CommandResult.Fail("Ranching unavailable.");
+        if (!IsSkillUnlocked(_ranching)) return CommandResult.Fail("Skill is locked.");
+        bool zh = IsChinese(GetLocale());
+        var plan = BuildCriticalRepair(out var enclosures, out var cost);
+        if (plan == null) return CommandResult.Fail(zh ? "目前沒有危急的圍欄" : "No enclosure is in a critical state.");
+        if (plan.PlanId != planId)
+            return CommandResult.Fail(zh ? "圍欄狀況或費用已改變，請重新確認" : "The enclosures or costs changed. Please check again.");
+        // Everything together must be affordable first, so it never pays for some and then runs out.
+        if (!plan.CanAfford || cost.Validate() != InventoryWalletTransactionResult.Success)
+            return CommandResult.Fail(zh ? "資源不足，沒有修理也沒有扣除資源" : "Not enough resources. Nothing was repaired or spent.");
+        foreach (var enclosure in enclosures) enclosure.Repair();
+        int done = enclosures.Count(e => e.Maintenance >= 1.0);
+        return done == enclosures.Count
+            ? CommandResult.Success(zh ? $"已修理 {done} 座圍欄" : $"Repaired {done} enclosure(s).")
+            : CommandResult.Fail(zh ? $"只修好 {done}/{enclosures.Count} 座圍欄，請到電腦端確認" : $"Repaired only {done} of {enclosures.Count}. Please check in the game.");
+    }
+
+    /// <param name="cost">All repairs as one transaction, to check that the whole plan can be paid. Never executed.</param>
+    private RepairPlanDto? BuildCriticalRepair(out List<ActiveRanchingEnclosure> enclosures, out InventoryWalletTransaction cost)
+    {
+        var ranch = _ranching!.Passive;
+        enclosures = new List<ActiveRanchingEnclosure>();
+        cost = new InventoryWalletTransaction(ranch.Inventory, ranch.Wallet);
+        var targets = new List<(string, RepairTargetDto)>();
+        var costs = new List<IngredientCostDto>();
+        foreach (var land in ranch.ActiveLand.Values)
+        {
+            // An enclosure without animals does not wear down and nothing in it suffers.
+            if (!land.IsPurchased || land.ActiveEnclosure is not { ActiveAnimals.Count: > 0 } enclosure) continue;
+            if (!RepairPlanner.IsCritical(enclosure.Maintenance)) continue;
+            enclosures.Add(enclosure);
+            targets.Add((land.Land.Id, new RepairTargetDto
             {
-                plot.Harvest();
-                count++;
+                Name = enclosure.CurrentEnclosure.DisplayName?.Text ?? "",
+                LandName = land.Land.DisplayName?.Text ?? "",
+                Maintenance = enclosure.Maintenance
+            }));
+
+            var single = ranch.GetRepairCostsTransaction(enclosure.CurrentEnclosure.Costs, enclosure.Maintenance);
+            foreach (var item in single.Items.Removals)
+            {
+                cost.Items.Remove(item.Item, item.Quantity);
+                costs.Add(new IngredientCostDto
+                {
+                    Id = item.Item.Id,
+                    Name = SafePlural(item.Item.DisplayName, item.Quantity),
+                    IconUrl = _icons.Register("item_" + item.Item.Id, item.Item.Icon),
+                    Required = item.Quantity,
+                    Available = GetItemQty(item.Item)
+                });
+            }
+            foreach (var (currency, change) in single.Currencies.TotalCurrency)
+            {
+                cost.Currencies.Remove(currency, -change);
+                costs.Add(new IngredientCostDto
+                {
+                    Id = currency.Id,
+                    Name = currency.DisplayName?.Text ?? currency.LocalId,
+                    IconUrl = _icons.Register("cur_" + currency.Id, currency.Icon),
+                    Required = -change,
+                    Available = ranch.Wallet.GetQuantity(currency),
+                    IsCurrency = true
+                });
             }
         }
-        return CommandResult.Success($"Harvested {count} plot(s).");
+        return RepairPlanner.Build(targets, costs);
     }
 
     private CommandResult CmdFarmPlotAction(string? plotId, string op)
@@ -1778,7 +1915,7 @@ public sealed class MelvorGameBridge : IGameBridge
             {
                 bool unlocked = AreConditionsMet(sm.Data.UnlockRequirements);
                 var task = sm.CurrentTask;
-                string rerollText = $"{sm.Data.RerollCost?.Quantity ?? 0:N0}";
+                string rerollText = ShortNumber.Format(sm.Data.RerollCost?.Quantity ?? 0);
                 long slayerCoins = GetCurrencyQuantity("SlayerCoins");
                 long extCost = sm.Stats?.ExtensionCost.Value.Quantity ?? 0;
 
@@ -1798,7 +1935,7 @@ public sealed class MelvorGameBridge : IGameBridge
                     TaskLength = sm.TaskLength,
                     IsExtended = sm.IsTaskExtended,
                     RerollCostText = rerollText,
-                    ExtendCostText = $"{extCost:N0}",
+                    ExtendCostText = ShortNumber.Format(extCost),
                     CanAffordReroll = slayerCoins >= (sm.Data.RerollCost?.Quantity ?? 0),
                     CanAffordExtend = !sm.IsTaskExtended && slayerCoins >= extCost
                 });
@@ -1869,6 +2006,8 @@ public sealed class MelvorGameBridge : IGameBridge
             Level = xp?.Level ?? 1,
             LevelCap = xp?.LevelCap ?? 120,
             Progress = ComputeLevelProgress(xp),
+            XpToNext = ComputeXpToNext(xp),
+            IsAtLevelCap = xp?.IsAtLevelCap ?? false,
             IsFarming = true,
             IsLocked = !unlocked,
             UnlockConditions = unlocked ? new() : GetSkillUnlockConditions(entity)
@@ -1900,6 +2039,7 @@ public sealed class MelvorGameBridge : IGameBridge
                 case WoodcuttingActionComponent wc:
                     entry.IsActive = wc.IsStarted;
                     BuildSimpleSkillCategories(entry, wc.Trees.Values.Where(t => !t.IsHidden),
+                        t => (t.Category, t.Recipe.DisplayRequirements),
                         t => (t.Category?.Id ?? "trees", t.Category?.DisplayName?.Text ?? (zh ? "伐木" : "Trees"), t.Subcategory?.Id ?? "default", t.Subcategory?.DisplayName?.Text ?? ""),
                         t => new SkillRecipeDto
                         {
@@ -1920,6 +2060,7 @@ public sealed class MelvorGameBridge : IGameBridge
                 case MiningActionComponent mn:
                     entry.IsActive = mn.IsStarted;
                     BuildSimpleSkillCategories(entry, mn.Rocks.Values.Where(r => !r.IsHidden),
+                        r => (r.Category, r.Recipe.DisplayRequirements),
                         r => (r.Category?.Id ?? "rocks", r.Category?.DisplayName?.Text ?? (zh ? "採礦" : "Mining"), r.Subcategory?.Id ?? "default", r.Subcategory?.DisplayName?.Text ?? ""),
                         r => new SkillRecipeDto
                         {
@@ -1939,7 +2080,9 @@ public sealed class MelvorGameBridge : IGameBridge
 
                 case FishingActionComponent fi:
                     entry.IsActive = fi.IsStarted;
-                    BuildSimpleSkillCategories(entry, fi.Recipes.Values.Where(r => AreConditionsMet(r.Recipe.DisplayRequirements)),
+                    if (skillUnlocked && entity is FishingEntity fishing) entry.Bait = BuildFishingBait(fishing.BaitComponent);
+                    BuildSimpleSkillCategories(entry, fi.Recipes.Values,
+                        r => (r.Location, r.Recipe.DisplayRequirements),
                         r => (r.Location.Id, r.Location.DisplayName?.Text ?? r.Location.LocalId, r.Subcategory?.Id ?? "default", r.Subcategory?.DisplayName?.Text ?? ""),
                         r => new SkillRecipeDto
                         {
@@ -1951,7 +2094,8 @@ public sealed class MelvorGameBridge : IGameBridge
                             IsLocked = !AreConditionsMet(r.Recipe.Requirements),
                             CanStart = AreConditionsMet(r.Recipe.Requirements),
                             UnlockConditions = ExtractConditions(r.Recipe.Requirements),
-                            ItemInfo = BuildFishingItemInfo(entity, r, zh)
+                            ItemInfo = BuildFishingItemInfo(entity, r, zh),
+                            Fishing = BuildFishingSpot(r)
                         },
                         fi.CurrentRecipe?.Location.Id);
                     return entry;
@@ -1998,7 +2142,8 @@ public sealed class MelvorGameBridge : IGameBridge
 
                 case ThievingActionComponent th:
                     entry.IsActive = th.IsStarted;
-                    BuildSimpleSkillCategories(entry, th.ActiveRecipes.Values.Where(r => AreConditionsMet(r.Recipe.DisplayRequirements)),
+                    BuildSimpleSkillCategories(entry, th.ActiveRecipes.Values,
+                        r => (r.Recipe.Category, r.Recipe.DisplayRequirements),
                         r => (r.Recipe.Category?.Id ?? "thieving", r.Recipe.Category?.DisplayName?.Text ?? "Thieving", r.Recipe.Subcategory?.Id ?? "default", r.Recipe.Subcategory?.DisplayName?.Text ?? ""),
                         r =>
                         {
@@ -2022,7 +2167,8 @@ public sealed class MelvorGameBridge : IGameBridge
 
                 case AgilityActionComponent ag:
                     entry.IsActive = ag.IsStarted;
-                    BuildSimpleSkillCategories(entry, ag.Courses.Values.Where(c => AreConditionsMet(c.Course.DisplayRequirements)),
+                    BuildSimpleSkillCategories(entry, ag.Courses.Values,
+                        c => (c.Course.Location, c.Course.DisplayRequirements),
                         c => (c.Course.Location?.Id ?? "agility", c.Course.Location?.DisplayName?.Text ?? "Agility", "default", ""),
                         c => new SkillRecipeDto
                         {
@@ -2040,7 +2186,8 @@ public sealed class MelvorGameBridge : IGameBridge
 
                 case AstrologyActionComponent ast:
                     entry.IsActive = ast.IsStarted;
-                    BuildSimpleSkillCategories(entry, ast.ActiveConstellations.Values.Where(c => AreConditionsMet(c.Constellation.DisplayRequirements)),
+                    BuildSimpleSkillCategories(entry, ast.ActiveConstellations.Values,
+                        c => (c.Constellation.Category, c.Constellation.DisplayRequirements),
                         c => (c.Constellation.Category?.Id ?? "astrology", c.Constellation.Category?.DisplayName?.Text ?? "Astrology", "default", ""),
                         c =>
                         {
@@ -2062,7 +2209,8 @@ public sealed class MelvorGameBridge : IGameBridge
 
                 case HuntingActionComponent hu:
                     entry.IsActive = hu.IsStarted;
-                    BuildSimpleSkillCategories(entry, hu.Animals.Values.Where(a => AreConditionsMet(a.Animal.DisplayRequirements)),
+                    BuildSimpleSkillCategories(entry, hu.Animals.Values,
+                        a => (a.Animal.Location, a.Animal.DisplayRequirements),
                         a => (a.Animal.Location?.Id ?? "hunting", a.Animal.Location?.DisplayName?.Text ?? "Hunting", a.Animal.Subcategory?.Id ?? "default", a.Animal.Subcategory?.DisplayName?.Text ?? ""),
                         a =>
                         {
@@ -2162,9 +2310,15 @@ public sealed class MelvorGameBridge : IGameBridge
             entry.ActiveCategoryId = entry.Categories.FirstOrDefault(c => !c.IsLocked)?.Id ?? entry.Categories.FirstOrDefault()?.Id ?? "";
     }
 
-    private void BuildSimpleSkillCategories<T>(
+    /// <summary>
+    /// Every caller must pass the game's display requirements. Quest recipes only meet them during their quest
+    /// step, so skipping them shows finished and upcoming quest content. IsHidden on trees and rocks is not a
+    /// substitute: it is only the player's own eye toggle.
+    /// </summary>
+    private static void BuildSimpleSkillCategories<T>(
         SkillListEntryDto entry,
         IEnumerable<T> items,
+        Func<T, (RecipeCategory? Category, ConditionGroup? DisplayRequirements)> visibility,
         Func<T, (string CatId, string CatName, string SubId, string SubName)> keys,
         Func<T, SkillRecipeDto> map,
         string? activeCatId)
@@ -2172,6 +2326,8 @@ public sealed class MelvorGameBridge : IGameBridge
         var catMap = new Dictionary<string, (SkillCategoryDto Dto, Dictionary<string, SkillSubcategoryDto> Subs)>(StringComparer.Ordinal);
         foreach (var item in items)
         {
+            var (category, displayRequirements) = visibility(item);
+            if (!AreConditionsMet(category?.DisplayRequirements) || !AreConditionsMet(displayRequirements)) continue;
             var (catId, catName, subId, subName) = keys(item);
             if (!catMap.TryGetValue(catId, out var c))
             {
@@ -2257,18 +2413,95 @@ public sealed class MelvorGameBridge : IGameBridge
         return info;
     }
 
+    private void FillPassiveSkill(PassiveSkillSummaryDto s, GameEntity entity, ExperienceComponent xp)
+    {
+        s.IsVisible = IsSkillDisplayed(entity);
+        s.Name = entity.DisplayName?.Text ?? entity.LocalId;
+        s.IconUrl = _icons.Register("entity_" + entity.Id, entity.Icon);
+        s.Level = xp.Level;
+        s.IsLocked = !IsSkillUnlocked(entity);
+        if (s.IsLocked) s.UnlockConditions = GetSkillUnlockConditions(entity);
+    }
+
+    private static double TicksToSeconds(int ticks) => Math.Max(0, Math.Round(ticks * GamesByMalcs.Melvor2.Core.Constants.TickInterval / 1000.0));
+
     private FarmingSummaryDto BuildFarmingSummary()
     {
         var s = new FarmingSummaryDto();
         if (_farming == null) return s;
+        FillPassiveSkill(s, _farming, _farming.Experience);
+        ActiveFarmingPlot? next = null;
         foreach (var p in _farming.Passive.ActivePlots.Values)
         {
             if (!p.IsPurchased) continue;
             s.TotalPlots++;
+            if (p.CanWater) s.WaterableCount++;
             if (p.CanHarvest) s.ReadyCount++;
-            else if (p.PlantedRecipe != null) s.GrowingCount++;
-            else s.EmptyCount++;
+            else if (p.PlantedRecipe == null) s.EmptyCount++;
+            // Growing crops may give part of their bonus too, but only a finished one can no longer take water.
+            else if (!p.State.CanWater) s.BonusCount++;
+            else
+            {
+                s.GrowingCount++;
+                if (p.State.Timer != null && (next == null || p.State.Timer.TicksLeft < next.State.Timer!.TicksLeft)) next = p;
+            }
         }
+        if (next is { PlantedRecipe: { } crop, State.Timer: { } timer })
+        {
+            s.NextCropName = crop.DisplayName?.Text;
+            s.NextCropIconUrl = _icons.Register("rec_" + crop.Recipe.Id, crop.Icon);
+            s.NextCropSeconds = TicksToSeconds(timer.TicksLeft);
+            s.NextCropProgress = Math.Clamp(timer.Progress, 0, 1);
+        }
+        return s;
+    }
+
+    private RanchingSummaryDto BuildRanchingSummary()
+    {
+        // The game marks an enclosure for attention at or below this value.
+        const double AttentionLevel = 0.75;
+
+        var s = new RanchingSummaryDto();
+        if (_ranching == null) return s;
+        FillPassiveSkill(s, _ranching, _ranching.Experience);
+        var ranch = _ranching.Passive;
+        s.RequiresAttention = ranch.RequiresAttention;
+        s.AnimalsWantingPets = ranch.GetAnimalsRequiringPets();
+
+        double happiness = 0;
+        var feed = new Dictionary<Item, long>();
+        foreach (var land in ranch.ActiveLand.Values)
+        {
+            if (!land.IsPurchased || land.ActiveEnclosure is not { } enclosure) continue;
+            s.EnclosureCount++;
+            if (enclosure.ActiveAnimals.Count == 0) continue;
+            foreach (var animal in enclosure.ActiveAnimals)
+            {
+                s.AnimalCount++;
+                happiness += animal.Happiness;
+                foreach (var food in animal.Recipe.Eats)
+                    feed[food.Item] = feed.GetValueOrDefault(food.Item) + food.Quantity;
+            }
+
+            string name = enclosure.CurrentEnclosure.DisplayName?.Text ?? "";
+            bool worn = enclosure.Maintenance <= AttentionLevel, hungry = enclosure.AvgHunger <= AttentionLevel;
+            if (worn) s.Issues.Add(new EnclosureIssueDto { Name = name, Kind = RepairPlanner.IsCritical(enclosure.Maintenance) ? "critical" : "repair", Value = enclosure.Maintenance });
+            if (hungry) s.Issues.Add(new EnclosureIssueDto { Name = name, Kind = "hungry", Value = enclosure.AvgHunger });
+            // Low happiness follows from the two above; name it only when it has another cause.
+            if (!worn && !hungry && (enclosure.AvgHappiness <= AttentionLevel || enclosure.AvgSatisfaction <= AttentionLevel))
+                s.Issues.Add(new EnclosureIssueDto { Name = name, Kind = "unhappy", Value = Math.Min(enclosure.AvgHappiness, enclosure.AvgSatisfaction) });
+        }
+        if (s.AnimalCount == 0) return s;
+
+        s.Happiness = Math.Clamp(happiness / s.AnimalCount, 0, 1);
+        s.NextProductSeconds = TicksToSeconds(ranch.ProductTimer.TicksLeft);
+        var supply = FeedSupply.Compute(
+            feed.Select(f => ((long)GetItemQty(f.Key), f.Value)),
+            TicksToSeconds(ranch.FoodConsumptionTimer.TicksLeft),
+            ranch.FoodConsumptionTimer.WaitTime / 1000.0);
+        s.FeedSeconds = supply?.Seconds;
+        s.IsFeedShort = supply?.NextMealShort ?? false;
+        s.CriticalRepair = BuildCriticalRepair(out _, out _);
         return s;
     }
 
@@ -2318,7 +2551,7 @@ public sealed class MelvorGameBridge : IGameBridge
                     Name = p.Plot.DisplayName?.Text ?? p.Plot.LocalId,
                     IsPurchased = p.IsPurchased,
                     CanPurchase = !p.IsPurchased && unlocked,
-                    PurchaseCostText = p.Plot.Costs != null ? string.Join(", ", ExtractCosts(p.Plot.Costs).Select(c => $"{c.Required:N0} {c.Name}")) : null,
+                    PurchaseCostText = p.Plot.Costs != null ? string.Join(", ", ExtractCosts(p.Plot.Costs).Select(c => $"{ShortNumber.Format(c.Required)} {c.Name}")) : null,
                     IsLocked = !p.IsPurchased && !unlocked,
                     UnlockConditions = unlocked ? new() : ExtractConditions(p.Plot.Requirements),
                     State = state,
@@ -2608,8 +2841,8 @@ public sealed class MelvorGameBridge : IGameBridge
     {
         var list = new List<string>();
         if (r == null) return list;
-        foreach (var i in r.Items) if (i.Item != null) list.Add($"{i.Quantity:N0} {SafePlural(i.Item.DisplayName, i.Quantity)}");
-        foreach (var c in r.Currency) if (c.Currency != null) list.Add($"{c.Quantity:N0} {c.Currency.DisplayName?.Text ?? c.Currency.LocalId}");
+        foreach (var i in r.Items) if (i.Item != null) list.Add($"{ShortNumber.Format(i.Quantity)} {SafePlural(i.Item.DisplayName, i.Quantity)}");
+        foreach (var c in r.Currency) if (c.Currency != null) list.Add($"{ShortNumber.Format(c.Quantity)} {c.Currency.DisplayName?.Text ?? c.Currency.LocalId}");
         if (!string.IsNullOrWhiteSpace(r.CustomRewards?.Text)) list.Add(StripBbCode(r.CustomRewards.Text));
         return list;
     }
@@ -2691,7 +2924,7 @@ public sealed class MelvorGameBridge : IGameBridge
     private static string SafePlural(GamesByMalcs.Melvor2.Localization.PluralString? ps, int count) =>
         ps?.GetPluralText(count) ?? "";
 
-    private static string StripBbCode(string s) => BbCode.Strip(s);
+    private static string StripBbCode(string s) => ShortNumber.UseCommonUnits(BbCode.Strip(s));
 
     private static string GetLocale()
     {
@@ -2711,9 +2944,52 @@ public sealed class MelvorGameBridge : IGameBridge
     private List<string> GetSkillUnlockConditions(GameEntity entity) =>
         _skillNavOptions.TryGetValue(entity.Id, out var opt) ? ExtractConditions(opt.Requirements) : new List<string>();
 
+    private FishingBaitDto BuildFishingBait(FishingBaitComponent bait) => new()
+    {
+        SelectedItemId = bait.SelectedBait?.Id,
+        Options = bait.BaitItems.Select(i => new FishingBaitOptionDto
+        {
+            Id = i.Id,
+            Name = SafePlural(i.DisplayName, 1),
+            IconUrl = _icons.Register("item_" + i.Id, i.Icon),
+            Quantity = GetItemQty(i),
+            Effects = i.Capabilities.TryGet<FishingBaitCapability>(out var cap) ? ExtractModifierValues(cap?.Bonuses) : new()
+        }).ToList()
+    };
+
+    /// <summary>
+    /// Null while the spot is locked, because the game shows "???" for its fish until then.
+    /// The game lists each fish's share among the fish; times the fish chance it is comparable with junk and other spots.
+    /// </summary>
+    private FishingSpotDto? BuildFishingSpot(ActiveFishingRecipe spot)
+    {
+        if (!AreConditionsMet(spot.Recipe.Requirements)) return null;
+
+        ItemChanceDto Chance(Item item, double chance) => new()
+        {
+            Id = item.Id,
+            Name = SafePlural(item.DisplayName, 1),
+            IconUrl = _icons.Register("item_" + item.Id, item.Icon),
+            Chance = chance
+        };
+
+        var products = spot.Recipe.RandomProducts;
+        double fishChance = spot.Stats.FishChance.Value;
+        double junkChance = spot.Stats.JunkChance.Value;
+        return new FishingSpotDto
+        {
+            Fish = products.Items.Select(p => Chance(p.Item, fishChance * products.GetItemChance(p))).ToList(),
+            Junk = junkChance > 0 && spot.Recipe.JunkItem != null ? Chance(spot.Recipe.JunkItem, junkChance) : null,
+            Specials = spot.Stats.SpecialProductChances.Values.Select(n => Chance(n.Value.Item, n.Value.Chance)).ToList(),
+            PriorityItemId = spot.PriorityProduct?.Id,
+            PriorityUnlocked = AreConditionsMet(spot.Location.PriorityRequirements),
+            PriorityConditions = ExtractConditions(spot.Location.PriorityRequirements)
+        };
+    }
+
     private RecipeCountInfoDto BuildFishingItemInfo(GameEntity entity, ActiveFishingRecipe rec, bool zh)
     {
-        int owned = 0;
+        long owned = 0;
         if (rec.PriorityProduct != null)
         {
             owned = GetItemQty(rec.PriorityProduct);

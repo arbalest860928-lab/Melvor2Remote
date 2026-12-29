@@ -13,6 +13,7 @@
     hubSub: localStorage.getItem(STORAGE_HUB_SUB) || 'bank',
     combatSub: localStorage.getItem(STORAGE_COMBAT_SUB) || 'fight',
     selectedSkillId: '',
+    centeredSkillId: '',
     selectedSkillCatId: '',
     selectedFarmCatId: '',
     selectedAreaCatId: '',
@@ -30,6 +31,7 @@
     snapshotPolling: false,
     tabFetchSeq: 0,
     tabAppliedSeq: 0,
+    pendingPassive: '', // Farming or Ranching command on its way, so a second tap cannot send it again.
     pendingSkill: null, // Recipe whose start/stop was tapped and not answered yet: { recId, stopping }
     skills: null,
     bank: null,
@@ -52,7 +54,15 @@
   const isZh = () => (state.locale || '').toLowerCase().startsWith('zh');
   const T = (zh, en) => (isZh() ? zh : en);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const fmt = (n) => Math.round(Number(n || 0)).toLocaleString();
+  const fmtFull = (n) => Math.round(Number(n || 0)).toLocaleString('en-US');
+  // Every number on screen goes through fmt. From one million up it is shortened to M, B or T, the same in every
+  // language and cut rather than rounded, so it never shows more than there is. Use fmtFull only where the
+  // exact number matters (choosing how many to buy or sell). ShortNumber.cs does the same for server texts.
+  const fmt = (n) => {
+    const v = Math.round(Number(n || 0));
+    const [size, unit] = v >= 1e12 ? [1e12, 'T'] : v >= 1e9 ? [1e9, 'B'] : v >= 1e6 ? [1e6, 'M'] : [0, ''];
+    return size ? (Math.floor(v / (size / 100)) / 100).toLocaleString('en-US') + unit : fmtFull(v);
+  };
   const fmtTime = (sec) => {
     sec = Math.max(0, Math.round(sec || 0));
     const h = Math.floor(sec / 3600);
@@ -576,26 +586,125 @@
   }
 
   // ---- Helper HTML fragments ----
+  // Shown under the item name: one line per material, then how many are owned.
+  // Materials show icon and name together, so they can be told apart with or without reading the language.
+  // On the right: how many items the materials make or, when they are not enough for one go, what is left of each.
   function renderRecipeCountLines(info) {
     if (!info) return '';
-    const qtyParts = [`${T('持有', 'Owned')} ${fmt(info.owned)}`];
-    if (info.craftableTimes !== null && info.craftableTimes !== undefined && !info.missingGoldOnly) {
-      qtyParts.push(`${T('可做', 'Can make')} ${fmt(info.craftableTimes)} ${T('次', 'x')}`);
+    const ings = info.ingredients || [];
+    const short = ings.some((i) => i.insufficient);
+    const rows = ings.map((i, n) => {
+      let right = '';
+      if (short) {
+        right = `<span class="need-right ${i.insufficient ? 'short' : ''}">${T('剩', 'Left')} ${fmt(i.available)}</span>`;
+      } else if (n === ings.length - 1 && info.craftableItems != null) {
+        right = `<span class="need-right">${T('可做', 'Can make')} <strong>${fmt(info.craftableItems)}</strong></span>`;
+      }
+      return `<span class="need-label">${n === 0 ? T('需要', 'Needs') : ''}</span>${imgTag(i.iconUrl, 'game-icon xs')}
+        <span class="need-body"><span>${esc(i.name)} <strong>×${fmt(i.required)}</strong></span>${right}</span>`;
+    }).join('');
+    const supply = info.equippedSupplyLabel
+      ? `<div>${esc(info.equippedSupplyLabel)}: ${fmt(info.equippedSupplyCount)}</div>` : '';
+    return `<div class="recipe-info">${rows ? `<div class="need-grid">${rows}</div>` : ''}${supply}<div>${T('持有', 'Owned')} ${fmt(info.owned)}</div></div>`;
+  }
+
+  // ---- Fishing: catch chances, priority fish and bait ----
+  // Rare finds go down to 0.006%, so small chances keep two digits instead of rounding to 0.
+  function fmtChance(chance) {
+    const pct = chance * 100;
+    if (pct <= 0) return '0%';
+    return (pct >= 1 ? Math.round(pct * 10) / 10 : Number(pct.toPrecision(2))) + '%';
+  }
+
+  function renderFishingSpot(rec) {
+    const spot = rec.fishing;
+    const rows = (label, items, cls = '') => items.map((i, n) =>
+      `<span class="need-label">${n === 0 ? label : ''}</span>${imgTag(i.iconUrl, 'game-icon xs')}
+        <span class="need-body ${cls}"><span>${esc(i.name)}</span><strong class="need-right">${fmtChance(i.chance)}</strong></span>`).join('');
+    return `<div class="recipe-info">
+      <div class="need-grid">${rows(T('漁獲', 'Fish'), spot.fish)}${rows(T('雜物', 'Junk'), spot.junk ? [spot.junk] : [])}${rows(T('特殊', 'Special'), spot.specials, 'special')}</div>
+      <div>${T('持有', 'Owned')} ${fmt(rec.itemInfo?.owned)}</div>
+    </div>`;
+  }
+
+  function renderPicker(attr, label, item, qty, locked) {
+    return `<button type="button" class="picker" ${attr} aria-haspopup="true">
+      <span class="picker-label">${label}</span>
+      ${item ? imgTag(item.iconUrl, 'game-icon sm') : ''}
+      <span class="picker-value ${item ? '' : 'muted'}">${item ? esc(item.name) : T('不指定', 'None')}</span>
+      ${qty == null ? '' : `<span class="picker-qty ${qty > 0 ? '' : 'red'}">×${fmt(qty)}</span>`}
+      ${locked ? '🔒' : CARET_ICON}
+    </button>`;
+  }
+
+  function renderPriorityPicker(rec) {
+    const spot = rec.fishing;
+    return renderPicker(`data-fish-priority="${esc(rec.id)}"`, T('優先', 'Priority'),
+      spot.fish.find((f) => f.id === spot.priorityItemId), null, !spot.priorityUnlocked);
+  }
+
+  function renderBaitPicker(bait) {
+    const item = bait.options.find((o) => o.id === bait.selectedItemId);
+    return renderPicker('data-fish-bait="1"', T('魚餌', 'Bait'), item, item?.quantity, false);
+  }
+
+  // Shows the choice at once. The list fetched after the command brings the new chances, or the old choice if it failed.
+  async function sendFishingChoice(payload, apply) {
+    closeDropdown();
+    apply();
+    renderSkills(true);
+    if (!await sendCommand(payload)) fetchTabData('skills');
+  }
+
+  function fishingOption(item, selected, note, right, disabled = false) {
+    return `<button type="button" class="dropdown-item ${selected ? 'is-selected' : ''}" data-pick="${esc(item?.id || '')}" ${disabled ? 'disabled' : ''}>
+      ${item ? imgTag(item.iconUrl) : ''}
+      <span class="grow"><span class="bold">${item ? esc(item.name) : T('不指定', 'None')}</span>${note ? `<span class="tiny muted dropdown-note">${esc(note)}</span>` : ''}</span>
+      ${right ? `<span class="eat-stats">${right}</span>` : ''}
+    </button>`;
+  }
+
+  function wireFishingOptions(onPick) {
+    document.querySelectorAll('#dropdown [data-pick]').forEach((b) => b.addEventListener('click', () => onPick(b.dataset.pick)));
+  }
+
+  function findFishingRecipe(id) {
+    for (const s of state.skills?.skills || [])
+      for (const c of s.categories || [])
+        for (const sub of c.subcategories || [])
+          for (const rec of sub.recipes || [])
+            if (rec.fishing && rec.id === id) return rec;
+    return null;
+  }
+
+  function openPriorityMenu(anchor) {
+    const recipeId = anchor.dataset.fishPriority;
+    const spot = findFishingRecipe(recipeId)?.fishing;
+    if (!spot) return;
+    if (!spot.priorityUnlocked) {
+      openDropdown(anchor, T('優先魚類尚未解鎖', 'Priority fish is locked'), `<div class="lock-conditions dropdown-empty">🔒 ${esc(spot.priorityConditions.join(' · '))}</div>`);
+      return;
     }
-    if (info.outputQuantity > 1) {
-      qtyParts.push(`${T('每次', 'Each')} ${fmt(info.outputQuantity)}`);
-    }
-    let line1 = `<div class="small muted">${qtyParts.join(' · ')}</div>`;
-    if (info.equippedSupplyLabel) {
-      line1 += `<div class="small muted">${esc(info.equippedSupplyLabel)}: ${fmt(info.equippedSupplyCount)}</div>`;
-    }
-    let line2 = '';
-    if (info.ingredients && info.ingredients.length > 0) {
-      line2 = `<div class="ing-line">${info.ingredients.map((i) =>
-        `<span class="ing-chip ${i.insufficient ? 'short' : ''}">${imgTag(i.iconUrl, 'game-icon xs')}<strong>×${fmt(i.required)}</strong> ${T('剩', 'have')} ${fmt(i.available)}</span>`
-      ).join('')}</div>`;
-    }
-    return line1 + line2;
+    openDropdown(anchor, T('優先魚類：每次多一次機會釣到它', 'Priority fish: one extra chance to catch it'),
+      fishingOption(null, !spot.priorityItemId) +
+      spot.fish.map((f) => fishingOption(f, f.id === spot.priorityItemId, '', fmtChance(f.chance))).join(''));
+    wireFishingOptions((itemId) => sendFishingChoice({ action: 'fishing_priority', recipeId, itemId }, () => {
+      const rec = findFishingRecipe(recipeId);
+      if (rec) rec.fishing.priorityItemId = itemId || null;
+    }));
+  }
+
+  function openBaitMenu(anchor) {
+    const fishing = () => state.skills?.skills.find((s) => s.bait);
+    const bait = fishing()?.bait;
+    if (!bait) return;
+    openDropdown(anchor, T('魚餌：所有釣點共用', 'Bait: used at every spot'),
+      fishingOption(null, !bait.selectedItemId) +
+      bait.options.map((o) => fishingOption(o, o.id === bait.selectedItemId, (o.effects || []).join(' · '), `×${fmt(o.quantity)}`, o.quantity < 1)).join(''));
+    wireFishingOptions((itemId) => sendFishingChoice({ action: 'fishing_bait', itemId }, () => {
+      const skill = fishing();
+      if (skill) skill.bait.selectedItemId = itemId || null;
+    }));
   }
 
   const SKULL_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M8 1a6 6 0 0 0-6 6c0 2.1 1 3.6 2.5 4.5V14a1 1 0 0 0 1 1h5a1 1 0 0 0 1-1v-2.5C13 10.6 14 9.1 14 7a6 6 0 0 0-6-6ZM5.5 6a1.6 1.6 0 1 1 0 3.2 1.6 1.6 0 0 1 0-3.2Zm5 0a1.6 1.6 0 1 1 0 3.2 1.6 1.6 0 0 1 0-3.2ZM8 9.5l1 1.8H7Z"/></svg>';
@@ -719,8 +828,10 @@
     if (!s) { patchHtml(el, `<div class="card muted">${T('載入中...', 'Loading...')}</div>`); return; }
 
     let html = '';
-    if (s.alerts && s.alerts.length > 0) {
-      html += s.alerts.map((a) => `
+    // Ready crops have their own place and button in the Farming part below.
+    const alerts = (s.alerts || []).filter((a) => a.id !== 'crops_ready' || !s.farmingSummary?.isVisible);
+    if (alerts.length > 0) {
+      html += alerts.map((a) => `
         <div class="card" style="padding:14px 16px">
           <div class="row-between">
             <strong class="${a.severity === 'danger' ? 'red' : a.severity === 'warn' ? 'gold' : ''}">${esc(a.title)}</strong>
@@ -729,7 +840,7 @@
           </div>
           <div class="small muted" style="margin-top:2px">${esc(a.detail)}</div>
         </div>`).join('');
-    } else {
+    } else if (!s.farmingSummary?.readyCount && !s.ranchingSummary?.requiresAttention && !s.ranchingSummary?.isFeedShort) {
       html += `<div class="overview-status">${T('目前無待處理事項。', 'No issues detected.')}</div>`;
     }
 
@@ -790,11 +901,11 @@
       }
     }
 
+    html += renderPassiveSkills(s.farmingSummary, s.ranchingSummary);
+
     const g = s.gains || { windowMinutes: 60, effectiveMinutes: 0, items: [] };
     let bankSub = `${s.bankSummary.usedSlots} / ${s.bankSummary.maxSlots} ${T('倉庫空間', 'bank slots')}`;
-    if (s.farmingSummary.readyCount > 0) {
-      bankSub += ` · <span class="green">${s.farmingSummary.readyCount} ${T('可收成', 'ready')}</span>`;
-    } else if (g.items && g.items.length > 0) {
+    if (g.items && g.items.length > 0) {
       bankSub += ` · ${T(`近期獲得 ${g.items.length} 項物品`, `${g.items.length} items gained lately`)}`;
     }
     html += `<div class="card">
@@ -824,8 +935,145 @@
         switchTab('skills');
       });
     });
+    el.querySelectorAll('[data-passive]').forEach((b) => on(b, 'click', () => {
+      if (b.dataset.passive === 'ranch_repair_critical') openRepairConfirm();
+      else sendPassiveCommand({ action: b.dataset.passive });
+    }));
     const winBtn = document.getElementById('gains-win-btn');
     if (winBtn) on(winBtn, 'click', openGainsWindowModal);
+  }
+
+  // Farming and Ranching run by themselves next to the active action, so they share one card.
+  function renderPassiveSkills(farm, ranch) {
+    const rows = [];
+    if (farm?.isVisible) rows.push(renderPassiveRow('farm', farm, T(`${fmt(farm.totalPlots)} 塊農地`, `${fmt(farm.totalPlots)} plots`), farmingStatus(farm)));
+    if (ranch?.isVisible) rows.push(renderPassiveRow('ranch', ranch, T(`${fmt(ranch.animalCount)} 隻動物`, `${fmt(ranch.animalCount)} animals`), ranchingStatus(ranch)));
+    return rows.length ? `<div class="card passive-card" data-key="passive-skills">${rows.join('')}</div>` : '';
+  }
+
+  function renderPassiveRow(key, skill, size, status) {
+    const chip = skill.isLocked ? ['', `🔒 ${T('未解鎖', 'Locked')}`] : status.chip;
+    return `<div class="passive-row" data-key="passive:${key}">
+      <div class="row" style="gap:12px">
+        <span class="icon-tile md">${imgTag(skill.iconUrl)}</span>
+        <div class="grow">
+          <div class="passive-name">${esc(skill.name)}</div>
+          <div class="small muted">${skill.isLocked ? esc(skill.unlockConditions.join(' · ')) : `${T('等級', 'Level')} ${skill.level} · ${size}`}</div>
+        </div>
+        <span class="passive-chip ${chip[0]}">${chip[1]}</span>
+      </div>
+      ${skill.isLocked ? '' : status.body}
+    </div>`;
+  }
+
+  const passiveStats = (stats) => `<div class="passive-stats">${stats.map(([label, value, cls]) =>
+    `<div><div class="passive-value ${cls || ''}">${value}</div><div class="tiny muted">${label}</div></div>`).join('')}</div>`;
+  const passiveNotes = (notes) => notes.map(([cls, text]) => `<div class="passive-note ${cls}">${text}</div>`).join('');
+  // Feed can last for weeks, where hours alone are hard to read.
+  const fmtLongTime = (sec) => (sec >= 172800 ? `${fmt(Math.floor(sec / 86400))}d ${Math.floor((sec % 86400) / 3600)}h` : fmtTime(sec));
+  const pct = (v) => `${Math.floor((v || 0) * 100 + 1e-6)}%`;
+
+  const LINE_ICON = (d) => `<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="${d}"/></svg>`;
+  const SPROUT_ICON = LINE_ICON('M8 14.5V7M8 9C8 5.5 5.5 4 2 4c0 3.500 2.500 5 6 5ZM8 7c0-3 2-5 6-5 0 3.500-2.500 5-6 5Z');
+  const HEART_ICON = LINE_ICON('M8 13.500 2.800 8.300a3.200 3.200 0 0 1 4.600-4.500L8 4.400l.6-.6a3.200 3.200 0 0 1 4.600 4.500Z');
+  const WRENCH_ICON = LINE_ICON('M10 6a3.700 3.700 0 0 0 4.300-4.300L12 4 10.500 2.500 8.200 4.200A3.700 3.700 0 0 0 7 7L2 12a1.400 1.400 0 0 0 2 2l5-5a3.700 3.700 0 0 0 5-3.500');
+  const passiveButton = (action, tone, icon, label) =>
+    `<button type="button" class="pill-btn passive-btn ${tone}" data-passive="${action}" ${state.pendingPassive ? 'disabled' : ''}>${icon}<span>${state.pendingPassive === action ? T('處理中…', 'Working…') : label}</span></button>`;
+  const passiveActions = (buttons) => (buttons.length ? `<div class="passive-actions">${buttons.join('')}</div>` : '');
+
+  async function sendPassiveCommand(payload) {
+    if (state.pendingPassive) return;
+    state.pendingPassive = payload.action;
+    renderCurrentTab(true);
+    try {
+      await sendCommand(payload);
+    } finally {
+      state.pendingPassive = '';
+      renderCurrentTab(true);
+    }
+  }
+
+  // Repairs spend resources, so show exactly what is repaired and what it takes before anything happens.
+  function openRepairConfirm() {
+    const plan = state.snapshot?.ranchingSummary?.criticalRepair;
+    if (!plan) return;
+    const body = `
+      <div class="section-label">${T(`要修理的圍欄（${plan.enclosures.length}）`, `Enclosures to repair (${plan.enclosures.length})`)}</div>
+      ${plan.enclosures.map((e) => `<div class="repair-line">
+        <span class="grow"><strong>${esc(e.name)}</strong>${e.landName ? ` <span class="small muted">${esc(e.landName)}</span>` : ''}</span>
+        <span><span class="red">${pct(e.maintenance)}</span> <span class="muted">→</span> <span class="green">100%</span></span>
+      </div>`).join('')}
+      <div class="section-label">${T('總共花費', 'Total cost')}</div>
+      ${plan.costs.map((c) => `<div class="repair-line">
+        <span class="row grow">${imgTag(c.iconUrl, 'game-icon sm')}<span class="grow">${esc(c.name)}</span></span>
+        <span class="repair-cost"><strong class="${c.insufficient ? 'red' : ''}">${fmtFull(c.required)}</strong><span class="tiny muted">${T('持有', 'Owned')} ${fmt(c.available)}</span></span>
+      </div>`).join('')}
+      ${plan.canAfford ? '' : `<div class="passive-note red">${T('資源不足，無法修理。', 'Not enough resources to repair.')}</div>`}`;
+    openModal(T('修理危急圍欄', 'Repair critical enclosures'), body,
+      `<button type="button" class="pill-btn grow" id="repair-cancel">${T('取消', 'Cancel')}</button><button type="button" class="pill-btn primary grow" id="repair-ok" ${plan.canAfford ? '' : 'disabled'}>${T('確認修理', 'Repair')}</button>`);
+    on(document.getElementById('repair-cancel'), 'click', closeModal);
+    on(document.getElementById('repair-ok'), 'click', () => {
+      closeModal();
+      sendPassiveCommand({ action: 'ranch_repair_critical', planId: plan.planId });
+    });
+  }
+
+  function farmingStatus(f) {
+    const chip = f.readyCount > 0 ? ['green', T('可收成', 'Ready')]
+      : f.emptyCount > 0 ? ['gold', T('有空地', 'Empty plots')]
+      : f.growingCount > 0 ? ['', T('生長中', 'Growing')]
+      : f.bonusCount > 0 ? ['green', T('加成中', 'Giving bonus')]
+      : ['', T('尚無農地', 'No plots')];
+    if (f.totalPlots === 0) return { chip, body: '' };
+    const stats = [
+      [T('可收成', 'Ready'), fmt(f.readyCount), f.readyCount > 0 ? 'green' : ''],
+      [T('生長中', 'Growing'), fmt(f.growingCount)],
+      [T('空地', 'Empty'), fmt(f.emptyCount), f.emptyCount > 0 ? 'gold' : ''],
+    ];
+    if (f.bonusCount > 0) stats.push([T('加成中', 'Bonus'), fmt(f.bonusCount)]);
+    const next = !f.nextCropName ? '' : `<div class="passive-next">
+      <div class="row-between small">
+        <span class="row grow">${imgTag(f.nextCropIconUrl, 'game-icon sm')}<span class="grow passive-crop">${esc(f.nextCropName)}</span></span>
+        <span>${T(`${fmtTime(f.nextCropSeconds)} 後成熟`, `ready in ${fmtTime(f.nextCropSeconds)}`)}</span>
+      </div>
+      <div class="prog-track thin"><div class="prog-fill green" style="width:${Math.round(f.nextCropProgress * 100)}%"></div></div>
+    </div>`;
+    const notes = f.waterableCount > 0 ? [['', T(`${f.waterableCount} 塊農地可以澆水`, `${f.waterableCount} plots can be watered`)]] : [];
+    const actions = f.readyCount > 0 ? [passiveButton('farm_harvest_all', 'good', SPROUT_ICON, T('全部收成', 'Harvest all'))] : [];
+    return { chip, body: passiveStats(stats) + next + passiveNotes(notes) + passiveActions(actions) };
+  }
+
+  function ranchingStatus(r) {
+    if (r.animalCount === 0) {
+      return { chip: ['', r.enclosureCount > 0 ? T('尚無動物', 'No animals') : T('尚無圍欄', 'No enclosure')], body: '' };
+    }
+    const notes = [];
+    if (r.isFeedShort) notes.push(['red', T('飼料不夠下一餐', 'Not enough feed for the next meal')]);
+    // Enclosures wear down together, so name the worst one and count the rest instead of listing them all.
+    for (const kind of ['hungry', 'critical', 'repair', 'unhappy']) {
+      const found = r.issues.filter((i) => i.kind === kind).sort((x, y) => x.value - y.value);
+      if (!found.length) continue;
+      const name = esc(found[0].name), value = pct(found[0].value), n = found.length;
+      const zh = n > 1 ? `${name}等 ${n} 處` : name, en = n > 1 ? `${name} and ${n - 1} more` : name;
+      const low = n > 1 ? '最低 ' : '', lowEn = n > 1 ? 'lowest ' : '';
+      notes.push(kind === 'critical' ? ['red', T(`${zh}岌岌可危，維護度${low || ' '}${value}`, `Critical wear: ${en}, ${lowEn}${value}`)]
+        : kind === 'repair' ? ['gold', T(`${zh}需要修理，維護度${low || ' '}${value}`, `Needs repair: ${en}, ${lowEn}${value}`)]
+        : kind === 'hungry' ? ['red', T(`${zh}的動物餓了，飽足度${low || ' '}${value}`, `Hungry animals: ${en}, ${lowEn}${value} fed`)]
+        : ['gold', T(`${zh}的動物心情偏低，${low}${value}`, `Unhappy animals: ${en}, ${lowEn}${value}`)]);
+    }
+    if (r.animalsWantingPets > 0) notes.push(['gold', T(`${fmt(r.animalsWantingPets)} 隻動物想被撫摸`, `${fmt(r.animalsWantingPets)} animals want to be petted`)]);
+    const chip = notes.length || r.requiresAttention ? [r.isFeedShort || r.criticalRepair ? 'red' : 'gold', T('需要照料', 'Needs care')] : ['green', T('狀況良好', 'All good')];
+    return {
+      chip,
+      body: passiveStats([
+        [T('心情', 'Happiness'), pct(r.happiness), r.happiness <= 0.75 ? 'gold' : ''],
+        [T('下次產出', 'Next produce'), fmtTime(r.nextProductSeconds)],
+        [T('飼料可撐', 'Feed lasts'), r.feedSeconds == null ? T('不需飼料', 'Not needed') : fmtLongTime(r.feedSeconds), r.isFeedShort ? 'red' : ''],
+      ]) + passiveNotes(notes) + passiveActions([
+        ...(r.animalsWantingPets > 0 ? [passiveButton('ranch_pet_all', 'primary', HEART_ICON, T('全部撫摸', 'Pet all'))] : []),
+        ...(r.criticalRepair ? [passiveButton('ranch_repair_critical', 'danger', WRENCH_ICON, T('修理危急圍欄', 'Repair critical'))] : []),
+      ]),
+    };
   }
 
   function openGainsWindowModal() {
@@ -885,6 +1133,33 @@
     }
   }
 
+  // The chosen skill's tab opens up to show how far the next level is, so no separate level card is needed.
+  function renderSkillTab(s, selected) {
+    const label = `<span>${esc(s.name)} ${s.isLocked ? '🔒' : s.level}</span>`;
+    if (!selected || s.isLocked) {
+      return `<button type="button" class="h-tab ${selected ? 'is-active' : ''} ${s.isLocked ? 'is-locked' : ''}" data-key="skill:${esc(s.id)}" data-skill-id="${esc(s.id)}">
+        ${imgTag(s.iconUrl, 'game-icon sm')}${label}
+      </button>`;
+    }
+    const atCap = s.isAtLevelCap || s.level >= (s.levelCap || 99);
+    return `<button type="button" class="h-tab is-active is-open" data-key="skill:${esc(s.id)}" data-skill-id="${esc(s.id)}">
+        ${imgTag(s.iconUrl, 'game-icon sm')}<span class="tab-level">
+          <span class="tab-level-head">${label}<span class="tab-xp">${atCap ? T('已滿級', 'Max') : T(`還差 ${fmt(s.xpToNext)} XP`, `${fmt(s.xpToNext)} XP left`)}</span></span>
+          <span class="prog-track"><span class="prog-fill" style="width:${atCap ? 100 : Math.round((s.progress || 0) * 100)}%"></span></span>
+        </span>
+      </button>`;
+  }
+
+  // Centres the chosen tab once per choice, so it never fights the user's own scrolling.
+  function centerSkillTab(bar, skillId) {
+    if (!bar || !bar.clientWidth || state.centeredSkillId === skillId) return;
+    const tab = bar.querySelector('.is-active');
+    if (!tab) return;
+    const left = tab.offsetLeft - bar.offsetLeft - (bar.clientWidth - tab.offsetWidth) / 2;
+    bar.scrollTo({ left, behavior: state.centeredSkillId ? 'smooth' : 'auto' });
+    state.centeredSkillId = skillId;
+  }
+
   function renderSkills(force) {
     syncSkillsWithSnapshot();
     const el = document.getElementById('tab-skills');
@@ -904,10 +1179,7 @@
     const skill = data.skills.find((s) => s.id === state.selectedSkillId) || data.skills[0];
     if (!skill) { patchHtml(el, ''); return; }
 
-    let html = `<div class="h-tabs skill-list-tabs">${data.skills.map((s) => `
-      <button type="button" class="h-tab ${s.id === skill.id ? 'is-active' : ''} ${s.isLocked ? 'is-locked' : ''}" data-skill-id="${esc(s.id)}">
-        ${imgTag(s.iconUrl, 'game-icon sm')}<span>${esc(s.name)} ${s.isLocked ? '🔒' : s.level}</span>
-      </button>`).join('')}</div>`;
+    let html = `<div class="h-tabs skill-list-tabs">${data.skills.map((s) => renderSkillTab(s, s.id === skill.id)).join('')}</div>`;
 
     if (skill.isLocked) {
       html += `<div class="card is-locked">
@@ -917,22 +1189,12 @@
     } else if (skill.isFarming) {
       html += renderFarmingContent(data.farming);
     } else {
-      const skAtCap = skill.isAtLevelCap || skill.level >= (skill.levelCap || 99);
-      const skXpText = skAtCap
-        ? T('已滿級', 'Max')
-        : T(`還差 ${fmt(skill.xpToNext)} XP 升至 ${skill.level + 1}`, `${fmt(skill.xpToNext)} XP to ${skill.level + 1}`);
-      html += `<div class="skill-xp-bar">
-        <div class="row-between small" style="margin-bottom:6px">
-          <strong class="gold">${esc(skill.name)} Lv.${skill.level}</strong>
-          <span class="muted">${skXpText}</span>
-        </div>
-        <div class="prog-track thin"><div class="prog-fill" style="width:${Math.round((skill.progress || 0) * 100)}%"></div></div>
-      </div>`;
       const cats = skill.categories || [];
       if (!state.selectedSkillCatId || !cats.some((c) => c.id === state.selectedSkillCatId)) {
         state.selectedSkillCatId = skill.activeCategoryId || cats[0]?.id || '';
       }
       const cat = cats.find((c) => c.id === state.selectedSkillCatId) || cats[0];
+      if (skill.bait) html += renderBaitPicker(skill.bait);
       if (cats.length > 1) {
         html += `<div class="h-tabs skill-cat-tabs">${cats.map((c) => `
           <button type="button" class="h-tab ${c.id === cat?.id ? 'is-active' : ''} ${c.isLocked ? 'is-locked' : ''}" data-cat-id="${esc(c.id)}">
@@ -952,17 +1214,19 @@
             const locked = rec.isLocked;
             const cant = locked || !rec.canStart;
             html += `<div class="card ${locked ? 'is-locked' : ''} ${rec.isActive ? 'is-active-border' : ''}" data-key="rec:${esc(rec.id)}">
-              <div class="row-between">
+              <div class="recipe-row">
                 <div class="row grow"><span class="icon-tile md">${imgTag(rec.iconUrl)}</span><div class="grow">
                   <div class="bold">${esc(rec.name)} ${locked ? '🔒' : ''}</div>
-                  ${locked ? `<div class="lock-conditions">${esc(rec.unlockConditions.join(' · '))}</div>` : renderRecipeCountLines(rec.itemInfo)}
+                  ${locked ? `<div class="lock-conditions">${esc(rec.unlockConditions.join(' · '))}</div>` : rec.fishing ? renderFishingSpot(rec) : renderRecipeCountLines(rec.itemInfo)}
                 </div></div>
                 ${locked ? `<span class="lock-badge">🔒</span>`
-                  : state.pendingSkill?.recId === rec.id ? `<button type="button" class="pill-btn sm" disabled>${state.pendingSkill.stopping ? T('停止中…', 'Stopping…') : T('啟動中…', 'Starting…')}</button>`
+                  : state.pendingSkill?.recId === rec.id ? `<button type="button" class="pill-btn sm pending" disabled>${state.pendingSkill.stopping ? T('停止中…', 'Stopping…') : T('啟動中…', 'Starting…')}</button>`
                   : rec.isActive ? `<button type="button" class="pill-btn sm danger" data-stop-rec="${esc(rec.id)}">${T('停止', 'Stop')}</button>`
-                  : cant ? `<span class="tiny red">${esc(rec.blockedReason || T('材料不足', 'Short'))}</span>`
+                  : cant && rec.itemInfo?.ingredients?.some((i) => i.insufficient) ? '<span class="action-space"></span>'
+                  : cant ? `<span class="tiny red blocked-note">${esc(rec.blockedReason || T('材料不足', 'Short'))}</span>`
                   : `<button type="button" class="pill-btn sm primary" data-start-skill="${esc(skill.id)}" data-start-cat="${esc(cat.id)}" data-start-rec="${esc(rec.id)}">${T('開始', 'Start')}</button>`}
               </div>
+              ${rec.fishing ? renderPriorityPicker(rec) : ''}
             </div>`;
           }
         }
@@ -971,7 +1235,9 @@
 
     patchHtml(el, html);
     const newSkillBar = el.querySelector('.skill-list-tabs');
-    if (newSkillBar) newSkillBar.scrollLeft = savedSkillScroll;
+    // Setting it again, even to the same value, would stop a smooth scroll halfway.
+    if (newSkillBar && newSkillBar.scrollLeft !== savedSkillScroll) newSkillBar.scrollLeft = savedSkillScroll;
+    centerSkillTab(newSkillBar, skill.id);
     const newCatTabs = el.querySelector('.skill-cat-tabs');
     if (newCatTabs) newCatTabs.scrollLeft = savedCatScroll;
 
@@ -994,6 +1260,8 @@
     el.querySelectorAll('[data-stop-rec]').forEach((b) => {
       on(b, 'click', () => sendSkillCommand(b.dataset.stopRec, { action: 'stop' }));
     });
+    el.querySelectorAll('[data-fish-priority]').forEach((b) => on(b, 'click', () => openPriorityMenu(b)));
+    el.querySelectorAll('[data-fish-bait]').forEach((b) => on(b, 'click', () => openBaitMenu(b)));
     el.querySelectorAll('[data-farm-cat]').forEach((b) => {
       on(b, 'click', () => {
         state.selectedFarmCatId = b.dataset.farmCat;
@@ -1057,14 +1325,14 @@
     const compostHtml = (farm.composts || []).length === 0 ? '' : `
       <div class="section-label">${T('堆肥（選填）', 'Compost (optional)')}</div>
       <div class="h-tabs">${`<button type="button" class="h-tab is-active" data-compost="">${T('不使用', 'None')}</button>` +
-        farm.composts.map((co) => `<button type="button" class="h-tab" data-compost="${esc(co.id)}">${esc(co.name)} ×${co.quantity}</button>`).join('')}</div>`;
+        farm.composts.map((co) => `<button type="button" class="h-tab" data-compost="${esc(co.id)}">${esc(co.name)} ×${fmt(co.quantity)}</button>`).join('')}</div>`;
     const seedsHtml = (cat.seeds || []).map((sd) => `
       <div class="card ${sd.isLocked ? 'is-locked' : ''}">
         <div class="row-between">
           <div class="row grow">${imgTag(sd.iconUrl)}<div class="grow">
             <div class="bold">${esc(sd.name)}</div>
             ${sd.isLocked ? `<div class="lock-conditions">${esc(sd.unlockConditions.join(' · '))}</div>`
-              : `<div class="small ${sd.owned < sd.seedCost ? 'red' : 'muted'}">${T('持有', 'Owned')} ${sd.owned} / ${T('需要', 'Need')} ${sd.seedCost}</div>`}
+              : `<div class="small ${sd.owned < sd.seedCost ? 'red' : 'muted'}">${T('持有', 'Owned')} ${fmt(sd.owned)} / ${T('需要', 'Need')} ${fmt(sd.seedCost)}</div>`}
           </div></div>
           ${sd.isLocked ? `<span class="lock-badge">🔒</span>`
             : `<button type="button" class="pill-btn sm primary" data-plant-seed="${esc(sd.id)}" ${sd.owned < sd.seedCost ? 'disabled' : ''}>${T('種植', 'Plant')}</button>`}
@@ -1534,7 +1802,7 @@
         <div class="prog-track" style="margin-top:6px"><div class="prog-fill green" style="width:${cat.percent}%"></div></div>
         ${cat.hasDetails && open ? `<div style="margin-top:8px">${(cat.entries || []).map((e) => `
           <div class="row-between" style="padding:4px 0;border-top:1px solid var(--border)">
-            <div class="row">${e.isUnknown ? `<span class="game-icon sm" style="text-align:center">?</span>` : imgTag(e.iconUrl, 'game-icon sm')}<span class="${e.isComplete ? 'green' : ''}">${esc(e.name)}</span></div>
+            <div class="row">${!e.isUnknown ? imgTag(e.iconUrl, 'game-icon sm') : e.iconUrl ? `<span class="silhouette">${imgTag(e.iconUrl, 'game-icon sm')}</span>` : `<span class="game-icon sm" style="text-align:center">?</span>`}<span class="${e.isComplete ? 'green' : ''}">${esc(e.name)}</span></div>
             <span class="tiny muted">${esc(e.valueText)}</span>
           </div>`).join('')}</div>` : ''}
       </div>`;
@@ -1555,8 +1823,8 @@
     const prices = isSell
       ? [{ required: target.unitSellPrice, name: target.sellCurrencyName || 'GP' }]
       : (target.unitCosts || []);
-    const priceText = (n) => prices.map((c) => `${fmt(n * c.required)} ${c.name}`).join(' + ');
-    const confirmLabel = (n) => [`${isSell ? T('賣出', 'Sell') : T('購買', 'Buy')}${single ? '' : ' ' + fmt(n)}`, priceText(n)].filter(Boolean).join(' · ');
+    const priceText = (n) => prices.map((c) => `${fmtFull(n * c.required)} ${c.name}`).join(' + ');
+    const confirmLabel = (n) => [`${isSell ? T('賣出', 'Sell') : T('購買', 'Buy')}${single ? '' : ' ' + fmtFull(n)}`, priceText(n)].filter(Boolean).join(' · ');
     // Upgrades (or anything only one more of can be bought) leave no quantity to choose.
     const single = !isSell && maxQty <= 1;
 
@@ -1568,7 +1836,7 @@
         <div>
           <div class="bold">${esc(target.name)}</div>
           <div class="small muted">${esc([
-            single ? '' : `${isSell ? T('持有', 'Owned') : T('最多可買', 'Max affordable')}: ${fmt(maxQty)}`,
+            single ? '' : `${isSell ? T('持有', 'Owned') : T('最多可買', 'Max affordable')}: ${fmtFull(maxQty)}`,
             priceText(1),
           ].filter(Boolean).join(' · '))}</div>
         </div>
@@ -1579,7 +1847,7 @@
         <button type="button" class="qty-step-btn" id="q-plus">+</button>
       </div>
       <div class="qty-quick-grid">
-        ${increments.map((n) => `<button type="button" class="pill-btn sm" data-q-add="${n}">+${fmt(n)}</button>`).join('')}
+        ${increments.map((n) => `<button type="button" class="pill-btn sm" data-q-add="${n}">+${fmtFull(n)}</button>`).join('')}
         <button type="button" class="pill-btn sm" id="q-zero">${T('歸零', 'Clear')}</button>
         ${isSell && maxQty > 1 ? `<button type="button" class="pill-btn sm" id="q-keep1">${T('All but one', 'All but one')}</button>` : ''}
         <button type="button" class="pill-btn sm" id="q-all">${isSell ? 'All' : 'Max'}</button>

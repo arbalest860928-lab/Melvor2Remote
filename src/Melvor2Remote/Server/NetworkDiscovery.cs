@@ -57,6 +57,28 @@ public static class NetworkDiscovery
             .ToList();
     }
 
+    /// <summary>
+    /// Picks the address to serve on: the saved choice whenever it can still work, otherwise the best replacement.
+    /// The listener accepts on every interface and the address only drives the QR code and the client filter,
+    /// so a saved address whose interface is not up yet (Tailscale still connecting after boot) is kept:
+    /// it starts working as soon as the interface appears.
+    /// </summary>
+    public static string ResolveStartIp(string? savedIp, IReadOnlyList<NetworkEndpointOption> endpoints)
+    {
+        string best = endpoints.Count > 0 ? endpoints[0].Ip : "127.0.0.1";
+        if (!IPAddress.TryParse(savedIp, out var saved) || IPAddress.IsLoopback(saved)) return best;
+        if (endpoints.Any(e => e.Ip == savedIp)) return savedIp!;
+
+        if (IsTailscaleAddress(saved))
+            return endpoints.FirstOrDefault(e => e.IsTailscale)?.Ip ?? savedIp!;
+
+        // A LAN address that is gone was usually reassigned by DHCP: prefer the same subnet.
+        string subnet = savedIp![..(savedIp!.LastIndexOf('.') + 1)];
+        var sameSubnet = endpoints.FirstOrDefault(e => e.Ip.StartsWith(subnet, StringComparison.Ordinal));
+        if (sameSubnet != null) return sameSubnet.Ip;
+        return best == "127.0.0.1" ? savedIp : best;
+    }
+
     public static bool IsTailscaleAddress(IPAddress ip)
     {
         if (ip.AddressFamily != AddressFamily.InterNetwork) return false;
