@@ -672,7 +672,6 @@ html, body {
   gap: 4px;
   padding: 0 5px 0 9px;
 }
-.eat-icon { width: 18px; height: 18px; border-radius: 4px; background: transparent; }
 .eat-name {
   min-width: 0;
   overflow: hidden;

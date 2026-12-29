@@ -619,9 +619,9 @@
   function renderEatControls(c) {
     const food = c.selectedFood;
     const canEat = !!food && food.quantity > 0;
-    const stats = food ? `+${fmt(food.healAmount)} HP．${fmt(food.quantity)}${T('個', '')}` : '';
+    const stats = food ? `+${fmt(food.healAmount)} HP · ${fmt(food.quantity)}${T('個', '')}` : '';
     const main = food
-      ? `${imgTag(food.iconUrl, 'game-icon eat-icon')}<span class="eat-name">${esc(food.name)}</span><span class="eat-stats">${stats}</span>`
+      ? `<span class="eat-name">${esc(food.name)}</span><span class="eat-stats">${stats}</span>`
       : `<span class="eat-name">${T('選擇食物', 'Select Food')}</span>`;
     return `
       <div class="combat-actions">
@@ -1187,7 +1187,7 @@
         return `<button type="button" class="dropdown-item ${selected ? 'is-selected' : ''}" data-pick-food="${esc(f.itemId)}">
           ${imgTag(f.iconUrl)}
           <span class="grow"><span class="bold">${esc(f.name)}</span>${notes ? `<span class="tiny muted dropdown-note">${esc(notes)}</span>` : ''}</span>
-          <span class="eat-stats green">+${fmt(f.healAmount)} HP．${fmt(f.quantity)}${T('個', '')}</span>
+          <span class="eat-stats green">+${fmt(f.healAmount)} HP · ${fmt(f.quantity)}${T('個', '')}</span>
         </button>`;
       }).join('');
     openDropdown(anchor, T('選擇食物', 'Select Food'), html);
