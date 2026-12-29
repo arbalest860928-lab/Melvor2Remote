@@ -31,6 +31,7 @@
     snapshotPolling: false,
     tabFetchSeq: 0,
     tabAppliedSeq: 0,
+    pendingPassive: '', // Farming or Ranching command on its way, so a second tap cannot send it again.
     pendingSkill: null, // Recipe whose start/stop was tapped and not answered yet: { recId, stopping }
     skills: null,
     bank: null,
@@ -827,8 +828,10 @@
     if (!s) { patchHtml(el, `<div class="card muted">${T('載入中...', 'Loading...')}</div>`); return; }
 
     let html = '';
-    if (s.alerts && s.alerts.length > 0) {
-      html += s.alerts.map((a) => `
+    // Ready crops have their own place and button in the Farming part below.
+    const alerts = (s.alerts || []).filter((a) => a.id !== 'crops_ready' || !s.farmingSummary?.isVisible);
+    if (alerts.length > 0) {
+      html += alerts.map((a) => `
         <div class="card" style="padding:14px 16px">
           <div class="row-between">
             <strong class="${a.severity === 'danger' ? 'red' : a.severity === 'warn' ? 'gold' : ''}">${esc(a.title)}</strong>
@@ -837,7 +840,7 @@
           </div>
           <div class="small muted" style="margin-top:2px">${esc(a.detail)}</div>
         </div>`).join('');
-    } else if (!s.ranchingSummary?.requiresAttention && !s.ranchingSummary?.isFeedShort) {
+    } else if (!s.farmingSummary?.readyCount && !s.ranchingSummary?.requiresAttention && !s.ranchingSummary?.isFeedShort) {
       html += `<div class="overview-status">${T('目前無待處理事項。', 'No issues detected.')}</div>`;
     }
 
@@ -932,6 +935,10 @@
         switchTab('skills');
       });
     });
+    el.querySelectorAll('[data-passive]').forEach((b) => on(b, 'click', () => {
+      if (b.dataset.passive === 'ranch_repair_critical') openRepairConfirm();
+      else sendPassiveCommand({ action: b.dataset.passive });
+    }));
     const winBtn = document.getElementById('gains-win-btn');
     if (winBtn) on(winBtn, 'click', openGainsWindowModal);
   }
@@ -966,6 +973,51 @@
   const fmtLongTime = (sec) => (sec >= 172800 ? `${fmt(Math.floor(sec / 86400))}d ${Math.floor((sec % 86400) / 3600)}h` : fmtTime(sec));
   const pct = (v) => `${Math.floor((v || 0) * 100 + 1e-6)}%`;
 
+  const LINE_ICON = (d) => `<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="${d}"/></svg>`;
+  const SPROUT_ICON = LINE_ICON('M8 14.5V7M8 9C8 5.5 5.5 4 2 4c0 3.500 2.500 5 6 5ZM8 7c0-3 2-5 6-5 0 3.500-2.500 5-6 5Z');
+  const HEART_ICON = LINE_ICON('M8 13.500 2.800 8.300a3.200 3.200 0 0 1 4.600-4.500L8 4.400l.6-.6a3.200 3.200 0 0 1 4.600 4.500Z');
+  const WRENCH_ICON = LINE_ICON('M10 6a3.700 3.700 0 0 0 4.300-4.300L12 4 10.500 2.500 8.200 4.200A3.700 3.700 0 0 0 7 7L2 12a1.400 1.400 0 0 0 2 2l5-5a3.700 3.700 0 0 0 5-3.500');
+  const passiveButton = (action, tone, icon, label) =>
+    `<button type="button" class="pill-btn passive-btn ${tone}" data-passive="${action}" ${state.pendingPassive ? 'disabled' : ''}>${icon}<span>${state.pendingPassive === action ? T('處理中…', 'Working…') : label}</span></button>`;
+  const passiveActions = (buttons) => (buttons.length ? `<div class="passive-actions">${buttons.join('')}</div>` : '');
+
+  async function sendPassiveCommand(payload) {
+    if (state.pendingPassive) return;
+    state.pendingPassive = payload.action;
+    renderCurrentTab(true);
+    try {
+      await sendCommand(payload);
+    } finally {
+      state.pendingPassive = '';
+      renderCurrentTab(true);
+    }
+  }
+
+  // Repairs spend resources, so show exactly what is repaired and what it takes before anything happens.
+  function openRepairConfirm() {
+    const plan = state.snapshot?.ranchingSummary?.criticalRepair;
+    if (!plan) return;
+    const body = `
+      <div class="section-label">${T(`要修理的圍欄（${plan.enclosures.length}）`, `Enclosures to repair (${plan.enclosures.length})`)}</div>
+      ${plan.enclosures.map((e) => `<div class="repair-line">
+        <span class="grow"><strong>${esc(e.name)}</strong>${e.landName ? ` <span class="small muted">${esc(e.landName)}</span>` : ''}</span>
+        <span><span class="red">${pct(e.maintenance)}</span> <span class="muted">→</span> <span class="green">100%</span></span>
+      </div>`).join('')}
+      <div class="section-label">${T('總共花費', 'Total cost')}</div>
+      ${plan.costs.map((c) => `<div class="repair-line">
+        <span class="row grow">${imgTag(c.iconUrl, 'game-icon sm')}<span class="grow">${esc(c.name)}</span></span>
+        <span class="repair-cost"><strong class="${c.insufficient ? 'red' : ''}">${fmtFull(c.required)}</strong><span class="tiny muted">${T('持有', 'Owned')} ${fmt(c.available)}</span></span>
+      </div>`).join('')}
+      ${plan.canAfford ? '' : `<div class="passive-note red">${T('資源不足，無法修理。', 'Not enough resources to repair.')}</div>`}`;
+    openModal(T('修理危急圍欄', 'Repair critical enclosures'), body,
+      `<button type="button" class="pill-btn grow" id="repair-cancel">${T('取消', 'Cancel')}</button><button type="button" class="pill-btn primary grow" id="repair-ok" ${plan.canAfford ? '' : 'disabled'}>${T('確認修理', 'Repair')}</button>`);
+    on(document.getElementById('repair-cancel'), 'click', closeModal);
+    on(document.getElementById('repair-ok'), 'click', () => {
+      closeModal();
+      sendPassiveCommand({ action: 'ranch_repair_critical', planId: plan.planId });
+    });
+  }
+
   function farmingStatus(f) {
     const chip = f.readyCount > 0 ? ['green', T('可收成', 'Ready')]
       : f.emptyCount > 0 ? ['gold', T('有空地', 'Empty plots')]
@@ -987,7 +1039,8 @@
       <div class="prog-track thin"><div class="prog-fill green" style="width:${Math.round(f.nextCropProgress * 100)}%"></div></div>
     </div>`;
     const notes = f.waterableCount > 0 ? [['', T(`${f.waterableCount} 塊農地可以澆水`, `${f.waterableCount} plots can be watered`)]] : [];
-    return { chip, body: passiveStats(stats) + next + passiveNotes(notes) };
+    const actions = f.readyCount > 0 ? [passiveButton('farm_harvest_all', 'good', SPROUT_ICON, T('全部收成', 'Harvest all'))] : [];
+    return { chip, body: passiveStats(stats) + next + passiveNotes(notes) + passiveActions(actions) };
   }
 
   function ranchingStatus(r) {
@@ -997,25 +1050,29 @@
     const notes = [];
     if (r.isFeedShort) notes.push(['red', T('飼料不夠下一餐', 'Not enough feed for the next meal')]);
     // Enclosures wear down together, so name the worst one and count the rest instead of listing them all.
-    for (const kind of ['hungry', 'repair', 'unhappy']) {
+    for (const kind of ['hungry', 'critical', 'repair', 'unhappy']) {
       const found = r.issues.filter((i) => i.kind === kind).sort((x, y) => x.value - y.value);
       if (!found.length) continue;
       const name = esc(found[0].name), value = pct(found[0].value), n = found.length;
       const zh = n > 1 ? `${name}等 ${n} 處` : name, en = n > 1 ? `${name} and ${n - 1} more` : name;
       const low = n > 1 ? '最低 ' : '', lowEn = n > 1 ? 'lowest ' : '';
-      notes.push(kind === 'repair' ? ['gold', T(`${zh}需要修理，維護度${low || ' '}${value}`, `Needs repair: ${en}, ${lowEn}${value}`)]
+      notes.push(kind === 'critical' ? ['red', T(`${zh}岌岌可危，維護度${low || ' '}${value}`, `Critical wear: ${en}, ${lowEn}${value}`)]
+        : kind === 'repair' ? ['gold', T(`${zh}需要修理，維護度${low || ' '}${value}`, `Needs repair: ${en}, ${lowEn}${value}`)]
         : kind === 'hungry' ? ['red', T(`${zh}的動物餓了，飽足度${low || ' '}${value}`, `Hungry animals: ${en}, ${lowEn}${value} fed`)]
         : ['gold', T(`${zh}的動物心情偏低，${low}${value}`, `Unhappy animals: ${en}, ${lowEn}${value}`)]);
     }
     if (r.animalsWantingPets > 0) notes.push(['gold', T(`${fmt(r.animalsWantingPets)} 隻動物想被撫摸`, `${fmt(r.animalsWantingPets)} animals want to be petted`)]);
-    const chip = notes.length || r.requiresAttention ? [r.isFeedShort ? 'red' : 'gold', T('需要照料', 'Needs care')] : ['green', T('狀況良好', 'All good')];
+    const chip = notes.length || r.requiresAttention ? [r.isFeedShort || r.criticalRepair ? 'red' : 'gold', T('需要照料', 'Needs care')] : ['green', T('狀況良好', 'All good')];
     return {
       chip,
       body: passiveStats([
         [T('心情', 'Happiness'), pct(r.happiness), r.happiness <= 0.75 ? 'gold' : ''],
         [T('下次產出', 'Next produce'), fmtTime(r.nextProductSeconds)],
         [T('飼料可撐', 'Feed lasts'), r.feedSeconds == null ? T('不需飼料', 'Not needed') : fmtLongTime(r.feedSeconds), r.isFeedShort ? 'red' : ''],
-      ]) + passiveNotes(notes),
+      ]) + passiveNotes(notes) + passiveActions([
+        ...(r.animalsWantingPets > 0 ? [passiveButton('ranch_pet_all', 'primary', HEART_ICON, T('全部撫摸', 'Pet all'))] : []),
+        ...(r.criticalRepair ? [passiveButton('ranch_repair_critical', 'danger', WRENCH_ICON, T('修理危急圍欄', 'Repair critical'))] : []),
+      ]),
     };
   }
 

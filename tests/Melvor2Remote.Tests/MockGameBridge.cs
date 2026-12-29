@@ -113,7 +113,7 @@ public sealed class MockGameBridge : IGameBridge
                 {
                     new AlertDto
                     {
-                        Id = "farm_ready",
+                        Id = "crops_ready",
                         Severity = "info",
                         Title = "農作可收成",
                         Detail = "1 塊農地已成熟",
@@ -207,7 +207,8 @@ public sealed class MockGameBridge : IGameBridge
                     FeedSeconds = 190800,
                     RequiresAttention = true,
                     AnimalsWantingPets = 3,
-                    Issues = new() { new EnclosureIssueDto { Name = "雞舍", Kind = "repair", Value = 0.72 } }
+                    Issues = new() { new EnclosureIssueDto { Name = "雞舍", Kind = "critical", Value = 0.42 } },
+                    CriticalRepair = CriticalPlan()
                 },
                 Gains = new GainsSnapshotDto
                 {
@@ -910,6 +911,16 @@ public sealed class MockGameBridge : IGameBridge
         };
     }
 
+    public List<string?> RepairRequests { get; } = new();
+
+    private static RepairPlanDto? CriticalPlan() => RepairPlanner.Build(
+        new[] { ("land_1", new RepairTargetDto { Name = "雞舍", LandName = "北側草地", Maintenance = 0.42 }) },
+        new[]
+        {
+            new IngredientCostDto { Id = "bar_iron", Name = "鐵錠", IconUrl = "/api/icon/bar_iron", Required = 58, Available = 1200 },
+            new IngredientCostDto { Id = "gp", Name = "金幣", IconUrl = "/api/icon/gp", Required = 11600, Available = 125400, IsCurrency = true }
+        });
+
     public CommandResult ExecuteCommand(CommandRequest req)
     {
         lock (_lock)
@@ -983,6 +994,11 @@ public sealed class MockGameBridge : IGameBridge
                 case "harvest_plot":
                     if (!string.IsNullOrEmpty(req.PlotId)) _farmStates[req.PlotId] = "empty";
                     return CommandResult.Success("已收成農作");
+                case "ranch_repair_critical":
+                    RepairRequests.Add(req.PlanId);
+                    return req.PlanId == CriticalPlan()!.PlanId ? CommandResult.Success("已修理 1 座圍欄") : CommandResult.Fail("請重新確認");
+                case "ranch_pet_all":
+                    return CommandResult.Success("已撫摸 3 隻動物");
                 case "farm_harvest_all":
                     foreach (var k in _farmStates.Keys.Where(k => _farmStates[k] == "ready").ToList())
                         _farmStates[k] = "empty";

@@ -61,6 +61,7 @@ public sealed class CommandRequest
     public string? LoadoutId { get; set; }
     public string? MasterId { get; set; }
     public string? PlotId { get; set; }
+    public string? PlanId { get; set; } // The repair plan the player saw and confirmed.
     public string? CompostId { get; set; }
     public string? PurchaseId { get; set; }
     public string? QuestId { get; set; }
@@ -513,12 +514,28 @@ public sealed class RanchingSummaryDto : PassiveSkillSummaryDto
     public bool RequiresAttention { get; set; } // The game's own marker.
     public int AnimalsWantingPets { get; set; }
     public List<EnclosureIssueDto> Issues { get; set; } = new();
+    public RepairPlanDto? CriticalRepair { get; set; } // Null when no enclosure is in a critical state.
+}
+
+public sealed class RepairPlanDto
+{
+    public string PlanId { get; set; } = "";
+    public List<RepairTargetDto> Enclosures { get; set; } = new();
+    public List<IngredientCostDto> Costs { get; set; } = new();
+    public bool CanAfford { get; set; }
+}
+
+public sealed class RepairTargetDto
+{
+    public string Name { get; set; } = "";
+    public string LandName { get; set; } = "";
+    public double Maintenance { get; set; } // 0..1
 }
 
 public sealed class EnclosureIssueDto
 {
     public string Name { get; set; } = "";
-    public string Kind { get; set; } = ""; // repair | hungry | unhappy
+    public string Kind { get; set; } = ""; // critical | repair | hungry | unhappy
     public double Value { get; set; } // 0..1
 }
 
