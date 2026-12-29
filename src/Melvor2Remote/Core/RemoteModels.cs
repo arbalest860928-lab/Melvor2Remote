@@ -44,6 +44,8 @@ public sealed class CommandResult
 
 public sealed class CommandRequest
 {
+    /// <summary>Unique per user action. Repeating it returns the first result instead of executing again.</summary>
+    public string? RequestId { get; set; }
     public string? CharacterName { get; set; }
     public long? ClientTimestampMs { get; set; }
     public string? Action { get; set; }

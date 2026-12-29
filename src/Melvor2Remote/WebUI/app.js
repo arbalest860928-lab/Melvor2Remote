@@ -241,11 +241,12 @@
 
   async function sendCommand(payload, silentToast = false) {
     const body = Object.assign({
+      requestId: newRequestId(),
       characterName: state.snapshot?.characterName || '',
       clientTimestampMs: Date.now(),
     }, payload);
     try {
-      const data = await apiFetch('/api/command', { method: 'POST', body: JSON.stringify(body) });
+      const data = await postCommand(JSON.stringify(body));
       if (!data.ok) {
         showToast(data.error || T('操作失敗', 'Action failed'), true);
         return false;
@@ -254,8 +255,25 @@
       await refreshAll(true);
       return true;
     } catch (e) {
-      if (e.message !== 'Unauthorized') showToast(T('連線失敗', 'Connection failed'), true);
+      if (e.message !== 'Unauthorized') showToast(T('連線中斷，請先確認操作是否已生效', 'Connection lost. Check whether the action took effect.'), true);
       return false;
+    }
+  }
+
+  // crypto.randomUUID needs HTTPS, which the LAN address does not have.
+  function newRequestId() {
+    return Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+  }
+
+  // Resends the same request id when the response is lost; the server never runs an id twice.
+  async function postCommand(json) {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await apiFetch('/api/command', { method: 'POST', body: json });
+      } catch (e) {
+        if (e.message === 'Unauthorized' || attempt >= 3) throw e;
+        await new Promise(r => setTimeout(r, 1000 * attempt));
+      }
     }
   }
 

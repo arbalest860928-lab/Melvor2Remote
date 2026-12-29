@@ -48,6 +48,84 @@ public class DiscordNotifierTests : IDisposable
     }
 
     [Fact]
+    public void EvaluateAndEnqueue_AlertSuppressedByCooldownIsSentOnceCooldownExpires()
+    {
+        var notifier = new DiscordAlertNotifier(_config, (_, _, _) => Task.FromResult((204, "")));
+        EnableDiscord();
+        var cfg = _config.Snapshot();
+        var idle = new[] { new AlertDto { Id = "idle", Severity = "warn", Title = "角色目前閒置", Detail = "閒置中" } };
+
+        var sentAt = new List<long>();
+        // Idle 0-12s, active 12-30s, then idle for an hour. Evaluated every 3s like the real frame loop.
+        for (long t = 0; t <= 3_600_000; t += 3_000)
+        {
+            bool active = t is >= 12_000 and < 30_000;
+            if (notifier.EvaluateAndEnqueue("gshon", active ? Array.Empty<AlertDto>() : idle, cfg, t).Count > 0)
+                sentAt.Add(t);
+        }
+
+        Assert.Equal(new long[] { 6_000, 66_000 }, sentAt);
+    }
+
+    [Theory]
+    [InlineData(500, 15_000)]
+    [InlineData(429, 15_000)]
+    [InlineData(404, 600_000)]
+    public void EvaluateAndEnqueue_FailedDeliveryIsRetriedAfterBackoff(int status, long firstRetryMs)
+    {
+        int current = status;
+        var notifier = new DiscordAlertNotifier(_config, (_, _, _) => Task.FromResult((current, "")));
+        EnableDiscord();
+        var cfg = _config.Snapshot();
+        var noFood = new[] { new AlertDto { Id = "no_food", Severity = "danger", Title = "食物已耗盡", Detail = "無食物" } };
+
+        Assert.Single(notifier.EvaluateAndEnqueue("gshon", noFood, cfg, 0));
+        Assert.Empty(notifier.EvaluateAndEnqueue("gshon", noFood, cfg, firstRetryMs - 1));
+
+        current = 204;
+        Assert.Single(notifier.EvaluateAndEnqueue("gshon", noFood, cfg, firstRetryMs));
+        Assert.Empty(notifier.EvaluateAndEnqueue("gshon", noFood, cfg, firstRetryMs + 3_600_000));
+    }
+
+    [Fact]
+    public void EvaluateAndEnqueue_NewWebhookSkipsBackoffOfRejectedOne()
+    {
+        var notifier = new DiscordAlertNotifier(_config, (_, _, _) => Task.FromResult((404, "")));
+        EnableDiscord();
+        var noFood = new[] { new AlertDto { Id = "no_food", Severity = "danger", Title = "食物已耗盡", Detail = "無食物" } };
+
+        Assert.Single(notifier.EvaluateAndEnqueue("gshon", noFood, _config.Snapshot(), 0));
+        Assert.Empty(notifier.EvaluateAndEnqueue("gshon", noFood, _config.Snapshot(), 3_000));
+
+        _config.Update(c => c.DiscordWebhookUrl = "https://discord.com/api/webhooks/987654321/OtherToken1111");
+        Assert.Single(notifier.EvaluateAndEnqueue("gshon", noFood, _config.Snapshot(), 6_000));
+    }
+
+    [Fact]
+    public void EvaluateAndEnqueue_LateFailureOfPreviousCharacterDoesNotRepeatAlert()
+    {
+        var first = new TaskCompletionSource<(int, string)>();
+        int calls = 0;
+        var notifier = new DiscordAlertNotifier(_config, (_, _, _) =>
+            ++calls == 1 ? first.Task : Task.FromResult((204, "")));
+        EnableDiscord();
+        var cfg = _config.Snapshot();
+        var noFood = new[] { new AlertDto { Id = "no_food", Severity = "danger", Title = "食物已耗盡", Detail = "無食物" } };
+
+        Assert.Single(notifier.EvaluateAndEnqueue("first", noFood, cfg, 0));
+        Assert.Single(notifier.EvaluateAndEnqueue("second", noFood, cfg, 3_000));
+        first.SetResult((500, ""));
+        Thread.Sleep(50);
+        Assert.Empty(notifier.EvaluateAndEnqueue("second", noFood, cfg, 120_000));
+    }
+
+    private void EnableDiscord() => _config.Update(c =>
+    {
+        c.DiscordEnabled = true;
+        c.DiscordWebhookUrl = "https://discord.com/api/webhooks/123456789/SecretToken9999";
+    });
+
+    [Fact]
     public void EvaluateAndEnqueue_IdleDebounceDedupeCooldownAndCategoryFilters()
     {
         var sentPayloads = new List<string>();
