@@ -756,10 +756,9 @@ html, body {
 .eat-side svg { width: 16px; height: 16px; }
 .eat-side .caret { width: 7px; height: 7px; }
 .eat-side:last-child { padding-right: 3px; }
-.eat-group .eat-side.is-modded { color: var(--amber); }
-.warn-icon { width: 14px; height: 14px; margin-right: 4px; vertical-align: -2px; color: var(--amber); }
-.eat-mod-warning { color: var(--amber); }
-.eat-mod-tag { flex: 0 0 auto; white-space: nowrap; color: var(--amber); }
+.eat-group .eat-side.is-modded { color: var(--text); }
+.warn-icon { width: 14px; height: 14px; margin-right: 4px; vertical-align: -2px; color: var(--text); }
+.eat-mod-tag { flex: 0 0 auto; white-space: nowrap; color: var(--text); }
 @media (max-width: 389px) {
   .eat-main { gap: 3px; padding: 0 3px 0 7px; }
   .eat-group .eat-side { flex-basis: 34px; }
