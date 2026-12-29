@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using GamesByMalcs.Melvor2;
 using GamesByMalcs.Melvor2.Components.Actions;
 using GamesByMalcs.Melvor2.Components.ArtisanAction;
@@ -61,8 +60,6 @@ namespace Melvor2Remote.GameBridge;
 /// </summary>
 public sealed class MelvorGameBridge : IGameBridge
 {
-    private static readonly Regex BbCodeRegex = new(@"\[/?[a-zA-Z0-9_=#""'., ]+\]", RegexOptions.Compiled);
-
     private readonly MainThreadDispatcher _dispatcher;
     private readonly RemoteConfig _config;
     private readonly Func<Game?> _getGame;
@@ -525,17 +522,17 @@ public sealed class MelvorGameBridge : IGameBridge
                     {
                         if (!AreConditionsMet(p.DisplayRequirements)) continue;
                         bool pUnlocked = catUnlocked && AreConditionsMet(p.Requirements);
-                        if (p.Icon == null) _icons.ReportOnce("shop_" + p.Id, "purchase has no icon");
                         int bought = shop.GetUpgradesPurchased(p);
                         bool isPurchased = shop.IsPurchased(p);
-                        int maxAff = pUnlocked && !isPurchased ? shop.CapPurchaseQuantity(p, 999999) : 0;
+                        var unitCosts = ExtractCosts(p.Costs);
+                        int maxAff = pUnlocked && !isPurchased ? GetMaxPurchasable(shop, p, unitCosts) : 0;
 
                         var pDto = new ShopPurchaseDto
                         {
                             Id = p.Id,
                             Name = p.DisplayName?.Text ?? p.LocalId,
                             Description = StripBbCode(p.Description?.Text ?? ""),
-                            IconUrl = _icons.Register("shop_" + p.Id, p.Icon),
+                            IconUrl = RegisterShopIcon(shop, p),
                             IsUpgrade = p.IsUpgrade,
                             IsPurchased = isPurchased,
                             BuyLimit = p.DefaultBuyLimit,
@@ -543,7 +540,7 @@ public sealed class MelvorGameBridge : IGameBridge
                             MaxAffordable = Math.Max(0, maxAff),
                             IsLocked = !pUnlocked,
                             UnlockConditions = pUnlocked ? new() : (!catUnlocked ? catDto.UnlockConditions : ExtractConditions(p.Requirements)),
-                            UnitCosts = ExtractCosts(p.Costs)
+                            UnitCosts = unitCosts
                         };
                         catDto.Purchases.Add(pDto);
                     }
@@ -556,6 +553,51 @@ public sealed class MelvorGameBridge : IGameBridge
             return result;
         });
     }
+
+    /// <summary>
+    /// CapPurchaseQuantity only applies the buy limit, so the wallet and bank are checked here. Purchases that
+    /// the game does not sell in bulk are bought one at a time.
+    /// </summary>
+    private static int GetMaxPurchasable(ShopComponent shop, ShopPurchase purchase, List<IngredientCostDto> unitCosts)
+    {
+        long max = purchase.AllowBulkPurchase ? 999_999 : 1;
+        foreach (var cost in unitCosts)
+            if (cost.Required > 0) max = Math.Min(max, cost.Available / cost.Required);
+        return max <= 0 ? 0 : shop.CapPurchaseQuantity(purchase, (int)max);
+    }
+
+    /// <summary>
+    /// About 200 purchases have no artwork yet and point at the game's grey "missing artwork" picture. Show the
+    /// closest real icon instead: the item it gives, the finished tool a part belongs to, or its shop section.
+    /// Each fallback uses its own key, so phones do not keep the grey picture they cached for the purchase.
+    /// </summary>
+    private string? RegisterShopIcon(ShopComponent shop, ShopPurchase purchase)
+    {
+        if (HasArtwork(purchase.Icon)) return _icons.Register("shop_" + purchase.Id, purchase.Icon);
+
+        foreach (var provided in purchase.Provides.Items)
+            if (HasArtwork(provided.Item?.Icon)) return _icons.Register("item_" + provided.Item!.Id, provided.Item.Icon);
+
+        foreach (var (part, tool) in ToolParts)
+        {
+            if (!purchase.Id.EndsWith(part, StringComparison.Ordinal)) continue;
+            string toolId = purchase.Id[..^part.Length] + tool;
+            var finished = shop.Purchases.FirstOrDefault(x => x.Id == toolId);
+            if (HasArtwork(finished?.Icon)) return _icons.Register("shop_" + toolId, finished!.Icon);
+        }
+
+        var sub = purchase.Subcategory;
+        if (HasArtwork(sub?.Icon)) return _icons.Register("shopsub_" + sub!.Id, sub.Icon);
+        var cat = purchase.Category;
+        if (HasArtwork(cat?.Icon)) return _icons.Register("shopcat_" + cat!.Id, cat.Icon);
+        return _icons.Register("shop_" + purchase.Id, purchase.Icon);
+    }
+
+    // Id endings of tool parts, with the ending of the finished tool that has artwork.
+    private static readonly (string Part, string Tool)[] ToolParts = [("Head", ""), ("Reel", "FishingRod")];
+
+    private static bool HasArtwork(Texture2D? icon) =>
+        icon != null && !icon.ResourcePath.EndsWith("/missing_artwork.png", StringComparison.Ordinal);
 
     public QuestsSnapshotDto GetQuestsSnapshot()
     {
@@ -2605,8 +2647,7 @@ public sealed class MelvorGameBridge : IGameBridge
     private static string SafePlural(GamesByMalcs.Melvor2.Localization.PluralString? ps, int count) =>
         ps?.GetPluralText(count) ?? "";
 
-    private static string StripBbCode(string s) =>
-        string.IsNullOrEmpty(s) ? "" : BbCodeRegex.Replace(s, "").Trim();
+    private static string StripBbCode(string s) => BbCode.Strip(s);
 
     private static string GetLocale()
     {
