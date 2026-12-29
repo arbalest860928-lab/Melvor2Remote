@@ -936,8 +936,9 @@ public sealed class MelvorGameBridge : IGameBridge
     private CommandResult CmdEatOnce()
     {
         if (_combat?.Food.SelectedFood == null) return CommandResult.Fail("No food equipped.");
+        string name = SafePlural(_combat.Food.SelectedFood.Item.DisplayName, 1);
         _combat.Food.ManualEat();
-        return CommandResult.Success("Ate 1 food.");
+        return CommandResult.Success(IsChinese(GetLocale()) ? $"已吃一個{name}" : $"Ate 1 {name}.");
     }
 
     private CommandResult CmdEatMode(CommandRequest req)
