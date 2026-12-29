@@ -71,7 +71,7 @@ public sealed class MelvorGameBridge : IGameBridge
 
     private readonly GainsTracker _gains = new();
     private readonly AutoEatController _autoEat = new();
-    private readonly IconCache _icons = new();
+    private readonly IconCache _icons;
     private readonly DiscordAlertNotifier _discord;
 
     private Game? _boundGame;
@@ -106,6 +106,7 @@ public sealed class MelvorGameBridge : IGameBridge
         _getGame = getGame;
         _isComputingOffline = isComputingOffline;
         _log = log;
+        _icons = new IconCache(log);
         _discord = discord ?? new DiscordAlertNotifier(config, log: log);
     }
 
@@ -524,6 +525,7 @@ public sealed class MelvorGameBridge : IGameBridge
                     {
                         if (!AreConditionsMet(p.DisplayRequirements)) continue;
                         bool pUnlocked = catUnlocked && AreConditionsMet(p.Requirements);
+                        if (p.Icon == null) _icons.ReportOnce("shop_" + p.Id, "purchase has no icon");
                         int bought = shop.GetUpgradesPurchased(p);
                         bool isPurchased = shop.IsPurchased(p);
                         int maxAff = pUnlocked && !isPurchased ? shop.CapPurchaseQuantity(p, 999999) : 0;

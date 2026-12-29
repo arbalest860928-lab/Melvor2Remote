@@ -58,6 +58,7 @@
     if (m > 0) return `${m}m ${s}s`;
     return `${s}s`;
   };
+  const ICON_RETRY_MS = [1500, 5000, 15000];
   const iconSrc = (url) => {
     if (!url) return '';
     return url + (url.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(state.token);
@@ -69,8 +70,96 @@
     const t = e.target;
     if (t && t.tagName === 'IMG' && t.classList.contains('game-icon')) {
       t.style.visibility = 'hidden';
+      // Panels are patched in place, so a failed icon is no longer recreated by the next render.
+      // Retry transient failures (busy game thread, dropped connection) with backoff.
+      const tries = t.iconTries || 0;
+      if (tries >= ICON_RETRY_MS.length) return;
+      t.iconTries = tries + 1;
+      const src = t.getAttribute('src');
+      setTimeout(() => {
+        if (t.isConnected && t.getAttribute('src') === src) t.setAttribute('src', src);
+      }, ICON_RETRY_MS[tries]);
     }
   }, true);
+  document.addEventListener('load', (e) => {
+    const t = e.target;
+    if (t && t.tagName === 'IMG' && t.classList.contains('game-icon')) t.style.visibility = '';
+  }, true);
+
+  // ---- In-place DOM patching ----
+  // Panels are re-rendered every second. Replacing innerHTML recreated every <img>, and Safari decodes
+  // new images asynchronously, so all icons blinked whenever one number changed. Patching keeps the
+  // existing nodes and touches only what differs.
+  function on(el, type, handler) {
+    el['on' + type] = handler; // Assign (not add) so re-wiring a kept node replaces its handler.
+  }
+
+  const nodeKey = (n) => (n.nodeType === 1 ? n.getAttribute('data-key') || n.id || '' : '');
+
+  function canPatch(oldNode, newNode) {
+    if (oldNode.nodeType !== newNode.nodeType || oldNode.nodeName !== newNode.nodeName) return false;
+    if (nodeKey(oldNode) !== nodeKey(newNode)) return false;
+    // A different icon gets a new node, otherwise the previous picture shows until the new one loads.
+    return oldNode.nodeName !== 'IMG' || oldNode.getAttribute('src') === newNode.getAttribute('src');
+  }
+
+  function patchNode(oldNode, newNode) {
+    if (oldNode.nodeType !== 1) {
+      if (oldNode.nodeValue !== newNode.nodeValue) oldNode.nodeValue = newNode.nodeValue;
+      return;
+    }
+    oldNode.onclick = null;
+    oldNode.oninput = null;
+    for (const { name } of [...oldNode.attributes]) {
+      if (newNode.hasAttribute(name)) continue;
+      if (oldNode.nodeName === 'IMG' && name === 'style') continue; // Owned by the load/error handlers.
+      oldNode.removeAttribute(name);
+    }
+    for (const { name, value } of [...newNode.attributes]) {
+      if (oldNode.getAttribute(name) !== value) oldNode.setAttribute(name, value);
+    }
+    if (oldNode.nodeName === 'INPUT') {
+      if (oldNode !== document.activeElement) oldNode.value = newNode.value;
+      return;
+    }
+    patchChildren(oldNode, newNode);
+  }
+
+  function patchChildren(oldParent, newParent) {
+    const keyed = new Map();
+    for (const c of oldParent.childNodes) {
+      const k = nodeKey(c);
+      if (k) keyed.set(k, c);
+    }
+    let cursor = oldParent.firstChild;
+    for (const next of [...newParent.childNodes]) {
+      const k = nodeKey(next);
+      const match = k ? keyed.get(k) : cursor;
+      if (match && canPatch(match, next)) {
+        if (k) keyed.delete(k);
+        if (match === cursor) cursor = cursor.nextSibling;
+        else oldParent.insertBefore(match, cursor);
+        patchNode(match, next);
+      } else if (!k && cursor && !nodeKey(cursor)) {
+        const stale = cursor;
+        cursor = cursor.nextSibling;
+        oldParent.replaceChild(next, stale);
+      } else {
+        oldParent.insertBefore(next, cursor);
+      }
+    }
+    while (cursor) {
+      const stale = cursor;
+      cursor = cursor.nextSibling;
+      stale.remove();
+    }
+  }
+
+  function patchHtml(el, html) {
+    const tpl = document.createElement('template');
+    tpl.innerHTML = html;
+    patchChildren(el, tpl.content);
+  }
 
   function formatGainsWindowLabel(min) {
     min = Number(min || 60);
@@ -106,6 +195,32 @@
     mainScroll.addEventListener('touchmove', markScrolling, { passive: true });
     mainScroll.addEventListener('scroll', markScrolling, { passive: true });
   }
+
+  // ---- Real screen height on iOS Home Screen apps ----
+  // With a translucent status bar, iOS lays the page out in a viewport that is shorter than the screen
+  // by the top safe area, although it paints the whole screen. dvh / svh / 100% / bottom:0 all inherit
+  // that, so everything docked to the bottom floated above it by the notch height.
+  function syncAppHeight() {
+    if (window.navigator.standalone !== true) return;
+    const probe = document.createElement('div');
+    probe.style.cssText = 'position:fixed;visibility:hidden;padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px)';
+    document.body.appendChild(probe);
+    const insets = probe.offsetHeight;
+    probe.remove();
+    const portrait = window.matchMedia('(orientation: portrait)').matches;
+    const { width, height } = window.screen; // iOS reports portrait dimensions in both orientations.
+    const full = portrait ? Math.max(width, height) : Math.min(width, height);
+    const gap = full - window.innerHeight;
+    const root = document.documentElement.style;
+    // A larger gap means the app really is in a smaller window (iPad Split View / Stage Manager).
+    if (gap >= 0 && gap <= insets + 1) root.setProperty('--app-height', full + 'px');
+    else root.removeProperty('--app-height');
+  }
+  syncAppHeight();
+  window.addEventListener('resize', syncAppHeight);
+  window.addEventListener('pageshow', syncAppHeight);
+  // iOS can leave the page shifted up after the on-screen keyboard closes.
+  document.addEventListener('focusout', () => setTimeout(() => window.scrollTo(0, 0), 50));
 
   // ---- API Helper ----
   async function apiFetch(url, opts = {}) {
@@ -485,7 +600,7 @@
   function renderOverview() {
     const el = document.getElementById('tab-overview');
     const s = state.snapshot;
-    if (!s) { el.innerHTML = `<div class="card muted">${T('載入中...', 'Loading...')}</div>`; return; }
+    if (!s) { patchHtml(el, `<div class="card muted">${T('載入中...', 'Loading...')}</div>`); return; }
 
     let html = '';
     if (s.alerts && s.alerts.length > 0) {
@@ -581,30 +696,30 @@
       </div>
       ${g.items.length === 0 ? `<div class="muted" style="margin-top:4px">${T('統計中...', 'Tracking...')}</div>`
         : g.items.map((it, idx) => `
-          <div class="row-between" style="padding:6px 0;${idx < g.items.length - 1 ? 'border-bottom:1px solid var(--border)' : ''}">
+          <div class="row-between" data-key="gain:${esc(it.itemId || it.name)}" style="padding:6px 0;${idx < g.items.length - 1 ? 'border-bottom:1px solid var(--border)' : ''}">
             <div class="row grow">${imgTag(it.iconUrl, 'game-icon sm')}<span class="grow">${esc(it.name)}</span></div>
             <div class="small" style="text-align:right"><span class="bold">+${fmt(it.gained)}</span> <span class="muted">(${fmt(it.perHour)}/hr)</span></div>
           </div>`).join('')}
     </div>`;
 
-    el.innerHTML = html;
+    patchHtml(el, html);
     wireCommonButtons(el);
     el.querySelectorAll('[data-change-skill]').forEach((b) => {
-      b.addEventListener('click', () => {
+      on(b, 'click', () => {
         state.selectedSkillId = b.dataset.changeSkill;
         state.selectedSkillCatId = '';
         switchTab('skills');
       });
     });
     el.querySelectorAll('[data-goto-bank]').forEach((b) => {
-      b.addEventListener('click', () => {
+      on(b, 'click', () => {
         state.hubSub = 'bank';
         localStorage.setItem(STORAGE_HUB_SUB, 'bank');
         switchTab('hub');
       });
     });
     const winBtn = document.getElementById('gains-win-btn');
-    if (winBtn) winBtn.addEventListener('click', openGainsWindowModal);
+    if (winBtn) on(winBtn, 'click', openGainsWindowModal);
   }
 
   function openGainsWindowModal() {
@@ -641,7 +756,7 @@
   function renderSkills(force) {
     const el = document.getElementById('tab-skills');
     const data = state.skills;
-    if (!data) { el.innerHTML = `<div class="card muted">${T('載入中...', 'Loading...')}</div>`; return; }
+    if (!data) { patchHtml(el, `<div class="card muted">${T('載入中...', 'Loading...')}</div>`); return; }
 
     // Preserve horizontal scrollLeft on category tabs!
     const oldCatTabs = el.querySelector('.skill-cat-tabs');
@@ -654,7 +769,7 @@
       state.selectedSkillId = active?.id || data.skills[0]?.id || '';
     }
     const skill = data.skills.find((s) => s.id === state.selectedSkillId) || data.skills[0];
-    if (!skill) { el.innerHTML = ''; return; }
+    if (!skill) { patchHtml(el, ''); return; }
 
     let html = `<div class="h-tabs skill-list-tabs">${data.skills.map((s) => `
       <button type="button" class="h-tab ${s.id === skill.id ? 'is-active' : ''} ${s.isLocked ? 'is-locked' : ''}" data-skill-id="${esc(s.id)}">
@@ -703,7 +818,7 @@
           for (const rec of sub.recipes || []) {
             const locked = rec.isLocked;
             const cant = locked || !rec.canStart;
-            html += `<div class="card ${locked ? 'is-locked' : ''} ${rec.isActive ? 'is-active-border' : ''}" data-item-key="${esc(rec.id)}">
+            html += `<div class="card ${locked ? 'is-locked' : ''} ${rec.isActive ? 'is-active-border' : ''}" data-key="rec:${esc(rec.id)}">
               <div class="row-between">
                 <div class="row grow"><span class="icon-tile md">${imgTag(rec.iconUrl)}</span><div class="grow">
                   <div class="bold">${esc(rec.name)} ${locked ? '🔒' : ''}</div>
@@ -720,36 +835,36 @@
       }
     }
 
-    el.innerHTML = html;
+    patchHtml(el, html);
     const newSkillBar = el.querySelector('.skill-list-tabs');
     if (newSkillBar) newSkillBar.scrollLeft = savedSkillScroll;
     const newCatTabs = el.querySelector('.skill-cat-tabs');
     if (newCatTabs) newCatTabs.scrollLeft = savedCatScroll;
 
     el.querySelectorAll('[data-skill-id]').forEach((b) => {
-      b.addEventListener('click', () => {
+      on(b, 'click', () => {
         state.selectedSkillId = b.dataset.skillId;
         state.selectedSkillCatId = '';
         renderSkills(true);
       });
     });
     el.querySelectorAll('[data-cat-id]').forEach((b) => {
-      b.addEventListener('click', () => {
+      on(b, 'click', () => {
         state.selectedSkillCatId = b.dataset.catId;
         renderSkills(true);
       });
     });
     el.querySelectorAll('[data-start-rec]').forEach((b) => {
-      b.addEventListener('click', () => sendCommand({ action: 'start_skill', skillId: b.dataset.startSkill, categoryId: b.dataset.startCat, recipeId: b.dataset.startRec }));
+      on(b, 'click', () => sendCommand({ action: 'start_skill', skillId: b.dataset.startSkill, categoryId: b.dataset.startCat, recipeId: b.dataset.startRec }));
     });
     el.querySelectorAll('[data-farm-cat]').forEach((b) => {
-      b.addEventListener('click', () => {
+      on(b, 'click', () => {
         state.selectedFarmCatId = b.dataset.farmCat;
         renderSkills(true);
       });
     });
     el.querySelectorAll('[data-farm-op]').forEach((b) => {
-      b.addEventListener('click', () => {
+      on(b, 'click', () => {
         const op = b.dataset.farmOp;
         if (op === 'plant') openPlantModal(b.dataset.plotId, b.dataset.farmCatId);
         else sendCommand({ action: 'farm_' + op, plotId: b.dataset.plotId });
@@ -837,7 +952,7 @@
   function renderCombat(force) {
     const el = document.getElementById('tab-combat');
     const c = state.snapshot?.combat;
-    if (!c) { el.innerHTML = `<div class="card muted">${T('載入中...', 'Loading...')}</div>`; return; }
+    if (!c) { patchHtml(el, `<div class="card muted">${T('載入中...', 'Loading...')}</div>`); return; }
 
     let html = `<div class="seg-bar">
       <button type="button" class="seg-btn ${state.combatSub === 'fight' ? 'is-active' : ''}" data-csub="fight">${T('戰鬥', 'Fight')}</button>
@@ -957,22 +1072,22 @@
       }
     }
 
-    el.innerHTML = html;
-    el.querySelectorAll('[data-csub]').forEach((b) => b.addEventListener('click', () => {
+    patchHtml(el, html);
+    el.querySelectorAll('[data-csub]').forEach((b) => on(b, 'click', () => {
       state.combatSub = b.dataset.csub;
       localStorage.setItem(STORAGE_COMBAT_SUB, state.combatSub);
       renderCombat(true);
     }));
-    el.querySelectorAll('[data-stance]').forEach((b) => b.addEventListener('click', () => sendCommand({ action: 'select_stance', stanceId: b.dataset.stance })));
+    el.querySelectorAll('[data-stance]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'select_stance', stanceId: b.dataset.stance })));
     const xpTog = document.getElementById('xp-toggle');
-    if (xpTog) xpTog.addEventListener('click', () => { state.xpCollapsed = !state.xpCollapsed; renderCombat(true); });
-    el.querySelectorAll('[data-acat]').forEach((b) => b.addEventListener('click', () => { state.selectedAreaCatId = b.dataset.acat; renderCombat(true); }));
-    el.querySelectorAll('[data-fight-enemy]').forEach((b) => b.addEventListener('click', () => sendCommand({ action: 'start_fight', areaId: b.dataset.fightArea, enemyId: b.dataset.fightEnemy })));
-    el.querySelectorAll('[data-dungeon]').forEach((b) => b.addEventListener('click', () => sendCommand({ action: 'start_fight', dungeonId: b.dataset.dungeon })));
-    el.querySelectorAll('[data-loadout]').forEach((b) => b.addEventListener('click', () => sendCommand({ action: 'swap_loadout', loadoutId: b.dataset.loadout })));
-    el.querySelectorAll('[data-gear-slot]').forEach((b) => b.addEventListener('click', () => openGearSlotModal(b.dataset.gearSlot)));
-    el.querySelectorAll('[data-buff-id]').forEach((b) => b.addEventListener('click', () => sendCommand({ action: 'toggle_buff', buffType: b.dataset.buffType, buffId: b.dataset.buffId })));
-    el.querySelectorAll('[data-slayer-op]').forEach((b) => b.addEventListener('click', () => sendCommand({ action: 'slayer_action', masterId: b.dataset.slayerId, buffType: b.dataset.slayerOp })));
+    if (xpTog) on(xpTog, 'click', () => { state.xpCollapsed = !state.xpCollapsed; renderCombat(true); });
+    el.querySelectorAll('[data-acat]').forEach((b) => on(b, 'click', () => { state.selectedAreaCatId = b.dataset.acat; renderCombat(true); }));
+    el.querySelectorAll('[data-fight-enemy]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'start_fight', areaId: b.dataset.fightArea, enemyId: b.dataset.fightEnemy })));
+    el.querySelectorAll('[data-dungeon]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'start_fight', dungeonId: b.dataset.dungeon })));
+    el.querySelectorAll('[data-loadout]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'swap_loadout', loadoutId: b.dataset.loadout })));
+    el.querySelectorAll('[data-gear-slot]').forEach((b) => on(b, 'click', () => openGearSlotModal(b.dataset.gearSlot)));
+    el.querySelectorAll('[data-buff-id]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'toggle_buff', buffType: b.dataset.buffType, buffId: b.dataset.buffId })));
+    el.querySelectorAll('[data-slayer-op]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'slayer_action', masterId: b.dataset.slayerId, buffType: b.dataset.slayerOp })));
     wireCommonButtons(el);
   }
 
@@ -1084,11 +1199,11 @@
     else if (state.hubSub === 'quests') html += renderQuestsBody();
     else html += renderCompletionBody();
 
-    el.innerHTML = html;
+    patchHtml(el, html);
     const newSubTabs = el.querySelector('.hub-h-tabs');
     if (newSubTabs) newSubTabs.scrollLeft = savedScroll;
 
-    el.querySelectorAll('[data-hsub]').forEach((b) => b.addEventListener('click', () => {
+    el.querySelectorAll('[data-hsub]').forEach((b) => on(b, 'click', () => {
       state.hubSub = b.dataset.hsub;
       localStorage.setItem(STORAGE_HUB_SUB, state.hubSub);
       updateHeader();
@@ -1098,23 +1213,23 @@
 
     // Bank events
     const searchEl = document.getElementById('bank-search');
-    if (searchEl) searchEl.addEventListener('input', () => { state.bankSearch = searchEl.value; renderHub(true); });
-    el.querySelectorAll('[data-btab]').forEach((b) => b.addEventListener('click', () => {
+    if (searchEl) on(searchEl, 'input', () => { state.bankSearch = searchEl.value; renderHub(true); });
+    el.querySelectorAll('[data-btab]').forEach((b) => on(b, 'click', () => {
       state.selectedBankTab = b.dataset.btab;
       localStorage.setItem(STORAGE_BANK_TAB, state.selectedBankTab);
       renderHub(true);
     }));
-    el.querySelectorAll('[data-sell-id]').forEach((b) => b.addEventListener('click', () => {
+    el.querySelectorAll('[data-sell-id]').forEach((b) => on(b, 'click', () => {
       const it = state.bank?.allItems?.find((x) => x.itemId === b.dataset.sellId);
       if (it) openQuantityModal('sell', it);
     }));
 
     // Shop events
-    el.querySelectorAll('[data-scat]').forEach((b) => b.addEventListener('click', () => {
+    el.querySelectorAll('[data-scat]').forEach((b) => on(b, 'click', () => {
       state.selectedShopCatId = b.dataset.scat;
       renderHub(true);
     }));
-    el.querySelectorAll('[data-buy-id]').forEach((b) => b.addEventListener('click', () => {
+    el.querySelectorAll('[data-buy-id]').forEach((b) => on(b, 'click', () => {
       for (const c of state.shop?.categories || []) {
         const p = c.purchases.find((x) => x.id === b.dataset.buyId);
         if (p) { openQuantityModal('buy', p); break; }
@@ -1122,25 +1237,25 @@
     }));
 
     // Quest events
-    el.querySelectorAll('[data-q-accept]').forEach((b) => b.addEventListener('click', () => sendCommand({ action: 'quest_accept', questId: b.dataset.qAccept })));
-    el.querySelectorAll('[data-q-claim]').forEach((b) => b.addEventListener('click', () => sendCommand({ action: 'quest_claim', questId: b.dataset.qClaim })));
-    el.querySelectorAll('[data-q-confirm]').forEach((b) => b.addEventListener('click', () => sendCommand({ action: 'quest_confirm', questId: b.dataset.qId, taskId: b.dataset.qConfirm })));
-    el.querySelectorAll('[data-q-deliver]').forEach((b) => b.addEventListener('click', () => {
+    el.querySelectorAll('[data-q-accept]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'quest_accept', questId: b.dataset.qAccept })));
+    el.querySelectorAll('[data-q-claim]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'quest_claim', questId: b.dataset.qClaim })));
+    el.querySelectorAll('[data-q-confirm]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'quest_confirm', questId: b.dataset.qId, taskId: b.dataset.qConfirm })));
+    el.querySelectorAll('[data-q-deliver]').forEach((b) => on(b, 'click', () => {
       openModal(T('確認交付物品', 'Confirm Delivery'), `<p>${T('交付物品後無法復原，確定要交付嗎？', 'Handing in items consumes them. Continue?')}</p>`,
         `<button type="button" class="pill-btn grow" id="q-cancel">${T('取消', 'Cancel')}</button><button type="button" class="pill-btn primary grow" id="q-ok">${T('確認交付', 'Deliver')}</button>`);
-      document.getElementById('q-cancel').addEventListener('click', closeModal);
-      document.getElementById('q-ok').addEventListener('click', async () => {
+      on(document.getElementById('q-cancel'), 'click', closeModal);
+      on(document.getElementById('q-ok'), 'click', async () => {
         closeModal();
         await sendCommand({ action: 'quest_deliver', questId: b.dataset.qId, taskId: b.dataset.qDeliver });
       });
     }));
     const lqTog = document.getElementById('lq-toggle');
-    if (lqTog) lqTog.addEventListener('click', () => { state.lockedQuestsOpen = !state.lockedQuestsOpen; renderHub(true); });
+    if (lqTog) on(lqTog, 'click', () => { state.lockedQuestsOpen = !state.lockedQuestsOpen; renderHub(true); });
     const cqTog = document.getElementById('cq-toggle');
-    if (cqTog) cqTog.addEventListener('click', () => { state.completedQuestsOpen = !state.completedQuestsOpen; renderHub(true); });
+    if (cqTog) on(cqTog, 'click', () => { state.completedQuestsOpen = !state.completedQuestsOpen; renderHub(true); });
 
     // Completion expand
-    el.querySelectorAll('[data-comp-toggle]').forEach((b) => b.addEventListener('click', () => {
+    el.querySelectorAll('[data-comp-toggle]').forEach((b) => on(b, 'click', () => {
       const id = b.dataset.compToggle;
       state.expandedCompCats[id] = !state.expandedCompCats[id];
       renderHub(true);
@@ -1186,7 +1301,7 @@
   }
 
   function renderBankTile(it) {
-    return `<button type="button" class="item-tile ${it.isLocked ? 'locked' : ''}" data-sell-id="${esc(it.itemId)}">
+    return `<button type="button" class="item-tile ${it.isLocked ? 'locked' : ''}" data-key="item:${esc(it.itemId)}" data-sell-id="${esc(it.itemId)}">
       <span class="icon-tile md">${imgTag(it.iconUrl)}</span>
       <div class="grow" style="min-width:0">
         <div class="bold" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(it.name)} ${it.isLocked ? '🔒' : ''}</div>
@@ -1216,7 +1331,7 @@
     }
     for (const p of cat?.purchases || []) {
       const locked = p.isLocked;
-      html += `<div class="card ${locked ? 'is-locked' : ''}">
+      html += `<div class="card ${locked ? 'is-locked' : ''}" data-key="shop:${esc(p.id)}">
         <div class="row-between">
           <div class="row grow">${imgTag(p.iconUrl)}<div class="grow">
             <div class="bold">${esc(p.name)} ${locked ? '🔒' : ''}</div>
@@ -1305,8 +1420,14 @@
       return;
     }
     let qty = maxQty > 0 ? 1 : 0;
-    const unitPrice = isSell ? target.unitSellPrice : (target.unitCosts?.[0]?.required || 0);
-    const currencyLabel = isSell ? (target.sellCurrencyName || 'GP') : (target.unitCosts?.[0]?.name || 'GP');
+    // A purchase can cost several things at once (e.g. bars and GP), so list every one of them.
+    const prices = isSell
+      ? [{ required: target.unitSellPrice, name: target.sellCurrencyName || 'GP' }]
+      : (target.unitCosts || []);
+    const priceText = (n) => prices.map((c) => `${fmt(n * c.required)} ${c.name}`).join(' + ');
+    const confirmLabel = (n) => [`${isSell ? T('賣出', 'Sell') : T('購買', 'Buy')}${single ? '' : ' ' + fmt(n)}`, priceText(n)].filter(Boolean).join(' · ');
+    // Upgrades (or anything only one more of can be bought) leave no quantity to choose.
+    const single = !isSell && maxQty <= 1;
 
     const increments = [10, 100, 1000, 10000].filter((n) => n <= maxQty);
 
@@ -1315,9 +1436,12 @@
         ${imgTag(target.iconUrl, 'game-icon lg')}
         <div>
           <div class="bold">${esc(target.name)}</div>
-          <div class="small muted">${isSell ? T('持有', 'Owned') : T('最多可買', 'Max affordable')}: ${fmt(maxQty)} · ${fmt(unitPrice)} ${esc(currencyLabel)}</div>
+          <div class="small muted">${esc([
+            single ? '' : `${isSell ? T('持有', 'Owned') : T('最多可買', 'Max affordable')}: ${fmt(maxQty)}`,
+            priceText(1),
+          ].filter(Boolean).join(' · '))}</div>
         </div>
-      </div>
+      </div>` + (single ? '' : `
       <div class="qty-row">
         <button type="button" class="qty-step-btn" id="q-minus">−</button>
         <input type="number" class="qty-input" id="q-val" min="0" max="${maxQty}" value="${qty}" />
@@ -1328,15 +1452,10 @@
         <button type="button" class="pill-btn sm" id="q-zero">${T('歸零', 'Clear')}</button>
         ${isSell && maxQty > 1 ? `<button type="button" class="pill-btn sm" id="q-keep1">${T('All but one', 'All but one')}</button>` : ''}
         <button type="button" class="pill-btn sm" id="q-all">${isSell ? 'All' : 'Max'}</button>
-      </div>`;
+      </div>`);
 
-    const renderFooter = () => {
-      const total = qty * unitPrice;
-      const label = isSell
-        ? `Sell ${fmt(qty)} · ${fmt(total)} ${currencyLabel}`
-        : `Buy ${fmt(qty)}${unitPrice > 0 ? ` · ${fmt(total)} ${currencyLabel}` : ''}`;
-      return `<button type="button" class="pill-btn primary full" id="q-confirm" ${qty <= 0 ? 'disabled' : ''}>${esc(label)}</button>`;
-    };
+    const renderFooter = () =>
+      `<button type="button" class="pill-btn primary full" id="q-confirm" ${qty <= 0 ? 'disabled' : ''}>${esc(confirmLabel(qty))}</button>`;
 
     const syncUi = () => {
       qty = Math.max(0, Math.min(maxQty, Math.floor(qty)));
@@ -1344,15 +1463,22 @@
       if (input) input.value = String(qty);
       const btn = document.getElementById('q-confirm');
       if (btn) {
-        const total = qty * unitPrice;
         btn.disabled = qty <= 0;
-        btn.textContent = isSell
-          ? `Sell ${fmt(qty)} · ${fmt(total)} ${currencyLabel}`
-          : `Buy ${fmt(qty)}${unitPrice > 0 ? ` · ${fmt(total)} ${currencyLabel}` : ''}`;
+        btn.textContent = confirmLabel(qty);
       }
     };
 
     openModal(isSell ? T('賣出物品', 'Sell Item') : T('購買物品', 'Buy Item'), renderBody(), renderFooter());
+
+    document.getElementById('q-confirm').addEventListener('click', async () => {
+      const typed = single ? qty : parseInt(document.getElementById('q-val').value, 10) || qty;
+      const clamped = Math.max(0, Math.min(maxQty, typed));
+      if (clamped <= 0) return;
+      closeModal();
+      if (isSell) await sendCommand({ action: 'sell_item', itemId: target.itemId, quantity: clamped });
+      else await sendCommand({ action: 'buy_shop', purchaseId: target.id, quantity: clamped });
+    });
+    if (single) return;
 
     const bindHold = (el, delta) => {
       let timer = 0;
@@ -1370,11 +1496,8 @@
       const btn = document.getElementById('q-confirm');
       if (btn) {
         const clamped = Math.max(0, Math.min(maxQty, qty));
-        const total = clamped * unitPrice;
         btn.disabled = clamped <= 0;
-        btn.textContent = isSell
-          ? `Sell ${fmt(clamped)} · ${fmt(total)} ${currencyLabel}`
-          : `Buy ${fmt(clamped)}${unitPrice > 0 ? ` · ${fmt(total)} ${currencyLabel}` : ''}`;
+        btn.textContent = confirmLabel(clamped);
       }
     });
     document.querySelectorAll('[data-q-add]').forEach((b) => b.addEventListener('click', () => {
@@ -1385,14 +1508,6 @@
     const k1 = document.getElementById('q-keep1');
     if (k1) k1.addEventListener('click', () => { qty = Math.max(0, maxQty - 1); syncUi(); });
     document.getElementById('q-all').addEventListener('click', () => { qty = maxQty; syncUi(); });
-
-    document.getElementById('q-confirm').addEventListener('click', async () => {
-      const clamped = Math.max(0, Math.min(maxQty, parseInt(document.getElementById('q-val').value, 10) || qty));
-      if (clamped <= 0) return;
-      closeModal();
-      if (isSell) await sendCommand({ action: 'sell_item', itemId: target.itemId, quantity: clamped });
-      else await sendCommand({ action: 'buy_shop', purchaseId: target.id, quantity: clamped });
-    });
   }
 
   // ---- TAB 5: 更多 (More - minimal + Discord background alerts) ----
@@ -1403,7 +1518,7 @@
     const dcStatusClass = !d.hasWebhook ? 'muted' : (d.enabled ? 'green' : 'amber');
     const dcStatusText = !d.hasWebhook ? T('未設定', 'Not set') : (d.enabled ? T('已啟用', 'Enabled') : T('已暫停', 'Paused'));
 
-    el.innerHTML = `
+    patchHtml(el, `
       <div class="card">
         <strong>${T('加入主畫面 App', 'Install Home Screen App')}</strong>
         <div class="small muted" style="margin:6px 0 10px">${T('產生專屬綁定票證後，透過 Safari「分享 → 加入主畫面」即可全螢幕開啟，不需重新掃 QR Code。', 'Generates a one-time install ticket so your Home Screen app pairs automatically.')}</div>
@@ -1439,9 +1554,9 @@
           <div class="tiny muted">v${esc(s?.serverVersion || '1.0.0')} · ${s?.allowControls ? T('已允許控制', 'Controls ON') : T('唯讀模式', 'View Only')} · ${isStandalone() ? 'PWA' : 'Browser'}</div>
         </div>
         <button type="button" class="pill-btn sm" id="reload-btn">${T('重新載入', 'Reload')}</button>
-      </div>`;
+      </div>`);
 
-    document.getElementById('pwa-install-btn').addEventListener('click', async () => {
+    on(document.getElementById('pwa-install-btn'), 'click', async () => {
       try {
         const res = await apiFetch('/api/auth/pwa-ticket', { method: 'POST', body: '{}' });
         if (res.ok && res.ticket) {
@@ -1459,7 +1574,7 @@
     });
     const dcQuick = document.getElementById('discord-quick-toggle');
     if (dcQuick) {
-      dcQuick.addEventListener('click', async () => {
+      on(dcQuick, 'click', async () => {
         await sendCommand({
           action: 'save_discord_settings',
           flag: !d.enabled,
@@ -1471,13 +1586,13 @@
       });
     }
     const dcCfg = document.getElementById('discord-config-btn');
-    if (dcCfg) dcCfg.addEventListener('click', openDiscordModal);
-    document.getElementById('sound-toggle').addEventListener('click', () => {
+    if (dcCfg) on(dcCfg, 'click', openDiscordModal);
+    on(document.getElementById('sound-toggle'), 'click', () => {
       state.soundEnabled = !state.soundEnabled;
       localStorage.setItem(STORAGE_SOUND, state.soundEnabled ? '1' : '0');
       renderMore();
     });
-    document.getElementById('reload-btn').addEventListener('click', () => location.reload());
+    on(document.getElementById('reload-btn'), 'click', () => location.reload());
   }
 
   function openDiscordModal() {
@@ -1546,12 +1661,12 @@
   }
 
   function wireCommonButtons(container) {
-    container.querySelectorAll('[data-action="stop"]').forEach((b) => b.addEventListener('click', () => sendCommand({ action: 'stop' })));
-    container.querySelectorAll('[data-action="eat-once"]').forEach((b) => b.addEventListener('click', () => sendCommand({ action: 'eat_once' })));
-    container.querySelectorAll('[data-action="open-food-modal"]').forEach((b) => b.addEventListener('click', openFoodModal));
-    container.querySelectorAll('[data-action="open-eat-mode"]').forEach((b) => b.addEventListener('click', openEatModeModal));
-    container.querySelectorAll('[data-cmd]').forEach((b) => b.addEventListener('click', () => sendCommand({ action: b.dataset.cmd })));
-    container.querySelectorAll('[data-goto]').forEach((b) => b.addEventListener('click', () => switchTab(b.dataset.goto)));
+    container.querySelectorAll('[data-action="stop"]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'stop' })));
+    container.querySelectorAll('[data-action="eat-once"]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'eat_once' })));
+    container.querySelectorAll('[data-action="open-food-modal"]').forEach((b) => on(b, 'click', openFoodModal));
+    container.querySelectorAll('[data-action="open-eat-mode"]').forEach((b) => on(b, 'click', openEatModeModal));
+    container.querySelectorAll('[data-cmd]').forEach((b) => on(b, 'click', () => sendCommand({ action: b.dataset.cmd })));
+    container.querySelectorAll('[data-goto]').forEach((b) => on(b, 'click', () => switchTab(b.dataset.goto)));
   }
 
   // ---- Boot & Polling ----
