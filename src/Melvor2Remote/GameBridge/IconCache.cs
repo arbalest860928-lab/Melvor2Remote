@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using Godot;
+using Melvor2Remote.Core;
 
 namespace Melvor2Remote.GameBridge;
 
@@ -26,15 +27,24 @@ public sealed class IconCache
         if (_reported.TryAdd(rawKey, 0)) _log($"Icon unavailable: {rawKey} ({reason})");
     }
 
-    public string? Register(string rawKey, Texture2D? texture, Texture2D? fallback = null)
+    /// <summary>
+    /// Returns the URL of the first candidate with real artwork, null if none, trying <paramref name="texture"/> first.
+    /// Pass fallbacks for anything the game may not have drawn yet, and only ones the player may already see.
+    /// </summary>
+    public string? Register(string rawKey, Texture2D? texture, params Texture2D?[] fallbacks)
     {
-        var primary = texture ?? fallback;
-        var secondary = texture != null ? fallback : null;
-        if (primary == null || string.IsNullOrEmpty(rawKey)) return null;
-        string safeKey = SanitizeKey(rawKey);
-        _pendingTextures[safeKey] = (primary, secondary);
+        if (string.IsNullOrEmpty(rawKey)) return null;
+        Texture2D?[] candidates = [texture, .. fallbacks];
+        string?[] paths = Array.ConvertAll(candidates, t => t?.ResourcePath);
+        var (primary, secondary) = IconArtwork.Pick(paths);
+        if (primary < 0) return null;
+
+        string safeKey = SanitizeKey(primary == 0 ? rawKey : IconArtwork.StandInKey(rawKey, paths[primary]!));
+        _pendingTextures[safeKey] = (candidates[primary]!, secondary < 0 ? null : candidates[secondary]);
         return $"/api/icon/{Uri.EscapeDataString(safeKey)}";
     }
+
+    public static bool HasArtwork(Texture2D? icon) => icon != null && !IconArtwork.IsPlaceholder(icon.ResourcePath);
 
     public (byte[] Bytes, string ContentType, string ETag)? GetCached(string key)
     {

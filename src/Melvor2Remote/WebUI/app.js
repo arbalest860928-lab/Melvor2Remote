@@ -395,6 +395,40 @@
     if (e.target.id === 'modal-backdrop') closeModal();
   });
 
+  // ---- Dropdown menu (attached to the button that opened it) ----
+  function openDropdown(anchor, title, bodyHtml) {
+    const box = document.getElementById('dropdown');
+    const layer = document.getElementById('dropdown-layer');
+    box.setAttribute('aria-label', title);
+    box.innerHTML = `<div class="dropdown-title">${esc(title)}</div>${bodyHtml}`;
+    layer.classList.remove('hidden');
+    box.scrollTop = 0;
+
+    const group = anchor.closest('.eat-group') || anchor;
+    const card = (anchor.closest('.card') || group).getBoundingClientRect();
+    const rect = group.getBoundingClientRect();
+    const layerRect = layer.getBoundingClientRect();
+    const nav = document.getElementById('bottom-nav').getBoundingClientRect();
+    const header = document.getElementById('top-header').getBoundingClientRect();
+    const gap = 6;
+    const below = nav.top - rect.bottom - gap * 2;
+    const above = rect.top - header.bottom - gap * 2;
+    const openUp = below < Math.min(box.scrollHeight, 260) && above > below;
+    box.style.left = card.left + 'px';
+    box.style.width = card.width + 'px';
+    box.style.maxHeight = Math.max(120, openUp ? above : below) + 'px';
+    box.style.top = openUp ? 'auto' : rect.bottom + gap + 'px';
+    box.style.bottom = openUp ? layerRect.bottom - rect.top + gap + 'px' : 'auto';
+  }
+  function closeDropdown() {
+    document.getElementById('dropdown-layer').classList.add('hidden');
+  }
+  // The layer covers the page, so a tap that closes the menu cannot also press "eat" underneath.
+  document.getElementById('dropdown-layer').addEventListener('click', (e) => {
+    if (e.target.id === 'dropdown-layer') closeDropdown();
+  });
+  window.addEventListener('resize', closeDropdown);
+
   // ---- Header title & navigation ----
   function getHeaderTitle() {
     if (state.tab === 'overview') return T('總覽', 'Overview');
@@ -630,17 +664,25 @@
       </div>`;
   }
 
+  const CARET_ICON = '<svg class="caret" viewBox="0 0 8 8" aria-hidden="true"><path d="M1 2.5h6L4 6Z" fill="currentColor"/></svg>';
+  const SWAP_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M2 5.5h11M10.5 3 13 5.5 10.5 8M14 10.5H3M5.5 8 3 10.5 5.5 13"/></svg>';
+  const SLIDERS_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M2 5h5M11 5h3M2 11h2M8 11h6"/><circle cx="9" cy="5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="6" cy="11" r="1.8" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>';
+
+  // One button that eats the shown food, with two attached menus. Without food it opens the food menu instead.
   function renderEatControls(c) {
     const food = c.selectedFood;
-    const foodBtn = food
-      ? `<span class="combat-food-name">${esc(food.name)}</span><span class="green">+${fmt(food.healAmount)} HP．${fmt(food.quantity)}${T('個', '')}</span>`
-      : T('選擇食物', 'Select Food');
+    const canEat = !!food && food.quantity > 0;
+    const stats = food ? `+${fmt(food.healAmount)} HP · ${fmt(food.quantity)}${T('個', '')}` : '';
+    const main = food
+      ? `<span class="eat-name">${esc(food.name)}</span><span class="eat-stats">${stats}</span>`
+      : `<span class="eat-name">${T('選擇食物', 'Select Food')}</span>`;
     return `
       <div class="combat-actions">
-        <button type="button" class="pill-btn sm combat-food" data-action="open-food-modal">${foodBtn}</button>
-        <div class="split-btn">
-          <button type="button" class="grow" data-action="eat-once">${T('吃一個', 'Eat 1')}</button>
-          <button type="button" data-action="open-eat-mode" aria-label="${T('自動進食模式', 'Auto-Eat Mode')}">▼</button>
+        <div class="eat-group">
+          <button type="button" class="eat-main" data-action="${canEat ? 'eat-once' : 'open-food-menu'}"
+            aria-label="${canEat ? `${T('吃一個', 'Eat one')} ${esc(food.name)} ${stats}` : T('選擇食物', 'Select Food')}">${main}</button>
+          <button type="button" class="eat-side" data-action="open-food-menu" aria-haspopup="true" aria-label="${T('選擇食物', 'Select Food')}">${SWAP_ICON}${CARET_ICON}</button>
+          <button type="button" class="eat-side" data-action="open-eat-menu" aria-haspopup="true" aria-label="${T('進食策略', 'Eating strategy')}">${SLIDERS_ICON}${CARET_ICON}</button>
         </div>
         <button type="button" class="pill-btn sm danger" data-action="stop">${T('停止戰鬥', 'Stop Fight')}</button>
       </div>`;
@@ -1218,60 +1260,54 @@
     } catch { }
   }
 
-  function openFoodModal() {
-    const foods = state.snapshot?.combat?.availableFoods || [];
-    const html = foods.length === 0 ? `<div class="muted">${T('倉庫沒有食物', 'No food in bank.')}</div>`
-      : foods.map((f) => `
-        <div class="card">
-          <div class="row-between">
-            <div class="row grow">${imgTag(f.iconUrl)}<div class="grow">
-              <div class="bold">${esc(f.name)} ×${fmt(f.quantity)}</div>
-              <div class="small green">${T('回復', 'Heals')} ${fmt(f.healAmount)} HP${f.autoEatHealAmount !== f.healAmount ? ` (${T('自動', 'Auto')} ${fmt(f.autoEatHealAmount)})` : ''}</div>
-              ${f.effects?.length ? `<div class="tiny muted">${esc(f.effects.join(' · '))}</div>` : ''}
-            </div></div>
-            <button type="button" class="pill-btn sm primary" data-pick-food="${esc(f.itemId)}">${T('選擇', 'Select')}</button>
-          </div>
-        </div>`).join('');
-    openModal(T('選擇食物', 'Select Food'), html);
+  function openFoodMenu(anchor) {
+    const c = state.snapshot?.combat;
+    const foods = c?.availableFoods || [];
+    const html = foods.length === 0 ? `<div class="muted dropdown-empty">${T('倉庫沒有食物', 'No food in bank.')}</div>`
+      : foods.map((f) => {
+        const selected = f.itemId === c.selectedFood?.itemId;
+        const auto = f.autoEatHealAmount !== f.healAmount ? `${T('自動', 'Auto')} +${fmt(f.autoEatHealAmount)} HP` : '';
+        const notes = [auto, ...(f.effects || [])].filter(Boolean).join(' · ');
+        return `<button type="button" class="dropdown-item ${selected ? 'is-selected' : ''}" data-pick-food="${esc(f.itemId)}">
+          ${imgTag(f.iconUrl)}
+          <span class="grow"><span class="bold">${esc(f.name)}</span>${notes ? `<span class="tiny muted dropdown-note">${esc(notes)}</span>` : ''}</span>
+          <span class="eat-stats green">+${fmt(f.healAmount)} HP · ${fmt(f.quantity)}${T('個', '')}</span>
+        </button>`;
+      }).join('');
+    openDropdown(anchor, T('選擇食物', 'Select Food'), html);
     document.querySelectorAll('[data-pick-food]').forEach((b) => {
-      b.addEventListener('click', async () => { closeModal(); await sendCommand({ action: 'select_food', itemId: b.dataset.pickFood }); });
+      b.addEventListener('click', async () => { closeDropdown(); await sendCommand({ action: 'select_food', itemId: b.dataset.pickFood }); });
     });
   }
 
-  function openEatModeModal() {
+  function openEatModeMenu(anchor) {
     const ae = state.snapshot?.combat?.autoEat || { mode: 'default', customPercent: 25 };
     let customPct = ae.customPercent || 25;
-    const html = `
-      <div class="eat-option ${ae.mode === 'default' ? 'is-selected' : ''}" data-emode="default">
-        <strong>${T('遊戲預設', 'Game Default')}</strong>
-        <div class="small muted">${T('依照遊戲原本的自動進食規則與門檻', 'Follow vanilla game auto-eat rules.')}</div>
-      </div>
-      <div class="eat-option ${ae.mode === 'optimal' ? 'is-selected' : ''}" data-emode="optimal">
-        <strong class="gold">${T('最佳化', 'Optimal')}</strong>
-        <div class="small muted">${T('進食線動態壓至 max(敵人單次最大傷害含爆擊, 5% 血量上限)，受傷時只吃到剛好超過進食線不浪費', 'Sets threshold to max(enemy max hit incl. crit, 5% max HP) and eats just enough to clear it.')}</div>
-        ${ae.mode === 'optimal' ? `<div class="small ${ae.oneShotWarning ? 'red' : 'green'}" style="margin-top:4px">${esc(ae.summary)}</div>` : ''}
-      </div>
-      <div class="eat-option ${ae.mode === 'custom' ? 'is-selected' : ''}" data-emode="custom">
-        <strong>${T('自訂百分比', 'Custom %')} (<span id="custom-pct-label">${customPct}%</span>)</strong>
-        <div class="small muted">${T('最低 5%，補到不溢出為止', 'Minimum 5%, eats up to non-overflowing HP.')}</div>
-        <input id="custom-pct-slider" type="range" min="5" max="95" value="${customPct}" class="range-slider" />
+    const option = (mode, title, note, extra = '') => `
+      <div class="dropdown-item ${ae.mode === mode ? 'is-selected' : ''}" role="button" tabindex="0" data-emode="${mode}">
+        <span class="grow"><span class="bold">${title}</span><span class="tiny muted dropdown-note">${note}</span>${extra}</span>
       </div>`;
-    openModal(T('自動進食模式', 'Auto-Eat Mode'), html);
+    const html =
+      option('default', T('遊戲預設', 'Game Default'), T('依照遊戲原本的規則與門檻', 'Follow vanilla game auto-eat rules.')) +
+      option('optimal', T('最佳化', 'Optimal'), T('進食線壓到敵人單次最大傷害（最低 5% 血量），只吃到剛好超過', 'Threshold at the enemy max hit (at least 5% HP); eats just enough to clear it.'),
+        ae.mode === 'optimal' && ae.summary ? `<span class="tiny dropdown-note ${ae.oneShotWarning ? 'red' : 'green'}">${esc(ae.summary)}</span>` : '') +
+      option('custom', `${T('自訂百分比', 'Custom %')}（<span id="custom-pct-label">${customPct}%</span>）`, T('最低 5%，補到不溢出為止', 'Minimum 5%, eats up to non-overflowing HP.'),
+        `<input id="custom-pct-slider" type="range" min="5" max="95" value="${customPct}" class="range-slider" aria-label="${T('自訂百分比', 'Custom %')}" />`);
+    openDropdown(anchor, T('進食策略', 'Eating Strategy'), html);
     const slider = document.getElementById('custom-pct-slider');
-    if (slider) {
-      slider.addEventListener('input', () => {
-        customPct = Number(slider.value);
-        document.getElementById('custom-pct-label').textContent = customPct + '%';
-      });
-      slider.addEventListener('change', async () => {
-        await sendCommand({ action: 'eat_mode', eatMode: 'custom', customPercent: customPct });
-      });
-    }
-    document.querySelectorAll('[data-emode]').forEach((card) => {
-      card.addEventListener('click', async (e) => {
-        if (e.target.id === 'custom-pct-slider') return;
-        closeModal();
-        await sendCommand({ action: 'eat_mode', eatMode: card.dataset.emode, customPercent: customPct });
+    slider.addEventListener('input', () => {
+      customPct = Number(slider.value);
+      document.getElementById('custom-pct-label').textContent = customPct + '%';
+    });
+    slider.addEventListener('change', async () => {
+      const ok = await sendCommand({ action: 'eat_mode', eatMode: 'custom', customPercent: customPct });
+      if (ok) document.querySelectorAll('[data-emode]').forEach((o) => o.classList.toggle('is-selected', o.dataset.emode === 'custom'));
+    });
+    document.querySelectorAll('[data-emode]').forEach((o) => {
+      o.addEventListener('click', async (e) => {
+        if (e.target === slider) return;
+        closeDropdown();
+        await sendCommand({ action: 'eat_mode', eatMode: o.dataset.emode, customPercent: customPct });
       });
     });
   }
@@ -1758,8 +1794,8 @@
   function wireCommonButtons(container) {
     container.querySelectorAll('[data-action="stop"]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'stop' })));
     container.querySelectorAll('[data-action="eat-once"]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'eat_once' })));
-    container.querySelectorAll('[data-action="open-food-modal"]').forEach((b) => on(b, 'click', openFoodModal));
-    container.querySelectorAll('[data-action="open-eat-mode"]').forEach((b) => on(b, 'click', openEatModeModal));
+    container.querySelectorAll('[data-action="open-food-menu"]').forEach((b) => on(b, 'click', () => openFoodMenu(b)));
+    container.querySelectorAll('[data-action="open-eat-menu"]').forEach((b) => on(b, 'click', () => openEatModeMenu(b)));
     container.querySelectorAll('[data-cmd]').forEach((b) => on(b, 'click', () => sendCommand({ action: b.dataset.cmd })));
     container.querySelectorAll('[data-goto]').forEach((b) => on(b, 'click', () => switchTab(b.dataset.goto)));
   }
