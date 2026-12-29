@@ -55,6 +55,31 @@ public class AuthAndServerTests : IDisposable
     }
 
     [Fact]
+    public async Task AppIcons_LinkedByPageAndManifest_ArePngsOfTheDeclaredSize()
+    {
+        string html = await _http.GetStringAsync("/");
+        var manifest = JsonDocument.Parse(await _http.GetStringAsync("/manifest.webmanifest")).RootElement;
+        var icons = manifest.GetProperty("icons").EnumerateArray()
+            .Select(i => (Src: i.GetProperty("src").GetString()!, Size: i.GetProperty("sizes").GetString()!))
+            .Append(("/app-icon-180.png", "180x180"))
+            .Append(("/app-icon-32.png", "32x32"));
+        Assert.Contains("rel=\"apple-touch-icon\" sizes=\"180x180\" href=\"/app-icon-180.png\"", html);
+        Assert.Contains("href=\"/app-icon-32.png\"", html);
+
+        foreach (var (src, size) in icons.Append(("/apple-touch-icon.png", "180x180")))
+        {
+            var res = await _http.GetAsync(src);
+            Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+            Assert.Equal("image/png", res.Content.Headers.ContentType?.MediaType);
+            byte[] png = await res.Content.ReadAsByteArrayAsync();
+            Assert.Equal(new byte[] { 0x89, 0x50, 0x4E, 0x47 }, png[..4]);
+            int width = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(16));
+            int height = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(20));
+            Assert.Equal(size, $"{width}x{height}");
+        }
+    }
+
+    [Fact]
     public async Task AuthFlow_PairRotatePwaTicketBearerAndSignOut()
     {
         // Unauthenticated snapshot -> 401

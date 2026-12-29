@@ -55,5 +55,6 @@
     <EmbeddedResource Include="WebUI\index.html" LogicalName="Melvor2Remote.WebUI.index.html" />
     <EmbeddedResource Include="WebUI\styles.css" LogicalName="Melvor2Remote.WebUI.styles.css" />
     <EmbeddedResource Include="WebUI\app.js" LogicalName="Melvor2Remote.WebUI.app.js" />
+    <EmbeddedResource Include="WebUI\icons\*.png" LogicalName="Melvor2Remote.WebUI.icons.%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

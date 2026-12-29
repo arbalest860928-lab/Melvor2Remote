@@ -31,7 +31,7 @@ public sealed class RemoteHttpServer : IDisposable
     private readonly byte[] _indexHtml;
     private readonly byte[] _stylesCss;
     private readonly byte[] _appJs;
-    private readonly byte[] _appIconSvg;
+    private readonly Dictionary<string, byte[]> _appIcons;
 
     public bool IsRunning { get { lock (_stateLock) return _listener != null; } }
     public int Port { get { lock (_stateLock) return _port; } }
@@ -50,7 +50,11 @@ public sealed class RemoteHttpServer : IDisposable
         _indexHtml = LoadEmbeddedResource("Melvor2Remote.WebUI.index.html");
         _stylesCss = LoadEmbeddedResource("Melvor2Remote.WebUI.styles.css");
         _appJs = LoadEmbeddedResource("Melvor2Remote.WebUI.app.js");
-        _appIconSvg = Encoding.UTF8.GetBytes(BuildAppIconSvg());
+        // iOS ignores SVG touch icons, so every icon is served as PNG.
+        _appIcons = new[] { 32, 180, 192, 512 }.ToDictionary(
+            size => $"/app-icon-{size}.png",
+            size => LoadEmbeddedResource($"Melvor2Remote.WebUI.icons.app-icon-{size}.png"));
+        _appIcons["/apple-touch-icon.png"] = _appIcons["/app-icon-180.png"];
     }
 
     public string GetPairingUrl()
@@ -187,9 +191,9 @@ public sealed class RemoteHttpServer : IDisposable
                 new[] { "Cache-Control: no-store" }, ct).ConfigureAwait(false);
             return;
         }
-        if (req.Method == "GET" && (path == "/icon.svg" || path == "/apple-touch-icon.png"))
+        if (req.Method == "GET" && _appIcons.TryGetValue(path, out var appIcon))
         {
-            await WriteResponseAsync(stream, 200, "image/svg+xml", _appIconSvg,
+            await WriteResponseAsync(stream, 200, "image/png", appIcon,
                 new[] { "Cache-Control: public, max-age=86400" }, ct).ConfigureAwait(false);
             return;
         }
@@ -209,7 +213,8 @@ public sealed class RemoteHttpServer : IDisposable
                 theme_color = "#111318",
                 icons = new[]
                 {
-                    new { src = "/icon.svg", sizes = "any", type = "image/svg+xml", purpose = "any maskable" }
+                    new { src = "/app-icon-192.png", sizes = "192x192", type = "image/png", purpose = "any" },
+                    new { src = "/app-icon-512.png", sizes = "512x512", type = "image/png", purpose = "any" }
                 }
             };
             byte[] bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(manifest, RemoteJson.Options));
@@ -704,16 +709,6 @@ public sealed class RemoteHttpServer : IDisposable
         stream.CopyTo(ms);
         return ms.ToArray();
     }
-
-    private static string BuildAppIconSvg() =>
-        """
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 180">
-          <rect width="180" height="180" rx="40" fill="#111318"/>
-          <rect x="14" y="14" width="152" height="152" rx="30" fill="#1a1d24" stroke="#e5b84b" stroke-width="5"/>
-          <path d="M50 124V58l40 38 40-38v66" fill="none" stroke="#e5b84b" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
-          <circle cx="90" cy="44" r="7" fill="#e5b84b"/>
-        </svg>
-        """;
 
     public void Dispose() => Stop();
 
