@@ -146,7 +146,8 @@ public class AuthAndServerTests : IDisposable
                 requestId = id,
                 clientTimestampMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - ageMs
             });
-            return (res.StatusCode, await res.Content.ReadAsStringAsync());
+            var body = await res.Content.ReadFromJsonAsync<JsonElement>();
+            return (res.StatusCode, body.TryGetProperty("message", out var m) ? m.GetString()! : "");
         }
 
         var first = await Toggle("a1", 0);
@@ -155,6 +156,28 @@ public class AuthAndServerTests : IDisposable
         Assert.Equal(first, await Toggle("a1", 60_000)); // late retry still learns the real outcome
         Assert.NotEqual(first, await Toggle("a2", 0));
         Assert.Equal(HttpStatusCode.BadRequest, (await Toggle("a3", 60_000)).Item1);
+    }
+
+    [Fact]
+    public async Task Command_ResponseCarriesStateAfterTheCommand()
+    {
+        var pairRes = await _http.PostAsJsonAsync("/api/auth/pair", new { code = _auth.CurrentPairingCode, label = "iPhone" });
+        var pairJson = await pairRes.Content.ReadFromJsonAsync<JsonElement>();
+        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", pairJson.GetProperty("token").GetString());
+        _config.Update(c => c.AllowControls = true);
+
+        async Task<string?> SkillTargetAfter(object command)
+        {
+            var res = await _http.PostAsJsonAsync("/api/command", command);
+            var body = await res.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.True(body.GetProperty("ok").GetBoolean());
+            Assert.True(body.GetProperty("snapshot").GetProperty("allowControls").GetBoolean());
+            return body.GetProperty("snapshot").GetProperty("activeActivities").EnumerateArray()
+                .Single(a => a.GetProperty("kind").GetString() == "skill").GetProperty("targetId").GetString();
+        }
+
+        Assert.Equal("iron_helmet", await SkillTargetAfter(new { action = "start_skill", skillId = "smithing", recipeId = "iron_helmet" }));
+        Assert.Equal("", await SkillTargetAfter(new { action = "stop" }));
     }
 
     [Fact]

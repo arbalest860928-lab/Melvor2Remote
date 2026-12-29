@@ -296,14 +296,7 @@ public sealed class RemoteHttpServer : IDisposable
 
         if (req.Method == "GET" && path == "/api/snapshot")
         {
-            var cfgSnap = _config.Snapshot();
-            int win = cfgSnap.GainsWindowMinutes;
-            if (req.Query.TryGetValue("window", out var wStr) && int.TryParse(wStr, out int parsed))
-                win = Math.Clamp(parsed, 1, 1440);
-            var snap = _bridge.GetSnapshot(win);
-            snap.AllowControls = cfgSnap.AllowControls;
-            snap.Discord = DiscordAlertNotifier.BuildSettingsDto(cfgSnap);
-            await WriteJsonAsync(stream, 200, snap, ct).ConfigureAwait(false);
+            await WriteJsonAsync(stream, 200, BuildSnapshot(req), ct).ConfigureAwait(false);
             return;
         }
 
@@ -371,7 +364,7 @@ public sealed class RemoteHttpServer : IDisposable
             // A retry of a command that already ran gets the original result, even if its timestamp is stale by now.
             if (_commands.TryGetCompleted(cmd.RequestId, out var earlier))
             {
-                await WriteJsonAsync(stream, earlier.Ok ? 200 : 400, earlier, ct).ConfigureAwait(false);
+                await WriteCommandResultAsync(stream, req, earlier, ct).ConfigureAwait(false);
                 return;
             }
 
@@ -446,11 +439,43 @@ public sealed class RemoteHttpServer : IDisposable
                     "遊戲沒有回應，這次操作已取消，請稍後再試 (Game not responding; action cancelled)"), ct).ConfigureAwait(false);
                 return;
             }
-            await WriteJsonAsync(stream, res.Ok ? 200 : 400, res, ct).ConfigureAwait(false);
+            await WriteCommandResultAsync(stream, req, res, ct).ConfigureAwait(false);
             return;
         }
 
         await WriteJsonAsync(stream, 404, CommandResult.Fail("Unknown endpoint."), ct).ConfigureAwait(false);
+    }
+
+    private RemoteSnapshot BuildSnapshot(ParsedRequest req)
+    {
+        var cfgSnap = _config.Snapshot();
+        int win = cfgSnap.GainsWindowMinutes;
+        if (req.Query.TryGetValue("window", out var wStr) && int.TryParse(wStr, out int parsed))
+            win = Math.Clamp(parsed, 1, 1440);
+        var snap = _bridge.GetSnapshot(win);
+        snap.AllowControls = cfgSnap.AllowControls;
+        snap.Discord = DiscordAlertNotifier.BuildSettingsDto(cfgSnap);
+        return snap;
+    }
+
+    /// <summary>
+    /// Sends the state after the command along with its result, so the page can show the effect
+    /// without another round trip.
+    /// </summary>
+    private async Task WriteCommandResultAsync(NetworkStream stream, ParsedRequest req, CommandResult res, CancellationToken ct)
+    {
+        RemoteSnapshot? snapshot = null;
+        try
+        {
+            snapshot = BuildSnapshot(req);
+        }
+        catch (Exception ex)
+        {
+            // The command itself is done: report that, and let the page fetch the state on its own.
+            _log($"No snapshot after command: {ex.Message}");
+        }
+        await WriteJsonAsync(stream, res.Ok ? 200 : 400,
+            new { res.Ok, res.Message, res.Error, res.Data, snapshot }, ct).ConfigureAwait(false);
     }
 
     private static string? ExtractToken(ParsedRequest req, bool allowQuery)

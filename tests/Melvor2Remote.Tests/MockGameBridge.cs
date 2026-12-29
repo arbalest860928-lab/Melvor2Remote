@@ -397,7 +397,7 @@ public sealed class MockGameBridge : IGameBridge
                                                 CategoryId = "armor",
                                                 Name = "鐵製胸甲",
                                                 IconUrl = "/api/icon/bar_iron",
-                                                IsActive = _activeRecipe == "iron_platebody",
+                                                IsActive = _activeSkill == "smithing" && _activeRecipe == "iron_platebody",
                                                 IsLocked = false,
                                                 CanStart = true,
                                                 IntervalSeconds = 3.0,
@@ -417,6 +417,7 @@ public sealed class MockGameBridge : IGameBridge
                                                 Id = "iron_helmet",
                                                 CategoryId = "armor",
                                                 Name = "鐵製頭盔",
+                                                IsActive = _activeSkill == "smithing" && _activeRecipe == "iron_helmet",
                                                 IconUrl = "/api/icon/bar_iron",
                                                 IsLocked = false,
                                                 CanStart = true,
@@ -829,6 +830,8 @@ public sealed class MockGameBridge : IGameBridge
                     _playerHp = Math.Min(PlayerMaxHp, _playerHp + 60);
                     return CommandResult.Success("已進食烤蝦 +60 HP");
                 case "stop":
+                    _activeSkill = "";
+                    _activeRecipe = "";
                     return CommandResult.Success("已停止目前行動");
                 case "select_stance":
                 case "set_stance":

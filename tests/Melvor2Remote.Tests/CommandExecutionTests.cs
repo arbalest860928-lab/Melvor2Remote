@@ -45,6 +45,33 @@ public class CommandExecutionTests
     }
 
     [Fact]
+    public async Task Dispatcher_CommandRunsBeforeQueuedReadsAndIcons_AndIconsAreSpreadOverFrames()
+    {
+        var dispatcher = new MainThreadDispatcher();
+        var order = new List<string>();
+        Task Queue(string name, JobPriority priority, int costMs) => Task.Run(() => dispatcher.Invoke(() =>
+        {
+            Thread.Sleep(costMs);
+            lock (order) order.Add(name);
+            return 0;
+        }, priority: priority));
+
+        var jobs = Enumerable.Range(0, 5).Select(_ => Queue("icon", JobPriority.Background, 20)).ToList();
+        await Task.Delay(100);
+        jobs.Add(Queue("state", JobPriority.State, 0));
+        await Task.Delay(100);
+        jobs.Add(Queue("command", JobPriority.Command, 0));
+        await Task.Delay(100);
+
+        dispatcher.Drain();
+        Assert.Equal(["command", "state", "icon"], order);
+
+        for (int i = 0; i < 4; i++) dispatcher.Drain();
+        await Task.WhenAll(jobs).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(7, order.Count);
+    }
+
+    [Fact]
     public async Task Deduplicator_ConcurrentSameIdSharesOneRun()
     {
         var dedup = new CommandDeduplicator();

@@ -23,7 +23,7 @@ public sealed class ModLoaderEntry : IMod
         var config = new RemoteConfig(ctx.Directory);
         var auth = new AuthManager(config);
         var discord = new DiscordAlertNotifier(config, log: ctx.Log);
-        _dispatcher = new MainThreadDispatcher();
+        _dispatcher = new MainThreadDispatcher(ctx.Log);
 
         _bridge = new MelvorGameBridge(
             _dispatcher,

@@ -445,7 +445,7 @@ public sealed class MelvorGameBridge : IGameBridge
             snap.Combat = BuildCombatSnapshot(game, zh);
             BuildAlerts(snap, zh);
             return snap;
-        });
+        }, label: "GetSnapshot");
     }
 
     public SkillsSnapshotDto GetSkillsSnapshot()
@@ -472,7 +472,7 @@ public sealed class MelvorGameBridge : IGameBridge
 
             result.Farming = BuildFarmingDetail(zh);
             return result;
-        });
+        }, label: "GetSkillsSnapshot");
     }
 
     public BankSnapshotDto GetBankSnapshot()
@@ -518,7 +518,7 @@ public sealed class MelvorGameBridge : IGameBridge
 
             result.Tabs = RecipeClassifier.BuildDynamicTabs(owned, _itemClassIndex!, tabIcons, zh);
             return result;
-        });
+        }, label: "GetBankSnapshot");
     }
 
     public ShopSnapshotDto GetShopSnapshot()
@@ -582,7 +582,7 @@ public sealed class MelvorGameBridge : IGameBridge
             }
 
             return result;
-        });
+        }, label: "GetShopSnapshot");
     }
 
     /// <summary>
@@ -699,7 +699,7 @@ public sealed class MelvorGameBridge : IGameBridge
             }
 
             return result;
-        });
+        }, label: "GetQuestsSnapshot");
     }
 
     public CompletionSnapshotDto GetCompletionSnapshot()
@@ -852,7 +852,7 @@ public sealed class MelvorGameBridge : IGameBridge
             });
 
             return result;
-        });
+        }, label: "GetCompletionSnapshot");
     }
 
     public GearSlotDetailDto GetGearSlotDetail(string slotId)
@@ -882,7 +882,7 @@ public sealed class MelvorGameBridge : IGameBridge
             }
 
             return dto;
-        });
+        }, label: "GetGearSlotDetail");
     }
 
     public CommandResult ExecuteCommand(CommandRequest req)
@@ -939,7 +939,7 @@ public sealed class MelvorGameBridge : IGameBridge
                 _log($"Command '{req.Action}' failed: {ex.Message}");
                 return CommandResult.Fail(ex.Message);
             }
-        });
+        }, priority: JobPriority.Command, label: $"command {req.Action}");
     }
 
     public (byte[] Bytes, string ContentType, string ETag)? GetIcon(string iconKey)
@@ -951,7 +951,7 @@ public sealed class MelvorGameBridge : IGameBridge
         {
             if (_isComputingOffline()) return false;
             return _icons.TryMaterializeOnMainThread(iconKey);
-        });
+        }, timeoutMs: 20_000, priority: JobPriority.Background, label: "icon");
         return ok ? _icons.GetCached(iconKey) : null;
     }
 
