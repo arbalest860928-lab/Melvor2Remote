@@ -31,6 +31,7 @@ public sealed class RemoteHttpServer : IDisposable
     private readonly byte[] _indexHtml;
     private readonly byte[] _stylesCss;
     private readonly byte[] _appJs;
+    private readonly byte[] _serviceWorkerJs;
     private readonly Dictionary<string, byte[]> _appIcons;
 
     public bool IsRunning { get { lock (_stateLock) return _listener != null; } }
@@ -50,6 +51,7 @@ public sealed class RemoteHttpServer : IDisposable
         _indexHtml = LoadEmbeddedResource("Melvor2Remote.WebUI.index.html");
         _stylesCss = LoadEmbeddedResource("Melvor2Remote.WebUI.styles.css");
         _appJs = LoadEmbeddedResource("Melvor2Remote.WebUI.app.js");
+        _serviceWorkerJs = LoadEmbeddedResource("Melvor2Remote.WebUI.sw.js");
         // iOS ignores SVG touch icons, so every icon is served as PNG.
         _appIcons = new[] { 32, 180, 192, 512 }.ToDictionary(
             size => $"/app-icon-{size}.png",
@@ -157,18 +159,25 @@ public sealed class RemoteHttpServer : IDisposable
             catch (Exception ex)
             {
                 _log($"HTTP error on {req.Method} {req.Path}: {ex.Message}");
-                await WriteJsonAsync(stream, 500, CommandResult.Fail("Internal server error."), ct).ConfigureAwait(false);
+                await WriteJsonAsync(new ResponseTarget(stream, null), 500, CommandResult.Fail("Internal server error."), ct).ConfigureAwait(false);
             }
         }
     }
 
-    private async Task RouteRequestAsync(NetworkStream stream, ParsedRequest req, CancellationToken ct)
+    private async Task RouteRequestAsync(Stream client, ParsedRequest req, CancellationToken ct)
     {
         string path = req.Path;
+        var stream = new ResponseTarget(client, NetworkDiscovery.CrossComputerOrigin(
+            req.Headers.GetValueOrDefault("origin"), req.Headers.GetValueOrDefault("host")));
 
         if (req.Method == "OPTIONS")
         {
-            await WriteResponseAsync(stream, 204, "text/plain", Array.Empty<byte>(), null, ct).ConfigureAwait(false);
+            await WriteResponseAsync(stream, 204, "text/plain", Array.Empty<byte>(), new[]
+            {
+                "Access-Control-Allow-Methods: GET, POST",
+                "Access-Control-Allow-Headers: Authorization, Content-Type",
+                "Access-Control-Max-Age: 7200"
+            }, ct).ConfigureAwait(false);
             return;
         }
 
@@ -188,6 +197,12 @@ public sealed class RemoteHttpServer : IDisposable
         if (req.Method == "GET" && path == "/app.js")
         {
             await WriteResponseAsync(stream, 200, "application/javascript; charset=utf-8", _appJs,
+                new[] { "Cache-Control: no-store" }, ct).ConfigureAwait(false);
+            return;
+        }
+        if (req.Method == "GET" && path == "/sw.js")
+        {
+            await WriteResponseAsync(stream, 200, "application/javascript; charset=utf-8", _serviceWorkerJs,
                 new[] { "Cache-Control: no-store" }, ct).ConfigureAwait(false);
             return;
         }
@@ -234,7 +249,7 @@ public sealed class RemoteHttpServer : IDisposable
                 return;
             }
             StateChanged?.Invoke(); // Code rotated on UI
-            await WriteJsonAsync(stream, 200, new { ok = true, token }, ct).ConfigureAwait(false);
+            await WriteJsonAsync(stream, 200, new { ok = true, token, computerName = Environment.MachineName }, ct).ConfigureAwait(false);
             return;
         }
 
@@ -247,7 +262,7 @@ public sealed class RemoteHttpServer : IDisposable
                 await WriteJsonAsync(stream, 401, CommandResult.Fail("Install ticket expired or already used."), ct).ConfigureAwait(false);
                 return;
             }
-            await WriteJsonAsync(stream, 200, new { ok = true, token }, ct).ConfigureAwait(false);
+            await WriteJsonAsync(stream, 200, new { ok = true, token, computerName = Environment.MachineName }, ct).ConfigureAwait(false);
             return;
         }
 
@@ -296,6 +311,13 @@ public sealed class RemoteHttpServer : IDisposable
         {
             string ticket = _auth.CreatePwaInstallTicket(300);
             await WriteJsonAsync(stream, 200, new { ok = true, ticket }, ct).ConfigureAwait(false);
+            return;
+        }
+
+        // Lets the phone see which of its computers are on, without the cost of a snapshot.
+        if (req.Method == "GET" && path == "/api/ping")
+        {
+            await WriteJsonAsync(stream, 200, new { ok = true, computerName = Environment.MachineName }, ct).ConfigureAwait(false);
             return;
         }
 
@@ -466,6 +488,7 @@ public sealed class RemoteHttpServer : IDisposable
             win = Math.Clamp(parsed, 1, 1440);
         var snap = _bridge.GetSnapshot(win);
         snap.AllowControls = cfgSnap.AllowControls;
+        snap.ComputerName = Environment.MachineName;
         snap.Discord = DiscordAlertNotifier.BuildSettingsDto(cfgSnap);
         return snap;
     }
@@ -474,7 +497,7 @@ public sealed class RemoteHttpServer : IDisposable
     /// Sends the state after the command along with its result, so the page can show the effect
     /// without another round trip.
     /// </summary>
-    private async Task WriteCommandResultAsync(NetworkStream stream, ParsedRequest req, CommandResult res, CancellationToken ct)
+    private async Task WriteCommandResultAsync(ResponseTarget stream, ParsedRequest req, CommandResult res, CancellationToken ct)
     {
         RemoteSnapshot? snapshot = null;
         try
@@ -509,7 +532,7 @@ public sealed class RemoteHttpServer : IDisposable
         catch { return default; }
     }
 
-    private static async Task WriteJsonAsync(NetworkStream stream, int status, object payload, CancellationToken ct)
+    private static async Task WriteJsonAsync(ResponseTarget stream, int status, object payload, CancellationToken ct)
     {
         byte[] bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(payload, RemoteJson.Options));
         await WriteResponseAsync(stream, status, "application/json; charset=utf-8", bytes,
@@ -517,7 +540,7 @@ public sealed class RemoteHttpServer : IDisposable
     }
 
     private static async Task WriteResponseAsync(
-        NetworkStream stream,
+        ResponseTarget target,
         int status,
         string contentType,
         byte[] body,
@@ -542,16 +565,21 @@ public sealed class RemoteHttpServer : IDisposable
         sb.Append($"Content-Length: {body.Length}\r\n");
         sb.Append("X-Content-Type-Options: nosniff\r\n");
         sb.Append("Connection: close\r\n");
+        if (target.AllowedOrigin != null)
+            sb.Append($"Access-Control-Allow-Origin: {target.AllowedOrigin}\r\nVary: Origin\r\n");
         if (extraHeaders != null)
             foreach (var h in extraHeaders) sb.Append(h).Append("\r\n");
         sb.Append("\r\n");
 
         byte[] headerBytes = Encoding.ASCII.GetBytes(sb.ToString());
-        await stream.WriteAsync(headerBytes, ct).ConfigureAwait(false);
+        await target.Stream.WriteAsync(headerBytes, ct).ConfigureAwait(false);
         if (body.Length > 0)
-            await stream.WriteAsync(body, ct).ConfigureAwait(false);
-        await stream.FlushAsync(ct).ConfigureAwait(false);
+            await target.Stream.WriteAsync(body, ct).ConfigureAwait(false);
+        await target.Stream.FlushAsync(ct).ConfigureAwait(false);
     }
+
+    /// <summary>Where a response goes, and the origin of the other computer's page allowed to read it, if any.</summary>
+    private sealed record ResponseTarget(Stream Stream, string? AllowedOrigin);
 
     private sealed record ParsedRequest(
         string Method,

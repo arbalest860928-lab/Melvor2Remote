@@ -7,7 +7,37 @@
   const STORAGE_HUB_SUB = 'm2r_hub_sub';
   const STORAGE_COMBAT_SUB = 'm2r_combat_sub';
 
+  const STORAGE_TICKET = 'm2r_ticket';
+  const STORAGE_LOCALE = 'm2r_locale';
+  const STORAGE_HOME_NAME = 'm2r_home_name';
+  const STORAGE_COMPUTERS = 'm2r_computers';
+  const SESSION_OPEN = 'm2r_open';
+
+  // ---- Computers this phone is paired with ----
+  // The one that serves this page has url ''. The others are { url, name, token }, kept only on this phone.
+  const otherComputers = () => {
+    try { return JSON.parse(localStorage.getItem(STORAGE_COMPUTERS)) || []; } catch { return []; }
+  };
+  const allComputers = () => [{
+    url: '',
+    name: localStorage.getItem(STORAGE_HOME_NAME) || '',
+    token: localStorage.getItem(STORAGE_TOKEN) || '',
+  }, ...otherComputers()];
+  function saveComputer(url, changes) {
+    if (!url) {
+      if (changes.token != null) localStorage.setItem(STORAGE_TOKEN, changes.token);
+      if (changes.name != null) localStorage.setItem(STORAGE_HOME_NAME, changes.name);
+      return;
+    }
+    const list = otherComputers();
+    const known = list.find((c) => c.url === url);
+    if (known) Object.assign(known, changes);
+    else list.push(Object.assign({ url, name: '', token: '' }, changes));
+    localStorage.setItem(STORAGE_COMPUTERS, JSON.stringify(list));
+  }
+
   const state = {
+    computerUrl: '',
     token: localStorage.getItem(STORAGE_TOKEN) || '',
     tab: 'overview',
     hubSub: localStorage.getItem(STORAGE_HUB_SUB) || 'bank',
@@ -44,7 +74,7 @@
     scrollTimer: 0,
     toastTimer: 0,
     lastAlertKey: '',
-    locale: 'zh-Hant',
+    locale: localStorage.getItem(STORAGE_LOCALE) || 'zh-Hant',
   };
 
   const isStandalone = () =>
@@ -75,7 +105,7 @@
   const ICON_RETRY_MS = [1500, 5000, 15000];
   const iconSrc = (url) => {
     if (!url) return '';
-    return url + (url.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(state.token);
+    return state.computerUrl + url + (url.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(state.token);
   };
   const imgTag = (url, cls = 'game-icon') =>
     url ? `<img class="${cls}" src="${esc(iconSrc(url))}" alt="" loading="lazy" />` : `<span class="${cls}"></span>`;
@@ -240,10 +270,10 @@
   async function apiFetch(url, opts = {}) {
     const headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
     if (state.token) headers.Authorization = 'Bearer ' + state.token;
-    const res = await fetch(url, Object.assign({}, opts, { headers }));
+    const res = await fetch(state.computerUrl + url, Object.assign({}, opts, { headers }));
     if (res.status === 401) {
       state.token = '';
-      localStorage.removeItem(STORAGE_TOKEN);
+      saveComputer(state.computerUrl, { token: '' });
       showPairScreen(isStandalone()
         ? T('配對已失效，請輸入電腦視窗中的 6 碼配對碼', 'Pairing expired. Enter the 6-character code from PC.')
         : T('請輸入電腦視窗中的 6 碼配對碼', 'Enter the 6-character pairing code from PC.'));
@@ -312,6 +342,13 @@
     document.getElementById('app-shell').classList.add('hidden');
     document.getElementById('pair-screen').classList.remove('hidden');
     if (desc) document.getElementById('pair-desc').textContent = desc;
+    const several = otherComputers().length > 0;
+    const back = document.getElementById('pair-back');
+    back.classList.toggle('hidden', !several);
+    back.textContent = T('選擇其他電腦', 'Choose another computer');
+    const which = document.getElementById('pair-computer');
+    which.classList.toggle('hidden', !several);
+    which.textContent = computerLabel(allComputers().find((c) => c.url === state.computerUrl) || { url: '' });
   }
 
   function showAppShell() {
@@ -324,29 +361,35 @@
     const pwaTicket = params.get('pwa_ticket');
     const pairCode = params.get('pair');
 
-    if (pwaTicket) {
+    // iOS opens the Home Screen app with the same ticket every time, but it works only once.
+    if (pwaTicket && pwaTicket !== localStorage.getItem(STORAGE_TICKET)) {
       try {
         const res = await fetch('/api/auth/pwa-exchange', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ ticket: pwaTicket }),
+          signal: AbortSignal.timeout?.(5000),
         });
         const data = await res.json();
+        localStorage.setItem(STORAGE_TICKET, pwaTicket);
         if (data.ok && data.token) {
           state.token = data.token;
-          localStorage.setItem(STORAGE_TOKEN, state.token);
-          history.replaceState(null, '', '/');
-          showAppShell();
-          return true;
+          saveComputer('', { token: state.token });
         }
       } catch { }
-      history.replaceState(null, '', '/');
     }
+    if (pwaTicket) history.replaceState(null, '', '/');
 
     if (pairCode) {
       const ok = await submitPairCode(pairCode);
       history.replaceState(null, '', '/');
       if (ok) return true;
+    }
+
+    if (otherComputers().length > 0) {
+      const computer = await chooseComputer();
+      state.computerUrl = computer.url;
+      state.token = computer.token;
     }
 
     if (state.token) {
@@ -364,7 +407,7 @@
     const errEl = document.getElementById('pair-error');
     errEl.textContent = '';
     try {
-      const res = await fetch('/api/auth/pair', {
+      const res = await fetch(state.computerUrl + '/api/auth/pair', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ code: (code || '').trim().toUpperCase(), label: isStandalone() ? 'Home Screen App' : 'Mobile Browser' }),
@@ -375,7 +418,7 @@
         return false;
       }
       state.token = data.token;
-      localStorage.setItem(STORAGE_TOKEN, state.token);
+      saveComputer(state.computerUrl, { token: state.token });
       showAppShell();
       await refreshAll(true);
       return true;
@@ -389,6 +432,211 @@
     e.preventDefault();
     submitPairCode(document.getElementById('pair-code-input').value);
   });
+
+  document.getElementById('pair-back').addEventListener('click', () => reopen('choose'));
+
+  // ---- Choosing and adding computers ----
+  const COMPUTER_ICON = '<svg viewBox="0 0 24 24" class="nav-svg" aria-hidden="true"><path d="M4 4.500h16v11H4zM9 19.500h6M12 15.500v4"/></svg>';
+  const computerLabel = (c) => c.name || (c.url ? new URL(c.url).hostname.split('.')[0] : T('這台電腦', 'This computer'));
+  // Another computer can be reached only between Tailscale HTTPS addresses (see CrossComputerOrigin on the server).
+  const tailnet = () => {
+    const parts = location.hostname.split('.');
+    return location.protocol === 'https:' && parts.length === 4 && location.hostname.endsWith('.ts.net') ? parts.slice(1).join('.') : '';
+  };
+
+  // Restarts the page, so nothing of the previous computer stays on screen.
+  function reopen(what) {
+    sessionStorage.setItem(SESSION_OPEN, what);
+    location.reload();
+  }
+
+  async function pingComputer(c) {
+    try {
+      const res = await fetch(c.url + '/api/ping', {
+        headers: { Authorization: 'Bearer ' + c.token },
+        signal: AbortSignal.timeout?.(4000),
+      });
+      // With the game closed, Tailscale answers for it with an error.
+      return res.status === 401 ? 'unpaired' : res.ok ? 'on' : 'off';
+    } catch {
+      return 'off';
+    }
+  }
+
+  // Shows the list and resolves with the computer to use. When only one is on there is nothing to choose, so it
+  // opens by itself, unless the player came here to choose.
+  function chooseComputer() {
+    const wanted = sessionStorage.getItem(SESSION_OPEN);
+    sessionStorage.removeItem(SESSION_OPEN);
+    const computers = allComputers();
+    const same = wanted?.startsWith('stay:') && computers.find((c) => 'stay:' + c.url === wanted);
+    if (same) return Promise.resolve(same);
+
+    const screen = document.getElementById('computer-screen');
+    const list = document.getElementById('computer-list');
+    const status = computers.map(() => 'checking');
+    document.getElementById('computer-title').textContent = T('選擇電腦', 'Choose a computer');
+    const LABELS = {
+      checking: ['warn', T('檢查中', 'Checking')],
+      on: ['ok', T('可連線', 'Online')],
+      unpaired: ['warn', T('需要重新配對', 'Pair again')],
+      off: ['err', T('沒有回應', 'No answer')],
+    };
+
+    return new Promise((resolve) => {
+      let done = false;
+      let timer = 0;
+      const pick = (i) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        screen.classList.add('hidden');
+        resolve(computers[i]);
+      };
+      const render = () => {
+        patchHtml(list, computers.map((c, i) => `
+          <button type="button" class="computer-row" data-computer="${i}" ${status[i] === 'off' ? 'disabled' : ''}>
+            ${COMPUTER_ICON}
+            <span class="computer-name">${esc(computerLabel(c))}</span>
+            <span class="computer-status"><span class="status-dot ${LABELS[status[i]][0]}"></span>${LABELS[status[i]][1]}</span>
+          </button>`).join(''));
+        list.querySelectorAll('[data-computer]').forEach((b) => on(b, 'click', () => pick(Number(b.dataset.computer))));
+        document.getElementById('computer-hint').textContent = status.every((s) => s === 'off')
+          ? T('請確認遊戲已開啟，且手機的 Tailscale 已連線。會自動重試。', 'Check that the game is running and Tailscale is connected on this phone. Retrying automatically.')
+          : '';
+      };
+      const check = async () => {
+        await Promise.all(computers.map(async (c, i) => {
+          status[i] = await pingComputer(c);
+          if (!done) render();
+        }));
+        if (done) return;
+        const answering = status.flatMap((s, i) => (s === 'off' ? [] : [i]));
+        if (answering.length === 1 && wanted !== 'choose') pick(answering[0]);
+        else timer = setTimeout(check, 3000);
+      };
+      render();
+      screen.classList.remove('hidden');
+      check();
+    });
+  }
+
+  function computersCardHtml() {
+    const title = `<div class="row" style="gap:8px">${COMPUTER_ICON}<strong>${T('我的電腦', 'My Computers')}</strong></div>`;
+    if (!tailnet()) {
+      return `
+        <div class="card">
+          ${title}
+          <div class="small muted" style="margin:6px 0 10px">${T('把桌機和筆電放進同一個主畫面 App，開啟時選擇要連哪一台。', 'Keep several computers in one Home Screen app and choose one when it opens.')}</div>
+          <button type="button" class="pill-btn full" id="computers-setup-btn">${T('查看設定方式', 'How to Set Up')}</button>
+        </div>`;
+    }
+    const several = otherComputers().length > 0;
+    return `
+      <div class="card">
+        ${title}
+        <div style="margin:4px 0 12px">${allComputers().map((c, i) => `
+          <div class="computer-line">
+            <span class="computer-name">${esc(computerLabel(c))}</span>
+            ${several && c.url === state.computerUrl ? `<span class="computer-status"><span class="status-dot ${state.lastConnectedOk ? 'ok' : 'err'}"></span>${T('使用中', 'In use')}</span>` : ''}
+            <button type="button" class="pill-btn sm" data-edit-computer="${i}">${T('編輯', 'Edit')}</button>
+          </div>`).join('')}
+        </div>
+        <div class="row" style="gap:8px">
+          ${several ? `<button type="button" class="pill-btn primary grow" id="computer-switch-btn">${T('切換電腦', 'Switch')}</button>` : ''}
+          <button type="button" class="pill-btn grow" id="computer-add-btn">${T('加入電腦', 'Add Computer')}</button>
+        </div>
+      </div>`;
+  }
+
+  function wireComputersCard() {
+    const wire = (id, handler) => {
+      const el = document.getElementById(id);
+      if (el) on(el, 'click', handler);
+    };
+    wire('computers-setup-btn', openComputersSetup);
+    wire('computer-switch-btn', () => reopen('choose'));
+    wire('computer-add-btn', openAddComputer);
+    document.querySelectorAll('[data-edit-computer]').forEach((b) =>
+      on(b, 'click', () => openEditComputer(allComputers()[Number(b.dataset.editComputer)])));
+  }
+
+  function openComputersSetup() {
+    openModal(T('多台電腦共用一個 App', 'Several Computers in One App'), `
+      <ol style="margin:0;padding-left:18px;line-height:1.8">
+        <li>${T('每台電腦都安裝 Tailscale 與這一版模組。', 'Install Tailscale and this version of the mod on every computer.')}</li>
+        <li>${T('在每台電腦的命令提示字元執行一次：', 'Run this once in Command Prompt on every computer:')}
+          <div><code class="command">tailscale serve --bg ${esc(location.port || '17842')}</code></div>
+          ${T('第一次會給一個網址，請打開它同意啟用 HTTPS。電腦的 Tailscale 名稱會列入公開的憑證紀錄。', 'The first time it gives a link where you allow HTTPS. The computer\'s Tailscale name then appears in the public certificate log.')}</li>
+        <li>${T('用 Safari 開啟它顯示的 https://….ts.net 網址，配對後從「更多」加入主畫面。', 'Open the https://….ts.net address it shows in Safari, pair, then add it to the Home Screen from More.')}</li>
+        <li>${T('從新的主畫面 App 進入「更多」→「加入電腦」。', 'In the new Home Screen app, open More, then Add Computer.')}</li>
+      </ol>`);
+  }
+
+  function openAddComputer() {
+    openModal(T('加入電腦', 'Add Computer'), `
+      <label class="field">${T('電腦的 Tailscale 名稱', 'Tailscale name of the computer')}
+        <input id="computer-host" class="field-input" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="laptop" />
+      </label>
+      <label class="field">${T('配對碼（電腦按 F4 查看）', 'Pairing code (press F4 on the computer)')}
+        <input id="computer-code" class="field-input" type="text" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXXXX" />
+      </label>
+      <p id="computer-error" class="pair-error" style="text-align:left"></p>`,
+      `<button type="button" class="pill-btn primary full" id="computer-save">${T('加入', 'Add')}</button>`);
+    const button = document.getElementById('computer-save');
+    button.addEventListener('click', async () => {
+      const showError = (text) => { document.getElementById('computer-error').textContent = text; };
+      const typed = document.getElementById('computer-host').value.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/[/:].*$/, '');
+      const host = typed.includes('.') ? typed : `${typed}.${tailnet()}`;
+      if (!/^[a-z0-9-]+$/.test(host.split('.')[0]) || !host.endsWith('.' + tailnet())) {
+        return showError(T('請輸入同一個 Tailscale 網路中的電腦名稱。', 'Enter the name of a computer in the same Tailscale network.'));
+      }
+      if (host === location.hostname) return showError(T('這就是目前這台電腦。', 'That is this computer.'));
+      button.disabled = true;
+      showError('');
+      const url = 'https://' + host;
+      try {
+        const res = await fetch(url + '/api/auth/pair', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code: document.getElementById('computer-code').value.trim().toUpperCase(), label: 'Home Screen App' }),
+          signal: AbortSignal.timeout?.(10000),
+        });
+        const data = await res.json();
+        if (!data.ok || !data.token) return showError(T('配對碼無效或已過期', 'Invalid or expired code.'));
+        const known = otherComputers().find((c) => c.url === url);
+        saveComputer(url, { token: data.token, name: known?.name || data.computerName || '' });
+        closeModal();
+        renderMore();
+        showToast(T('已加入電腦', 'Computer added'), false);
+      } catch {
+        showError(T('連不到這台電腦。請確認遊戲已開啟、模組是同一版，且已執行過 tailscale serve 指令。', 'Cannot reach it. Check that the game is running there with the same mod version, and that the tailscale serve command was run.'));
+      } finally {
+        button.disabled = false;
+      }
+    });
+  }
+
+  function openEditComputer(computer) {
+    openModal(T('編輯電腦', 'Edit Computer'), `
+      <label class="field">${T('顯示名稱', 'Name')}
+        <input id="computer-name" class="field-input" type="text" maxlength="24" autocomplete="off" value="${esc(computerLabel(computer))}" />
+      </label>`,
+      `${computer.url ? `<button type="button" class="pill-btn danger grow" id="computer-remove">${T('移除', 'Remove')}</button>` : ''}
+       <button type="button" class="pill-btn primary grow" id="computer-save">${T('儲存', 'Save')}</button>`);
+    document.getElementById('computer-save').addEventListener('click', () => {
+      const name = document.getElementById('computer-name').value.trim();
+      if (name) saveComputer(computer.url, { name });
+      closeModal();
+      renderMore();
+    });
+    document.getElementById('computer-remove')?.addEventListener('click', () => {
+      localStorage.setItem(STORAGE_COMPUTERS, JSON.stringify(otherComputers().filter((c) => c.url !== computer.url)));
+      if (computer.url === state.computerUrl) return reopen('choose');
+      closeModal();
+      renderMore();
+    });
+  }
 
   // ---- Modal Helper ----
   function openModal(title, bodyHtml, footerHtml = '') {
@@ -570,7 +818,13 @@
     const age = (state.snapshot?.serverTimeMs || 0) - (snap.serverTimeMs || 0);
     if (age > 0 && age < 30000) return;
     state.snapshot = snap;
-    if (snap.locale) state.locale = snap.locale;
+    if (snap.locale && snap.locale !== state.locale) {
+      state.locale = snap.locale;
+      localStorage.setItem(STORAGE_LOCALE, snap.locale);
+    }
+    if (snap.computerName && !allComputers().find((c) => c.url === state.computerUrl)?.name) {
+      saveComputer(state.computerUrl, { name: snap.computerName });
+    }
     state.gainsWindow = snap.gains?.windowMinutes || state.gainsWindow;
 
     const key = (snap.alerts || []).map((a) => a.id).join(',');
@@ -2150,8 +2404,10 @@
     const dcStatusClass = !d.hasWebhook ? 'muted' : (d.enabled ? 'green' : 'amber');
     const dcStatusText = !d.hasWebhook ? T('未設定', 'Not set') : (d.enabled ? T('已啟用', 'Enabled') : T('已暫停', 'Paused'));
 
+    // The ticket belongs to the computer that serves this page.
     patchHtml(el, `
-      <div class="card">
+      ${computersCardHtml()}
+      <div class="card ${state.computerUrl ? 'hidden' : ''}">
         <strong>${T('加入主畫面 App', 'Install Home Screen App')}</strong>
         <div class="small muted" style="margin:6px 0 10px">${T('產生專屬綁定票證後，透過 Safari「分享 → 加入主畫面」即可全螢幕開啟，不需重新掃 QR Code。', 'Generates a one-time install ticket so your Home Screen app pairs automatically.')}</div>
         <button type="button" class="pill-btn primary full" id="pwa-install-btn">${T('產生安裝票證與教學', 'Install as App')}</button>
@@ -2188,6 +2444,7 @@
         <button type="button" class="pill-btn sm" id="reload-btn">${T('重新載入', 'Reload')}</button>
       </div>`);
 
+    wireComputersCard();
     on(document.getElementById('pwa-install-btn'), 'click', async () => {
       try {
         const res = await apiFetch('/api/auth/pwa-ticket', { method: 'POST', body: '{}' });
@@ -2224,7 +2481,7 @@
       localStorage.setItem(STORAGE_SOUND, state.soundEnabled ? '1' : '0');
       renderMore();
     });
-    on(document.getElementById('reload-btn'), 'click', () => location.reload());
+    on(document.getElementById('reload-btn'), 'click', () => reopen('stay:' + state.computerUrl));
   }
 
   function openDiscordModal() {
@@ -2302,6 +2559,7 @@
   }
 
   // ---- Boot & Polling ----
+  if (window.isSecureContext) navigator.serviceWorker?.register('/sw.js').catch(() => { });
   (async () => {
     const authed = await tryBootstrapAuth();
     if (authed) {

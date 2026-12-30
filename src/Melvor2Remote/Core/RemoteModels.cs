@@ -100,6 +100,7 @@ public sealed class RemoteSnapshot
     public string CharacterName { get; set; } = "";
     public bool AllowControls { get; set; }
     public string ServerVersion { get; set; } = ModVersion.Current;
+    public string ComputerName { get; set; } = "";
     public long ServerTimeMs { get; set; }
     public List<AlertDto> Alerts { get; set; } = new();
     public List<ActiveActivityDto> ActiveActivities { get; set; } = new();

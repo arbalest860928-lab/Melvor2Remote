@@ -79,6 +79,25 @@ public static class NetworkDiscovery
         return best == "127.0.0.1" ? savedIp : best;
     }
 
+    /// <summary>
+    /// The origin allowed to read this response: the remote page of another computer in the same Tailscale network,
+    /// where both are served over HTTPS as name.tailnet.ts.net. Any other site is refused, or a web page open on the
+    /// phone could try pairing codes.
+    /// </summary>
+    public static string? CrossComputerOrigin(string? origin, string? host)
+    {
+        if (!Uri.TryCreate(origin, UriKind.Absolute, out var from) || from.Scheme != Uri.UriSchemeHttps) return null;
+        if (!Uri.TryCreate("https://" + host, UriKind.Absolute, out var to)) return null;
+        string? tailnet = TailnetOf(to.Host);
+        return tailnet != null && TailnetOf(from.Host) == tailnet ? from.GetLeftPart(UriPartial.Authority) : null;
+    }
+
+    private static string? TailnetOf(string host)
+    {
+        string[] parts = host.ToLowerInvariant().Split('.');
+        return parts.Length == 4 && parts[2] == "ts" && parts[3] == "net" ? parts[1] : null;
+    }
+
     public static bool IsTailscaleAddress(IPAddress ip)
     {
         if (ip.AddressFamily != AddressFamily.InterNetwork) return false;
