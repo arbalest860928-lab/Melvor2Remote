@@ -132,6 +132,7 @@ html, body {
 }
 .pair-error { color: var(--red); min-height: 18px; margin: 10px 0 0; font-size: 13px; }
 .pair-hint { color: var(--text-muted); font-size: 12px; margin: 8px 0 0; }
+.pair-hint.is-warning { color: var(--amber); font-size: 13px; margin-top: 14px; }
 .computer-list { display: flex; flex-direction: column; gap: 10px; }
 .computer-row {
   display: flex;

@@ -504,9 +504,15 @@
             <span class="computer-status"><span class="status-dot ${LABELS[status[i]][0]}"></span>${LABELS[status[i]][1]}</span>
           </button>`).join(''));
         list.querySelectorAll('[data-computer]').forEach((b) => on(b, 'click', () => pick(Number(b.dataset.computer))));
-        document.getElementById('computer-hint').textContent = status.every((s) => s === 'off')
-          ? T('請確認遊戲已開啟，且手機的 Tailscale 已連線。會自動重試。', 'Check that the game is running and Tailscale is connected on this phone. Retrying automatically.')
-          : '';
+        // Both answers mean the game is running there. Steam keeps one cloud save for all of them.
+        const conflict = status.filter((s) => s === 'on' || s === 'unpaired').length > 1;
+        const hint = document.getElementById('computer-hint');
+        hint.classList.toggle('is-warning', conflict);
+        hint.textContent = conflict
+          ? T('遊戲同時在不同設備上執行，Steam 雲端存檔可能衝突。請只保留要使用的設備，關閉其他設備上的遊戲。', 'The game is running on more than one device, so the Steam cloud save may conflict. Close it on every device except the one you use.')
+          : status.every((s) => s === 'off')
+            ? T('請確認遊戲已開啟，且手機的 Tailscale 已連線。會自動重試。', 'Check that the game is running and Tailscale is connected on this phone. Retrying automatically.')
+            : '';
       };
       const check = async () => {
         await Promise.all(computers.map(async (c, i) => {
