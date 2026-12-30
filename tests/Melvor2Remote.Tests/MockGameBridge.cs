@@ -121,7 +121,7 @@ public sealed class MockGameBridge : IGameBridge
                     {
                         Id = "crops_ready",
                         Severity = "info",
-                        Title = "1 塊田地可收穫",
+                        Title = "可收穫的田地 ×1",
                         Detail = "點擊全部收穫",
                         ActionTab = "skills",
                         ActionCommand = "farm_harvest_all"
@@ -1334,16 +1334,16 @@ public sealed class MockGameBridge : IGameBridge
                     if (_gold < cost) return CommandResult.Fail("金幣不足");
                     _gold -= cost;
                     _shopBought["bank_slot"] = _shopBought.GetValueOrDefault("bank_slot") + qty;
-                    return CommandResult.Success($"已購買 {qty} 個倉庫欄位");
+                    return CommandResult.Success($"已購買 倉庫欄位 ×{qty}");
                 case "farm_harvest":
                 case "harvest_plot":
                     if (!string.IsNullOrEmpty(req.PlotId)) _farmStates[req.PlotId] = "empty";
                     return CommandResult.Success("已收穫");
                 case "ranch_repair_critical":
                     RepairRequests.Add(req.PlanId);
-                    return req.PlanId == CriticalPlan()!.PlanId ? CommandResult.Success("已修理 1 座圍欄") : CommandResult.Fail("請重新確認");
+                    return req.PlanId == CriticalPlan()!.PlanId ? CommandResult.Success("已修理圍欄 ×1") : CommandResult.Fail("請重新確認");
                 case "ranch_pet_all":
-                    return CommandResult.Success("已撫摸 3 隻動物");
+                    return CommandResult.Success("已撫摸動物 ×3");
                 case "farm_harvest_all":
                     foreach (var k in _farmStates.Keys.Where(k => _farmStates[k] == "ready").ToList())
                         _farmStates[k] = "empty";
