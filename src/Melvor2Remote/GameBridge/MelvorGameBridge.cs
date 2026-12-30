@@ -20,6 +20,7 @@ using GamesByMalcs.Melvor2.Components.Prayers;
 using GamesByMalcs.Melvor2.Components.Shop;
 using GamesByMalcs.Melvor2.Components.SlayerTasks;
 using GamesByMalcs.Melvor2.Components.Toolbelt;
+using GamesByMalcs.Melvor2.Components.Toolbelt.Conditions;
 using GamesByMalcs.Melvor2.Components.ToolbeltEquipping;
 using GamesByMalcs.Melvor2.Conditions;
 using GamesByMalcs.Melvor2.Core.InventoryWalletTransactions;
@@ -468,24 +469,45 @@ public sealed class MelvorGameBridge : IGameBridge
             Game? game = _getGame();
             if (game is not { IsSaveLoaded: true } || _isComputingOffline()) return result;
             bool zh = IsChinese(GetLocale());
+            int? level = _config.Snapshot().ExtraContentLevel;
+            bool rate = level is >= ExtraContent.Information, features = level is >= ExtraContent.Features;
 
             foreach (var entity in _skillEntities)
             {
                 if (!IsSkillDisplayed(entity)) continue;
-                var entry = entity is FarmingEntity ? BuildFarmingSkillEntry(entity, zh) : BuildSkillListEntry(game, entity, zh);
+                var entry = entity is FarmingEntity ? BuildFarmingSkillEntry(entity, zh) : BuildSkillListEntry(game, entity, zh, rate);
                 if (entry == null) continue;
                 if (!entry.IsLocked)
                 {
+                    if (rate) XpRate.MarkBest(entry);
+                    if (features) AddRequiredGear(entity, entry);
                     entry.Food = BuildSkillFood(entity);
                     entry.Gear = BuildSkillGear(entity, zh);
                 }
                 result.Skills.Add(entry);
             }
 
+            result.StatIcons = BuildStatIcons();
             result.Farming = BuildFarmingDetail(zh);
             return result;
         }, label: "GetSkillsSnapshot");
     }
+
+    private StatIconsDto? _statIcons;
+
+    /// <summary>The scenes of the game's skill screens use these files. Loaded once, on the first request.</summary>
+    private StatIconsDto BuildStatIcons() => _statIcons ??= new StatIconsDto
+    {
+        Xp = LoadStatIcon("stat_xp", "res://Assets/Icons/SkillIcon.png"),
+        Steps = LoadStatIcon("stat_steps", "res://Assets/hammer.png"),
+        Interval = LoadStatIcon("stat_interval", "res://Assets/Icons/TimeInterval_48.png"),
+        Health = LoadStatIcon("stat_health", "res://Assets/Icons/Hitpoints.png"),
+        BreakChance = LoadStatIcon("stat_break", "res://Assets/Icons/prospecting.png")
+    };
+
+    /// <summary>Null when a game update moved the file. The phone then shows the name of the number instead.</summary>
+    private string? LoadStatIcon(string key, string path) =>
+        Godot.ResourceLoader.Exists(path) ? _icons.Register(key, Godot.ResourceLoader.Load<Godot.Texture2D>(path)) : null;
 
     public BankSnapshotDto GetBankSnapshot()
     {
@@ -1043,12 +1065,14 @@ public sealed class MelvorGameBridge : IGameBridge
                     "start_skill" => CmdStartSkill(req.SkillId, req.CategoryId, req.RecipeId),
                     "fishing_priority" => CmdFishingPriority(req.RecipeId, req.ItemId),
                     "fishing_bait" => CmdFishingBait(req.ItemId),
+                    "hunting_trap" => CmdHuntingTrap(req.RecipeId, req.ItemId),
                     "agility_path" => CmdAgilityPath(req.RecipeId, req.ItemId),
                     "astrology_activate" => CmdAstrologyActivate(req.ItemId),
                     "astrology_unlock" => CmdAstrologyUnlock(req.RecipeId, req.ItemId),
                     "equip_item" => CmdEquipItem(game, req.SlotId, req.ItemId),
                     "unequip_item" => CmdUnequipItem(game, req.ItemId),
                     "skill_equip" => CmdSkillEquip(game, req.SkillId, req.SlotId, req.ItemId),
+                    "equip_required" => CmdEquipRequired(game, req.SkillId, string.IsNullOrEmpty(req.RecipeId) ? CategoryKey(req.CategoryId ?? "") : req.RecipeId, req.PlanId),
                     "skill_unequip" => CmdSkillUnequip(req.SkillId, req.SlotId, req.ItemId),
                     "swap_loadout" => CmdSwapLoadout(req.LoadoutId),
                     "toggle_buff" => CmdToggleBuff(req.BuffType, req.BuffId),
@@ -1224,6 +1248,45 @@ public sealed class MelvorGameBridge : IGameBridge
         return CommandResult.Success(bait == null ? "Bait cleared." : $"Bait: {SafePlural(bait.DisplayName, 1)}.");
     }
 
+    /// <summary>
+    /// Chooses the trap for one animal, or hunting without a trap when no item is given.
+    /// Choosing only points at an item in the bank: the game takes one trap each time it is set, not here.
+    /// </summary>
+    private CommandResult CmdHuntingTrap(string? animalId, string? itemId)
+    {
+        var entity = _skillEntities.OfType<HuntingEntity>().FirstOrDefault();
+        var hu = entity?.Components.Values.OfType<HuntingActionComponent>().FirstOrDefault();
+        var animal = hu?.Animals.Values.FirstOrDefault(a => a.Animal.Id == animalId);
+        if (entity == null || hu == null || animal == null) return CommandResult.Fail("Animal not found.");
+        if (!IsSkillUnlocked(entity) || !HuntingActionComponent.AreAnimalRequirementsMet(animal)) return CommandResult.Fail("Animal is locked.");
+
+        if (string.IsNullOrEmpty(itemId))
+        {
+            if (!animal.Animal.EnableTrapless) return CommandResult.Fail("This animal does not support Trapless Hunting.");
+            if (!AreConditionsMet(animal.Animal.TraplessRequirements)) return CommandResult.Fail("Trapless Hunting is locked.");
+            if (!animal.TraplessEnabled) animal.EnableTrapless();
+            return CommandResult.Success("Trapless Hunting enabled.");
+        }
+
+        var trap = animal.CompatibleTraps.FirstOrDefault(i => i.Id == itemId);
+        if (trap == null) return CommandResult.Fail("This trap does not work on this animal.");
+        if (GetItemQty(trap) < 1) return CommandResult.Fail("No trap of this type in the bank.");
+        // Choosing the same trap again would drop the bonus it built up from failed attempts.
+        if (!animal.TraplessEnabled && animal.SelectedTrap == trap) return CommandResult.Success("Trap already selected.");
+
+        bool hunting = hu.IsStarted && hu.CurrentAnimal == animal;
+        // The game ignores a new trap while trapless hunting is on.
+        if (animal.TraplessEnabled) animal.DisableTrapless();
+        animal.SelectTrap(trap);
+        // Between those two steps the old trap counts, and the game stops the hunt if none of it is left.
+        if (hunting && hu.CurrentAnimal != animal)
+        {
+            hu.SelectAnimal(animal);
+            hu.StartTracking();
+        }
+        return CommandResult.Success($"Trap: {SafePlural(trap.DisplayName, 1)}.");
+    }
+
     /// <summary>Only chooses, like the game. A running course stays on its path, because switching pays the entry cost again.</summary>
     private CommandResult CmdAgilityPath(string? courseId, string? pathId)
     {
@@ -1366,6 +1429,10 @@ public sealed class MelvorGameBridge : IGameBridge
                     var animal = hu.Animals.Values.FirstOrDefault(a => a.Animal.Id == recipeId);
                     if (animal == null) return CommandResult.Fail("Animal not found.");
                     if (!HuntingActionComponent.AreAnimalRequirementsMet(animal)) return CommandResult.Fail("Animal is locked.");
+                    // StartTracking stops the hunt when this animal is already being hunted.
+                    if (hu.IsStarted && hu.CurrentAnimal == animal) return CommandResult.Success($"Hunting {animal.Animal.DisplayName?.Text}.");
+                    // The game ignores a start without a trap, without a message.
+                    if (TrapProblem(hu, animal, IsChinese(GetLocale())) is { } problem) return CommandResult.Fail(problem);
                     var loc = hu.Locations.Values.FirstOrDefault(l => l.Location == animal.Animal.Location);
                     if (loc != null) hu.SelectLocation(loc);
                     hu.SelectAnimal(animal);
@@ -1470,6 +1537,188 @@ public sealed class MelvorGameBridge : IGameBridge
         if (owned <= 0) return CommandResult.Fail("Item not in bank.");
         found.Gear.EquipItem(item, tool.CanEquipQuantity ? owned : 1, found.Slot.Slot);
         return EquipResult(item, _bank.Inventory.GetQuantity(item) < owned);
+    }
+
+    /// <summary>
+    /// Everything that has to be met for each entry of a skill, by entry id, and for each category, by CategoryKey.
+    /// The conditions are the same ones CmdStartSkill checks.
+    /// </summary>
+    private static Dictionary<string, (string Name, ConditionGroup?[] Groups)> ReadRequirements(GameEntity entity, out string? currentId)
+    {
+        var map = new Dictionary<string, (string Name, ConditionGroup?[] Groups)>(StringComparer.Ordinal);
+        string? current = null;
+
+        void Add(string? id, string? name, RecipeCategory? category, bool isCurrent, params ConditionGroup?[] groups)
+        {
+            if (id == null) return;
+            ConditionGroup?[] own = category == null ? [] : [category.DisplayRequirements, category.Requirements];
+            if (category != null) map.TryAdd(CategoryKey(category.Id), (category.DisplayName?.Text ?? category.LocalId, own));
+            map[id] = (name ?? id, [.. own, .. groups]);
+            if (isCurrent) current = id;
+        }
+        void AddCrafting<TActRec>(IEnumerable<TActRec> recipes, TActRec? creating) where TActRec : class, IActiveCategorizedRecipe
+        {
+            foreach (var r in recipes)
+                Add((r.Recipe as INamespacedObject)?.Id, (r.Recipe as IDescribedObject)?.DisplayName?.Text, r.Category, ReferenceEquals(r, creating), r.Recipe.DisplayRequirements, r.Recipe.Requirements);
+        }
+
+        foreach (var comp in entity.Components.Values)
+        {
+            switch (comp)
+            {
+                case WoodcuttingActionComponent wc:
+                    foreach (var t in wc.Trees.Values) Add(t.Recipe.Id, t.Recipe.DisplayName?.Text, t.Category, wc.IsStarted && wc.CuttingTree == t, t.Recipe.DisplayRequirements, t.Recipe.Requirements);
+                    break;
+                case MiningActionComponent mn:
+                    foreach (var r in mn.Rocks.Values) Add(r.Recipe.Id, r.Recipe.DisplayName?.Text, r.Category, mn.IsStarted && mn.CurrentRock == r, r.Recipe.DisplayRequirements, r.Recipe.Requirements);
+                    break;
+                case FishingActionComponent fi:
+                    foreach (var r in fi.Recipes.Values) Add(r.Recipe.Id, r.Recipe.DisplayName?.Text, r.Location, fi.IsStarted && fi.CurrentRecipe == r, r.Recipe.DisplayRequirements, r.Recipe.Requirements);
+                    break;
+                case ArtisanActionComponent art: AddCrafting(art.ActiveRecipes.Values, art.IsStarted ? art.CreatingRecipe : null); break;
+                case CookingActionComponent ck: AddCrafting(ck.ActiveRecipes.Values, ck.IsStarted ? ck.CreatingRecipe : null); break;
+                case FiremakingActionComponent fm: AddCrafting(fm.ActiveRecipes.Values, fm.IsStarted ? fm.CreatingRecipe : null); break;
+                case HerbloreActionComponent hb: AddCrafting(hb.ActiveRecipes.Values, hb.IsStarted ? hb.CreatingRecipe : null); break;
+                case ThievingActionComponent th:
+                    foreach (var r in th.ActiveRecipes.Values)
+                        Add(r.Recipe.Id, r.Recipe.DisplayName?.Text, r.Recipe.Category, th.IsStarted && th.CurrentRecipe == r, r.Recipe.DisplayRequirements, r.Recipe.Requirements, r.Recipe.AccessRequirements);
+                    break;
+                case AgilityActionComponent ag:
+                    foreach (var c in ag.Courses.Values) Add(c.Course.Id, c.Course.DisplayName?.Text, c.Course.Location, ag.IsStarted && ag.CurrentCourse == c, c.Course.DisplayRequirements, c.Course.Requirements);
+                    break;
+                case AstrologyActionComponent ast:
+                    foreach (var c in ast.ActiveConstellations.Values)
+                        Add(c.Constellation.Id, c.Constellation.DisplayName?.Text, c.Constellation.Category, ast.IsStarted && ast.StudiedConstellation == c, c.Constellation.DisplayRequirements, c.Constellation.Requirements, c.Constellation.SecondaryRequirements);
+                    break;
+                case HuntingActionComponent hu:
+                    foreach (var a in hu.Animals.Values)
+                        Add(a.Animal.Id, a.Animal.DisplayName?.Text, a.Animal.Location, hu.IsStarted && hu.CurrentAnimal == a, a.Animal.DisplayRequirements, a.Animal.Requirements);
+                    break;
+            }
+        }
+        currentId = current;
+        return map;
+    }
+
+    /// <summary>An entry and a category may share an id.</summary>
+    private static string CategoryKey(string id) => "category " + id;
+
+    private sealed record RequiredGearPlan(string Id, List<GearPlanner.Step> Steps, string? AffectedAction, bool StopsAction);
+
+    private RequiredGearPlan? PlanRequiredGear(ToolbeltComponent toolbelt, Dictionary<string, (string Name, ConditionGroup?[] Groups)> requirements, string? currentId, string targetId)
+    {
+        if (_bank == null || !requirements.TryGetValue(targetId, out var target)) return null;
+        // Almost every locked entry only lacks a level.
+        if (!target.Groups.Any(g => g?.Conditions.Any(c => c is ToolbeltItemEquippedCondition && !c.IsMet) == true)) return null;
+
+        var items = new Dictionary<string, Item>(StringComparer.Ordinal);
+        List<IReadOnlyList<GearPlanner.Need>> Read(ConditionGroup?[] groups) => groups.Where(g => g != null).Select(g =>
+            (IReadOnlyList<GearPlanner.Need>)g!.Conditions.Select(c =>
+            {
+                if (c is not ToolbeltItemEquippedCondition gear || !ReferenceEquals(gear.Component, toolbelt)) return new GearPlanner.Need(c.IsMet, c.IsOr);
+                items[gear.Item.Id] = gear.Item;
+                return new GearPlanner.Need(c.IsMet, c.IsOr, gear.Item.Id, gear.Quantity);
+            }).ToList()).ToList();
+        GearPlanner.Tool? FindTool(string id) =>
+            !items.TryGetValue(id, out var item) || !item.Capabilities.TryGet<ToolbeltCapability>(out var tool) ? null
+            : new GearPlanner.Tool(tool.FitsInSlot.Id, _bank.Inventory.GetQuantity(item), toolbelt.GetEquippedQuantity(item), tool.CanEquipQuantity, tool.ConsumesOn?.Count > 0, AreConditionsMet(tool.Requirements));
+
+        var slots = EnumerateSkillGearSlots(toolbelt).Where(s => AreConditionsMet(s.Slot.UnlockRequirements))
+            .Select(s => new GearPlanner.Slot(s.Slot.Id, s.Slot.FitsType.Id, s.Equipped?.Item.Id)).ToList();
+        var steps = GearPlanner.Plan(Read(target.Groups), slots, FindTool);
+        if (steps == null) return null;
+
+        bool affects = currentId != null && steps.Any(s => s.ReplacedItemId != null);
+        bool stops = affects && !GearPlanner.StaysMet(Read(requirements[currentId!].Groups), steps);
+        return new RequiredGearPlan(GearPlanner.Id(steps, affects ? currentId : null, stops), steps, affects ? requirements[currentId!].Name : null, stops);
+    }
+
+    private void AddRequiredGear(GameEntity entity, SkillListEntryDto entry)
+    {
+        if (_boundGame == null || FindSkillGear(entity) is not { } gear) return;
+        var requirements = ReadRequirements(entity, out string? currentId);
+        foreach (var category in entry.Categories)
+        {
+            if (category.IsLocked) category.RequiredGear = Build(CategoryKey(category.Id));
+            foreach (var recipe in category.Subcategories.SelectMany(s => s.Recipes))
+                if (recipe.IsLocked) recipe.RequiredGear = Build(recipe.Id);
+        }
+
+        RequiredGearDto? Build(string targetId)
+        {
+            if (PlanRequiredGear(gear.Toolbelt, requirements, currentId, targetId) is not { } plan) return null;
+            return new RequiredGearDto
+            {
+                PlanId = plan.Id,
+                AffectedAction = plan.AffectedAction,
+                StopsAction = plan.StopsAction,
+                Items = plan.Steps.Select(s =>
+                {
+                    var (item, old) = (FindItem(_boundGame, s.ItemId), FindItem(_boundGame, s.ReplacedItemId));
+                    return new RequiredGearItemDto
+                    {
+                        Name = SafePlural(item?.DisplayName, 1),
+                        IconUrl = item == null ? null : _icons.Register("item_" + item.Id, item.Icon),
+                        ReplacedName = old == null ? null : SafePlural(old.DisplayName, 1),
+                        ReplacedIconUrl = old == null ? null : _icons.Register("item_" + old.Id, old.Icon)
+                    };
+                }).ToList()
+            };
+        }
+    }
+
+    private static Item? FindItem(Game game, string? id) =>
+        id != null && game.Data.GetDataRegistryOutput<Item>().TryGetObjectById(id, out var item) ? item : null;
+
+    /// <summary>
+    /// Puts on what a locked entry or category needs, through the game's own equip step. That step returns nothing and
+    /// does nothing when the bank has no room, so every item is counted before and after.
+    /// </summary>
+    private CommandResult CmdEquipRequired(Game game, string? skillId, string targetId, string? planId)
+    {
+        bool zh = IsChinese(GetLocale());
+        var entity = _skillEntities.FirstOrDefault(e => e.Id == skillId);
+        if (_bank == null || entity == null || !IsSkillUnlocked(entity) || FindSkillGear(entity) is not { } gear)
+            return CommandResult.Fail(zh ? "找不到項目" : "Entry not found.");
+        var plan = PlanRequiredGear(gear.Toolbelt, ReadRequirements(entity, out string? currentId), currentId, targetId);
+        if (plan == null || plan.Id != planId)
+            return CommandResult.Fail(zh ? "裝備狀態已改變，請再試一次" : "The gear has changed. Please try again.");
+
+        var worn = new List<string>();
+        var returned = new List<string>();
+        foreach (var step in plan.Steps)
+        {
+            var item = FindItem(game, step.ItemId);
+            var slot = EnumerateSkillGearSlots(gear.Toolbelt).FirstOrDefault(s => s.Slot.Id == step.SlotId);
+            if (item == null || slot == null || !item.Capabilities.TryGet<ToolbeltCapability>(out var tool)) return Failed(step.ItemId);
+            var old = slot.Equipped?.Item == item ? null : slot.Equipped?.Item;
+            if (old?.Id != step.ReplacedItemId) return Failed(SafePlural(item.DisplayName, 1));
+
+            int bank = _bank.Inventory.GetQuantity(item), before = gear.Toolbelt.GetEquippedQuantity(item);
+            int amount = tool.CanEquipQuantity ? Math.Min(bank, int.MaxValue - before) : 1;
+            int oldWorn = old == null ? 0 : slot.Quantity, oldBank = old == null ? 0 : _bank.Inventory.GetQuantity(old);
+            gear.EquipItem(item, amount, slot.Slot);
+
+            bool moved = gear.Toolbelt.GetEquippedQuantity(item) == before + amount && _bank.Inventory.GetQuantity(item) == bank - amount;
+            bool oldIsBack = old == null || !gear.Toolbelt.IsItemEquipped(old) && _bank.Inventory.GetQuantity(old) == oldBank + oldWorn;
+            if (!moved || !oldIsBack)
+            {
+                _log($"equip_required: {item.Id} worn {before}->{gear.Toolbelt.GetEquippedQuantity(item)}, bank {bank}->{_bank.Inventory.GetQuantity(item)}; {old?.Id} worn {oldWorn}, bank {oldBank}->{(old == null ? 0 : _bank.Inventory.GetQuantity(old))}");
+                return Failed(SafePlural(item.DisplayName, 1));
+            }
+            worn.Add(SafePlural(item.DisplayName, 1));
+            if (old != null) returned.Add(SafePlural(old.DisplayName, 1));
+        }
+
+        string message = zh ? $"已裝備：{string.Join("、", worn)}" : $"Equipped: {string.Join(", ", worn)}";
+        if (returned.Count > 0) message += zh ? $"，已放回倉庫：{string.Join("、", returned)}" : $". Back in the bank: {string.Join(", ", returned)}";
+        return CommandResult.Success(message);
+
+        CommandResult Failed(string name)
+        {
+            string done = worn.Count == 0 ? "" : zh ? $"已裝備：{string.Join("、", worn)}。" : $"Equipped: {string.Join(", ", worn)}. ";
+            return CommandResult.Fail(done + (zh ? $"無法裝備{name}，請確認倉庫有空位。" : $"Could not equip {name}. Check that the bank has room."));
+        }
     }
 
     /// <summary>The item id is what the player saw in the slot. It may have been swapped or used up since.</summary>
@@ -1928,7 +2177,7 @@ public sealed class MelvorGameBridge : IGameBridge
             FishingActionComponent fi when fi.CurrentRecipe != null =>
                 BuildFishingItemInfo(fi.Entity, fi.CurrentRecipe, zh),
             HuntingActionComponent hu when hu.CurrentAnimal != null =>
-                BuildHuntingItemInfo(hu, hu.CurrentAnimal, zh),
+                BuildHuntingItemInfo(hu.CurrentAnimal, zh),
             ArtisanActionComponent art when art.CreatingRecipe != null =>
                 BuildRecipeCountInfo(art.CreatingRecipe.Recipe.Products.FirstOrDefault()?.Item,
                     art.CreatingRecipe.Recipe.Products.FirstOrDefault()?.Quantity ?? 1,
@@ -2363,7 +2612,7 @@ public sealed class MelvorGameBridge : IGameBridge
         };
     }
 
-    private SkillListEntryDto? BuildSkillListEntry(Game game, GameEntity entity, bool zh)
+    private SkillListEntryDto? BuildSkillListEntry(Game game, GameEntity entity, bool zh, bool rate)
     {
         var xp = (entity as ILeveledEntity<ExperienceComponent>)?.Experience;
         bool skillUnlocked = IsSkillUnlocked(entity);
@@ -2400,8 +2649,8 @@ public sealed class MelvorGameBridge : IGameBridge
                             IsLocked = !AreConditionsMet(t.Recipe.Requirements),
                             CanStart = AreConditionsMet(t.Recipe.Requirements),
                             UnlockConditions = ExtractConditions(t.Recipe.Requirements),
-                            IntervalSeconds = Math.Round(t.Stats.Interval.Value / 1000.0, 2),
-                            ItemInfo = new RecipeCountInfoDto { Owned = GetItemQty(t.Recipe.Product?.Item) }
+                            ItemInfo = new RecipeCountInfoDto { Owned = GetItemQty(t.Recipe.Product?.Item) },
+                            Details = RecipeDetailsReader.Read(t, rate, _icons)
                         },
                         wc.CuttingTree?.Category?.Id,
                         keepShape: true);
@@ -2422,8 +2671,8 @@ public sealed class MelvorGameBridge : IGameBridge
                             IsLocked = !AreConditionsMet(r.Recipe.Requirements),
                             CanStart = AreConditionsMet(r.Recipe.Requirements),
                             UnlockConditions = ExtractConditions(r.Recipe.Requirements),
-                            IntervalSeconds = Math.Round(r.Stats.Interval.Value / 1000.0, 2),
-                            ItemInfo = new RecipeCountInfoDto { Owned = GetItemQty(r.Recipe.Product?.Item) }
+                            ItemInfo = new RecipeCountInfoDto { Owned = GetItemQty(r.Recipe.Product?.Item) },
+                            Details = RecipeDetailsReader.Read(r, rate, _icons)
                         },
                         mn.CurrentRock?.Category?.Id,
                         keepShape: true);
@@ -2446,7 +2695,8 @@ public sealed class MelvorGameBridge : IGameBridge
                             CanStart = AreConditionsMet(r.Recipe.Requirements),
                             UnlockConditions = ExtractConditions(r.Recipe.Requirements),
                             ItemInfo = BuildFishingItemInfo(entity, r, zh),
-                            Fishing = BuildFishingSpot(r)
+                            Fishing = BuildFishingSpot(r),
+                            Details = RecipeDetailsReader.Read(r, rate, _icons)
                         },
                         fi.CurrentRecipe?.Location.Id);
                     return entry;
@@ -2458,7 +2708,8 @@ public sealed class MelvorGameBridge : IGameBridge
                         r => r.Recipe.Products.FirstOrDefault()?.Quantity ?? 1,
                         r => r.Stats.ItemCost.Values.Select(n => n.Value),
                         r => r.Stats.CurrencyCost.Values.Select(n => n.Value),
-                        r => r.Stats.Interval.Value / 1000.0);
+                        r => RecipeDetailsReader.Read(r, rate, _icons),
+                        art.CanCreateRecipe);
                     return entry;
 
                 case CookingActionComponent ck:
@@ -2468,7 +2719,8 @@ public sealed class MelvorGameBridge : IGameBridge
                         r => r.Recipe.Products.FirstOrDefault()?.Quantity ?? 1,
                         r => r.Stats.ItemCost.Values.Select(n => n.Value),
                         r => r.Stats.CurrencyCost.Values.Select(n => n.Value),
-                        r => r.Stats.Interval.Value / 1000.0);
+                        r => RecipeDetailsReader.Read(r, rate, _icons),
+                        ck.CanCreateRecipe);
                     return entry;
 
                 case FiremakingActionComponent fm:
@@ -2478,7 +2730,8 @@ public sealed class MelvorGameBridge : IGameBridge
                         _ => 1,
                         r => r.Stats.ItemCost.Values.Select(n => n.Value),
                         r => r.Stats.CurrencyCost.Values.Select(n => n.Value),
-                        r => r.Stats.Interval.Value / 1000.0);
+                        r => RecipeDetailsReader.Read(r, rate),
+                        fm.CanCreateRecipe);
                     return entry;
 
                 case HerbloreActionComponent hb:
@@ -2488,7 +2741,8 @@ public sealed class MelvorGameBridge : IGameBridge
                         r => r.Recipe.Products.FirstOrDefault()?.Quantity ?? 1,
                         r => r.Stats.ItemCost.Values.Select(n => n.Value),
                         r => r.Stats.CurrencyCost.Values.Select(n => n.Value),
-                        r => r.Stats.Interval.Value / 1000.0);
+                        r => RecipeDetailsReader.Read(r, rate, _icons),
+                        hb.CanCreateRecipe);
                     return entry;
 
                 case ThievingActionComponent th:
@@ -2510,7 +2764,8 @@ public sealed class MelvorGameBridge : IGameBridge
                                 IsActive = th.IsStarted && th.CurrentRecipe == r,
                                 IsLocked = !ok,
                                 CanStart = ok,
-                                UnlockConditions = conds
+                                UnlockConditions = conds,
+                                Details = ok ? RecipeDetailsReader.Read(r, rate) : null
                             };
                         },
                         th.CurrentRecipe?.Recipe.Category?.Id,
@@ -2542,7 +2797,8 @@ public sealed class MelvorGameBridge : IGameBridge
                                 UnlockConditions = ExtractConditions(c.Course.Requirements),
                                 BlockedReason = ok && c.SelectedPath == null ? (zh ? "先選路徑" : "Choose a path") : null,
                                 ItemInfo = cost,
-                                Agility = ok ? BuildAgilityCourse(ag, c, zh) : null
+                                Agility = ok ? BuildAgilityCourse(ag, c, zh) : null,
+                                Details = ok ? RecipeDetailsReader.Read(c, rate) : null
                             };
                         },
                         ag.CurrentCourse?.Course.Location?.Id,
@@ -2569,7 +2825,8 @@ public sealed class MelvorGameBridge : IGameBridge
                                 CanStart = ok,
                                 UnlockConditions = [.. ExtractConditions(c.Constellation.Requirements), .. ExtractConditions(c.Constellation.SecondaryRequirements)],
                                 IntervalSeconds = Math.Round(c.Stats.Interval.Value / 1000.0, 2),
-                                Constellation = ok ? BuildConstellation(c) : null
+                                Constellation = ok ? BuildConstellation(c) : null,
+                                Details = ok ? RecipeDetailsReader.Read(c, rate) : null
                             };
                         },
                         ast.StudiedConstellation?.Constellation.Category?.Id);
@@ -2577,12 +2834,16 @@ public sealed class MelvorGameBridge : IGameBridge
 
                 case HuntingActionComponent hu:
                     entry.IsActive = hu.IsStarted;
+                    if (skillUnlocked)
+                        entry.Traps = hu.Animals.Values.Where(HuntingActionComponent.AreAnimalRequirementsMet)
+                            .SelectMany(a => a.CompatibleTraps).Distinct().Select(i => BuildTrapOption(i, zh)).ToList();
                     BuildSimpleSkillCategories(entry, hu.Animals.Values,
                         a => (a.Animal.Location, a.Animal.DisplayRequirements),
                         a => (a.Animal.Location?.Id ?? "hunting", a.Animal.Location?.DisplayName?.Text ?? "Hunting", a.Animal.Subcategory?.Id ?? "default", a.Animal.Subcategory?.DisplayName?.Text ?? ""),
                         a =>
                         {
                             bool ok = HuntingActionComponent.AreAnimalRequirementsMet(a);
+                            string? trapProblem = ok ? TrapProblem(hu, a, zh) : null;
                             return new SkillRecipeDto
                             {
                                 Id = a.Animal.Id,
@@ -2592,9 +2853,14 @@ public sealed class MelvorGameBridge : IGameBridge
                                 IsSilhouette = !IsAnimalDiscovered(a),
                                 IsActive = hu.IsStarted && hu.CurrentAnimal == a,
                                 IsLocked = !ok,
-                                CanStart = ok,
+                                CanStart = ok && trapProblem == null,
                                 UnlockConditions = ExtractConditions(a.Animal.Requirements),
-                                ItemInfo = BuildHuntingItemInfo(hu, a, zh)
+                                BlockedReason = trapProblem,
+                                // The card shows the trap in its own menu.
+                                ItemInfo = new RecipeCountInfoDto { Owned = GetItemQty(a.Animal.Products.FirstOrDefault()?.Item) },
+                                Trap = ok ? BuildHuntingTrap(a) : null,
+                                Details = ok ? RecipeDetailsReader.Read(a, rate) : null,
+                                GameCanStart = () => hu.CanTrackAnimal(a)
                             };
                         },
                         hu.CurrentAnimal?.Animal.Location?.Id);
@@ -2613,7 +2879,8 @@ public sealed class MelvorGameBridge : IGameBridge
         Func<TActRec, int> getOutputQty,
         Func<TActRec, IEnumerable<ItemQuantity>> getItemCosts,
         Func<TActRec, IEnumerable<CurrencyQuantity>> getCurrCosts,
-        Func<TActRec, double> getIntervalSec)
+        Func<TActRec, RecipeDetailsDto> getDetails,
+        Func<TActRec, bool> canCreate)
         where TCat : RecipeCategory, INamespacedDataClass<TCat>
         where TActCat : ActiveRecipeCategory<TCat, TActRec>
         where TActRec : class, IActiveCategorizedRecipe
@@ -2666,8 +2933,9 @@ public sealed class MelvorGameBridge : IGameBridge
                     CanStart = recUnlocked && hasMaterials,
                     UnlockConditions = conds,
                     BlockedReason = blockedReason,
-                    IntervalSeconds = Math.Round(getIntervalSec(rec), 2),
-                    ItemInfo = info
+                    ItemInfo = info,
+                    Details = recUnlocked ? getDetails(rec) : null,
+                    GameCanStart = () => canCreate(rec)
                 };
                 subDto.Recipes.Add(recUnlocked ? recipe : LockedMask.Apply(recipe, LockedMask.Name(zh), keepShape: false));
             }
@@ -3370,7 +3638,7 @@ public sealed class MelvorGameBridge : IGameBridge
     private FishingBaitDto BuildFishingBait(FishingBaitComponent bait) => new()
     {
         SelectedItemId = bait.SelectedBait?.Id,
-        Options = bait.BaitItems.Select(i => new FishingBaitOptionDto
+        Options = bait.BaitItems.Select(i => new SupplyOptionDto
         {
             Id = i.Id,
             Name = SafePlural(i.DisplayName, 1),
@@ -3547,31 +3815,54 @@ public sealed class MelvorGameBridge : IGameBridge
     private static bool IsAnimalDiscovered(ActiveHuntingAnimal animal) =>
         animal.JournalEntry.JournalComponent.AnimalTrapped?.GetValue(animal.Animal) > 0;
 
-    private RecipeCountInfoDto BuildHuntingItemInfo(HuntingActionComponent hu, ActiveHuntingAnimal animal, bool zh)
+    private RecipeCountInfoDto BuildHuntingItemInfo(ActiveHuntingAnimal animal, bool zh)
     {
-        var firstProd = animal.Animal.Products.FirstOrDefault()?.Item;
-        var info = new RecipeCountInfoDto { Owned = GetItemQty(firstProd) };
-
-        if (hu.CurrentTrap != null)
+        var info = new RecipeCountInfoDto { Owned = GetItemQty(animal.Animal.Products.FirstOrDefault()?.Item) };
+        if (!animal.TraplessEnabled && animal.SelectedTrap is { } trap && GetItemQty(trap) is > 0 and var qty)
         {
-            int trapQty = GetItemQty(hu.CurrentTrap);
-            if (trapQty > 0)
-            {
-                info.EquippedSupplyLabel = zh ? $"陷阱 ({SafePlural(hu.CurrentTrap.DisplayName, trapQty)})" : $"Trap ({SafePlural(hu.CurrentTrap.DisplayName, trapQty)})";
-                info.EquippedSupplyCount = trapQty;
-            }
-        }
-        else if (hu.Entity is HuntingEntity he)
-        {
-            var tbTrap = FindToolbeltSupply(he.Toolbelt, cap => cap != null && cap.FitsInSlot?.Id?.Contains("Trap", StringComparison.OrdinalIgnoreCase) == true);
-            if (tbTrap.HasValue && tbTrap.Value.Quantity > 0)
-            {
-                info.EquippedSupplyLabel = zh ? $"陷阱 ({tbTrap.Value.Name})" : $"Trap ({tbTrap.Value.Name})";
-                info.EquippedSupplyCount = tbTrap.Value.Quantity;
-            }
+            info.EquippedSupplyLabel = zh ? $"陷阱 ({SafePlural(trap.DisplayName, qty)})" : $"Trap ({SafePlural(trap.DisplayName, qty)})";
+            info.EquippedSupplyCount = qty;
         }
         return info;
     }
+
+    /// <summary>Why the game would refuse to hunt this animal now. Null when it can start.</summary>
+    private static string? TrapProblem(HuntingActionComponent hu, ActiveHuntingAnimal animal, bool zh)
+    {
+        if (hu.CanTrackAnimal(animal)) return null;
+        return animal.SelectedTrap == null ? (zh ? "未選擇陷阱" : "No Trap selected") : (zh ? "陷阱不足" : "Not enough Traps");
+    }
+
+    private SupplyOptionDto BuildTrapOption(Item trap, bool zh)
+    {
+        var option = new SupplyOptionDto
+        {
+            Id = trap.Id,
+            Name = SafePlural(trap.DisplayName, 1),
+            IconUrl = _icons.Register("item_" + trap.Id, trap.Icon),
+            Quantity = GetItemQty(trap)
+        };
+        if (trap.Capabilities.TryGet<HuntingTrapCapability>(out var cap) && cap != null)
+        {
+            option.Effects.AddRange(ExtractModifierValues(cap.TrapBonuses?.CreateModifiers(null)));
+            option.Effects.AddRange(ExtractModifierValues(cap.FailBonuses?.CreateModifiers(null))
+                .Select(e => (zh ? "每連續失敗一次誘捕：" : "For each consecutive Trapping fail: ") + e));
+        }
+        return option;
+    }
+
+    private HuntingTrapDto BuildHuntingTrap(ActiveHuntingAnimal animal) => new()
+    {
+        SelectedItemId = animal.SelectedTrap?.Id,
+        OptionIds = animal.CompatibleTraps.Select(i => i.Id).ToList(),
+        Trapless = !animal.Animal.EnableTrapless ? null : new TraplessHuntingDto
+        {
+            IsEnabled = animal.TraplessEnabled,
+            IsUnlocked = AreConditionsMet(animal.Animal.TraplessRequirements),
+            UnlockConditions = ExtractConditions(animal.Animal.TraplessRequirements),
+            Effects = ExtractModifierValues(animal.TraplessBonuses)
+        }
+    };
 
     private static (string Name, int Quantity)? FindToolbeltSupply(ToolbeltComponent? tb, Func<ToolbeltCapability?, bool> predicate)
     {
