@@ -901,7 +901,9 @@ public sealed class MelvorGameBridge : IGameBridge
             {
                 if (stack.Quantity <= 0 || stack.Item == null) continue;
                 if (!stack.Item.Capabilities.TryGet<EquipmentCapability>(out var eqCap) || eqCap == null) continue;
-                if (eqCap.OccupiesSlots == null || !eqCap.OccupiesSlots.Contains(targetSlot.Slot)) continue;
+                if (!FitsSlot(eqCap, targetSlot.Slot)) continue;
+                // An item can only be worn once, but a stack that is already worn can be topped up.
+                if (_combat.Equipment.IsItemEquipped(stack.Item) && !(eqCap.CanEquipQuantity && currentEquip?.Item == stack.Item)) continue;
 
                 dto.Candidates.Add(BuildGearCandidate(stack.Item, eqCap, stack.Quantity, false, currentEquip?.Equipment));
             }
@@ -1239,6 +1241,10 @@ public sealed class MelvorGameBridge : IGameBridge
         return CommandResult.Success($"Started {(match.Recipe as IDescribedObject)?.DisplayName?.Text ?? recipeId}.");
     }
 
+    /// <summary>OccupiesSlots lists only the extra slots an item blocks, such as the off hand of a two-handed weapon.</summary>
+    private static bool FitsSlot(EquipmentCapability gear, EquipmentSlot slot) =>
+        gear.Type == slot.FitsType && gear.OccupiesSlots?.Contains(slot) != true;
+
     private CommandResult CmdEquipItem(Game game, string? slotId, string? itemId)
     {
         if (_combat == null || _bank == null || string.IsNullOrEmpty(slotId) || string.IsNullOrEmpty(itemId))
@@ -1249,14 +1255,15 @@ public sealed class MelvorGameBridge : IGameBridge
             return CommandResult.Fail("Item not found.");
         int qty = _bank.Inventory.GetQuantity(item);
         if (qty <= 0) return CommandResult.Fail("Item not in bank.");
-        if (!item.Capabilities.TryGet<EquipmentCapability>(out var eqCap))
-            return CommandResult.Fail("Item cannot be equipped.");
+        // The game does not check the slot itself, so a wrong one would put the item where it does not belong.
+        if (!item.Capabilities.TryGet<EquipmentCapability>(out var eqCap) || !FitsSlot(eqCap, slot.Slot))
+            return CommandResult.Fail("Item does not fit this slot.");
         if (!AreConditionsMet(eqCap.Requirements))
             return CommandResult.Fail("Requirements not met.");
 
-        int equipQty = eqCap.CanEquipQuantity ? qty : 1;
-        bool ok = _combat.Equipment.TryEquipItem(item, equipQty, slot.Slot);
-        return ok ? CommandResult.Success($"Equipped {SafePlural(item.DisplayName, 1)}.") : CommandResult.Fail("Could not equip item.");
+        // Equipment.TryEquipItem only fills the slot. This one also takes the item out of the bank and puts the replaced gear back.
+        _combat.ItemEquipping.EquipItem(item, eqCap.CanEquipQuantity ? qty : 1, slot.Slot);
+        return EquipResult(item, _bank.Inventory.GetQuantity(item) < qty);
     }
 
     private CommandResult CmdUnequipItem(Game game, string? itemId)
@@ -1264,8 +1271,28 @@ public sealed class MelvorGameBridge : IGameBridge
         if (_combat == null || string.IsNullOrEmpty(itemId)) return CommandResult.Fail("Invalid item.");
         if (!game.Data.GetDataRegistryOutput<Item>().TryGetObjectById(itemId, out var item) || item == null)
             return CommandResult.Fail("Item not found.");
-        bool ok = _combat.Equipment.TryUnequipItem(item);
-        return ok ? CommandResult.Success($"Unequipped {SafePlural(item.DisplayName, 1)}.") : CommandResult.Fail("Could not unequip item.");
+        var slot = EnumerateEquipmentSlots(_combat.Equipment).FirstOrDefault(s => !s.IsEmpty && s.Equipped?.Item == item);
+        if (slot == null) return CommandResult.Fail("Item is not equipped.");
+        // Equipment.TryUnequipItem would destroy the item. This one returns it to the bank first.
+        _combat.ItemEquipping.UnequipSlot(slot.Slot);
+        return UnequipResult(item, !_combat.Equipment.IsItemEquipped(item));
+    }
+
+    // The game's equip methods return nothing, and do nothing when the bank has no room for what comes off.
+    private CommandResult EquipResult(Item item, bool ok)
+    {
+        bool zh = IsChinese(GetLocale());
+        string name = SafePlural(item.DisplayName, 1);
+        if (ok) return CommandResult.Success(zh ? $"已穿上{name}" : $"Equipped {name}.");
+        return CommandResult.Fail(zh ? $"無法穿上{name}，請確認倉庫有空位。" : $"Could not equip {name}. Check that the bank has room.");
+    }
+
+    private CommandResult UnequipResult(Item item, bool ok)
+    {
+        bool zh = IsChinese(GetLocale());
+        string name = SafePlural(item.DisplayName, 1);
+        if (ok) return CommandResult.Success(zh ? $"已卸下{name}" : $"Unequipped {name}.");
+        return CommandResult.Fail(zh ? $"無法卸下{name}，請確認倉庫有空位。" : $"Could not unequip {name}. Check that the bank has room.");
     }
 
     private CommandResult CmdSwapLoadout(string? loadoutId)
