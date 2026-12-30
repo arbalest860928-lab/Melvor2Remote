@@ -25,9 +25,10 @@ internal static class RecipeDetailsReader
 {
     private static readonly Dictionary<Item, double> TrapChancePerFail = new();
 
-    public static RecipeDetailsDto Read(WoodcuttingTree t, bool rate) => new()
+    public static RecipeDetailsDto Read(WoodcuttingTree t, bool rate, IconCache icons) => new()
     {
         SellPrice = SellPrice(t.Recipe.Product?.Item),
+        SellIconUrl = SellIcon(t.Recipe.Product?.Item, icons),
         TreeHealth = t.Stats.MaxHealth.Value,
         Xp = Xp(t.Stats.Experience),
         IntervalSeconds = Seconds(t.Stats.Interval.Value),
@@ -37,9 +38,10 @@ internal static class RecipeDetailsReader
             Chance(t.Stats.InstantCutChance.Total.Value), Chance(t.Stats.WeakSpotChance.Total.Value), Chance(t.Stats.DoubleDamageChance.Total.Value)))
     };
 
-    public static RecipeDetailsDto Read(MiningRock r, bool rate) => new()
+    public static RecipeDetailsDto Read(MiningRock r, bool rate, IconCache icons) => new()
     {
         SellPrice = SellPrice(r.Recipe.Product?.Item),
+        SellIconUrl = SellIcon(r.Recipe.Product?.Item, icons),
         BreakChance = r.Stats.RockBreakChance.Value,
         Xp = Xp(r.Stats.Experience),
         IntervalSeconds = Seconds(r.Stats.Interval.Value),
@@ -48,13 +50,15 @@ internal static class RecipeDetailsReader
             Ticked(r.Stats.Interval.Value) * XpRate.AverageRockHits(r.Stats.RockBreakChance.Value, r.Stats.MinimumProspecting.Value))
     };
 
-    public static RecipeDetailsDto Read(ActiveFishingRecipe f, bool rate)
+    public static RecipeDetailsDto Read(ActiveFishingRecipe f, bool rate, IconCache icons)
     {
         var (min, max) = f.Stats.Interval.Value;
+        // With several fish there is no single price.
+        Item? onlyFish = f.Recipe.RandomProducts.Items.Count() == 1 ? f.Recipe.RandomProducts.Items.First().Item : null;
         return new()
         {
-            // With several fish there is no single price.
-            SellPrice = f.Recipe.RandomProducts.Items.Count() == 1 ? SellPrice(f.Recipe.RandomProducts.Items.First().Item) : null,
+            SellPrice = SellPrice(onlyFish),
+            SellIconUrl = SellIcon(onlyFish, icons),
             Xp = Xp(f.Stats.Experience),
             IntervalSeconds = Seconds(min),
             MaxIntervalSeconds = Seconds(max),
@@ -62,9 +66,10 @@ internal static class RecipeDetailsReader
         };
     }
 
-    public static RecipeDetailsDto Read(ActiveArtisanRecipe a, bool rate) => new()
+    public static RecipeDetailsDto Read(ActiveArtisanRecipe a, bool rate, IconCache icons) => new()
     {
         SellPrice = SellPrice(a.Recipe.Products.FirstOrDefault()?.Item),
+        SellIconUrl = SellIcon(a.Recipe.Products.FirstOrDefault()?.Item, icons),
         Steps = a.Stats.Steps.Value,
         Xp = Xp(a.Stats.Experience),
         IntervalSeconds = Seconds(a.Stats.Interval.Value),
@@ -72,9 +77,10 @@ internal static class RecipeDetailsReader
             Ticked(a.Stats.Interval.Value) * XpRate.AverageActions(a.Stats.Steps.Value, Chance(a.Stats.SkipStepChance.Total.Value)))
     };
 
-    public static RecipeDetailsDto Read(ActiveCookingRecipe c, bool rate) => new()
+    public static RecipeDetailsDto Read(ActiveCookingRecipe c, bool rate, IconCache icons) => new()
     {
         SellPrice = SellPrice(c.Recipe.Products.FirstOrDefault()?.Item),
+        SellIconUrl = SellIcon(c.Recipe.Products.FirstOrDefault()?.Item, icons),
         SuccessChance = c.Stats.SuccessChance.Value,
         Xp = Xp(c.Stats.Experience),
         IntervalSeconds = Seconds(c.Stats.Interval.Value),
@@ -88,9 +94,10 @@ internal static class RecipeDetailsReader
         XpPerSecond = !rate ? null : XpRate.PerSecond(Xp(f.Stats.Experience), Ticked(f.Stats.Interval.Value))
     };
 
-    public static RecipeDetailsDto Read(ActiveHerbloreRecipe h, bool rate) => new()
+    public static RecipeDetailsDto Read(ActiveHerbloreRecipe h, bool rate, IconCache icons) => new()
     {
         SellPrice = SellPrice(h.Recipe.Products.FirstOrDefault()?.Item),
+        SellIconUrl = SellIcon(h.Recipe.Products.FirstOrDefault()?.Item, icons),
         Xp = Xp(h.Stats.Experience),
         IntervalSeconds = Seconds(h.Stats.Interval.Value),
         BatchSize = h.MaxBottledCount,
@@ -189,4 +196,7 @@ internal static class RecipeDetailsReader
     /// <summary>The game counts in ticks, so what an action really takes is rounded to them.</summary>
     private static double Ticked(double ms) => TickTimer.TicksToMS(Math.Max(1, TickTimer.MSToTicks(ms)));
     private static long? SellPrice(Item? item) => item?.SellsFor.Quantity;
+
+    private static string? SellIcon(Item? item, IconCache icons) =>
+        item?.SellsFor.Currency is { } currency ? icons.Register("cur_" + currency.Id, currency.Icon) : null;
 }

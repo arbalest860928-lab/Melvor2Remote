@@ -25,7 +25,7 @@
     lockedQuestsOpen: false,
     completedQuestsOpen: false,
     expandedCompCats: {},
-    openDetails: new Set(), // Ids of the skill cards that show their second row.
+    openDetails: new Set(), // Ids of the skill cards whose drawer is out. Leaving the page closes them.
     openNodes: {}, // Constellations whose bonuses are open: { [id]: { tab, data, version } }
     soundEnabled: localStorage.getItem(STORAGE_SOUND) === '1',
 
@@ -491,6 +491,7 @@
   }
 
   function switchTab(tab) {
+    if (tab !== state.tab) state.openDetails.clear();
     state.tab = tab;
     document.querySelectorAll('.nav-btn').forEach((btn) => {
       btn.classList.toggle('is-active', btn.dataset.tab === tab);
@@ -738,26 +739,33 @@
       `<div><span>${label}</span><strong class="${cls}">${value}</strong></div>`).join('')}</div>`;
   }
 
-  const fmtSecRange = (min, max) => (max > min ? `${fmtSec(min).replace(/\s*\D+$/, '')}–${fmtSec(max)}` : fmtSec(min));
-
   // Courses and constellations always show these numbers, and a locked card has none.
   const hasDetails = (rec) => !rec.isLocked && !!rec.details && !rec.agility && !rec.constellation;
 
-  // One row with what the game shows about the entry. The last number is the mod's own average.
-  function renderDetails(d) {
+  // The drawer under a card. Icons, order and number formats follow the game's own skill screens. Where the game
+  // uses words instead of an icon, so does this. The last number is the mod's own average.
+  function renderDetails(rec) {
+    const d = rec.details;
+    const icons = state.skills?.statIcons || {};
+    const range = (min, max, f) => (max > min ? `${f(min)}–${f(max)}` : f(min));
+    const xp = (n) => fmt(Math.floor(n));
+    const seconds = (min, max) => `${range(min, max, (n) => n.toFixed(2))}s`;
     const cells = [];
-    if (d.sellPrice != null) cells.push([T('售價', 'Sells for'), fmt(d.sellPrice)]);
-    if (d.steps != null) cells.push([T('製作步驟', 'Steps'), fmt(d.steps)]);
-    if (d.treeHealth != null) cells.push([T('樹木生命值', 'Tree health'), fmt(d.treeHealth)]);
-    if (d.breakChance != null) cells.push([T('碎裂機率', 'Break chance'), fmtChance(d.breakChance)]);
-    if (d.successChance != null) cells.push([T('成功機率', 'Success'), fmtSuccess(d.successChance)]);
-    if (d.stages != null) cells.push([T('進度條', 'Stages'), fmt(d.stages)]);
-    cells.push([T('經驗', 'XP'), d.maxXp > d.xp ? `${fmtXp(d.xp)}–${fmtXp(d.maxXp)}` : fmtXp(d.xp)]);
-    const interval = d.trapSeconds != null ? T('追蹤間隔', 'Tracking') : d.steps != null ? T('製作間隔', 'Interval') : T('動作間隔', 'Interval');
-    cells.push([interval + (d.batchSize > 1 ? ` ×${d.batchSize}` : ''), fmtSecRange(d.intervalSeconds, d.maxIntervalSeconds)]);
-    if (d.trapSeconds != null) cells.push([T('誘捕間隔', 'Trapping'), fmtSecRange(d.trapSeconds, d.maxTrapSeconds)]);
-    if (showsExtra(EXTRA_INFO) && d.xpPerSecond != null) cells.push([T('經驗／秒', 'XP/s'), fmtRate(d.xpPerSecond), 'gold']);
-    return renderStatStrip(cells);
+    const add = (label, icon, value, showLabel = false, cls = '') => cells.push(`<span class="drawer-stat ${cls}" title="${label}">${
+      showLabel || !icon ? `<span class="drawer-label">${label}</span>` : ''}${icon ? imgTag(icon, 'game-icon xs') : ''}<strong>${value}</strong></span>`);
+    if (d.sellPrice != null) add(T('售價', 'Sells for'), d.sellIconUrl, fmt(d.sellPrice));
+    if (d.treeHealth != null) add(T('樹木生命值', 'Tree health'), icons.health, fmt(d.treeHealth));
+    if (d.breakChance != null) add(T('碎裂機率', 'Break chance'), icons.breakChance, fmtChance(d.breakChance));
+    if (d.successChance != null) add(T('成功機率', 'Success'), null, fmtSuccess(d.successChance));
+    if (d.stages != null) add(T('進度條', 'Stages'), null, fmt(d.stages));
+    add(T('經驗', 'XP'), icons.xp, `+${range(d.xp, d.maxXp, xp)}`);
+    if (d.steps != null) add(T('製作步驟', 'Steps'), icons.steps, fmt(d.steps));
+    const hunting = d.trapSeconds != null;
+    add(hunting ? T('追蹤', 'Tracking') : T('間隔', 'Interval'), icons.interval,
+      seconds(d.intervalSeconds, d.maxIntervalSeconds) + (d.batchSize > 1 ? ` ×${d.batchSize}` : ''), hunting);
+    if (hunting) add(T('誘捕', 'Trapping'), icons.interval, seconds(d.trapSeconds, d.maxTrapSeconds), true);
+    if (showsExtra(EXTRA_INFO) && d.xpPerSecond != null) add(T('XP/秒', 'XP/s'), null, `+${fmtRate(d.xpPerSecond)}`, true, 'is-extra');
+    return `<div class="card-drawer" data-key="drawer:${esc(rec.id)}">${cells.join('')}</div>`;
   }
 
   function renderAmountRows(label, items, right = () => '') {
@@ -1063,6 +1071,8 @@
   }
 
   const CARET_ICON = '<svg class="caret" viewBox="0 0 8 8" aria-hidden="true"><path d="M1 2.5h6L4 6Z" fill="currentColor"/></svg>';
+  const PLUS_ICON = '<svg viewBox="0 0 12 12" aria-hidden="true"><path stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M1.500 6h9M6 1.500v9"/></svg>';
+  const MINUS_ICON = '<svg viewBox="0 0 12 12" aria-hidden="true"><path stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M1.500 6h9"/></svg>';
   const BEST_ICON = '<svg viewBox="0 0 12 12" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M2.500 6 6 2.500 9.500 6M2.500 10 6 6.500 9.500 10"/></svg>';
   const SWAP_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M2 5.5h11M10.5 3 13 5.5 10.5 8M14 10.5H3M5.5 8 3 10.5 5.5 13"/></svg>';
   const SLIDERS_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M2 5h5M11 5h3M2 11h2M8 11h6"/><circle cx="9" cy="5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="6" cy="11" r="1.8" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>';
@@ -1564,11 +1574,11 @@
             const cant = locked || !rec.canStart;
             const canOpen = hasDetails(rec);
             const open = canOpen && state.openDetails.has(rec.id);
-            html += `<div class="card ${locked ? 'is-locked' : ''} ${rec.isActive ? 'is-active-border' : ''} ${canOpen ? 'can-open' : ''} ${open ? 'is-open' : ''}" data-key="rec:${esc(rec.id)}" ${canOpen ? `data-open-rec="${esc(rec.id)}"` : ''}>
-              ${rec.isBestXp && showsExtra(EXTRA_INFO) ? `<span class="best-xp" title="${T('已解鎖項目中，平均每秒經驗最多', 'Most XP per second of what is unlocked')}">${BEST_ICON}${T('經驗最快', 'Fastest XP')}</span>` : ''}
+            html += `<div class="card ${locked ? 'is-locked' : ''} ${rec.isActive ? 'is-active-border' : ''} ${canOpen ? 'can-open' : ''} ${open ? 'is-open' : ''}" data-key="rec:${esc(rec.id)}">
+              ${rec.isBestXp && showsExtra(EXTRA_INFO) ? `<span class="best-xp" title="${T('已解鎖項目中，平均每秒經驗最多', 'Most XP per second of what is unlocked')}">${BEST_ICON}${T('經驗值', 'XP')}</span>` : ''}
               <div class="recipe-row">
                 <div class="row grow"><span class="icon-tile md">${renderEntryIcon(rec)}</span><div class="grow">
-                  ${canOpen ? `<button type="button" class="open-btn bold" aria-expanded="${open}">${esc(rec.name)}${CARET_ICON}</button>` : `<div class="bold">${esc(rec.name)}</div>`}
+                  <div class="bold">${esc(rec.name)}</div>
                   ${locked ? renderUnlockConditions(rec.unlockConditions) : rec.fishing ? renderFishingSpot(rec) : rec.constellation ? ''
                     : rec.agility ? (rec.itemInfo?.ingredients?.length ? renderRecipeCountLines({ ...rec.itemInfo, owned: null }, T('可跑', 'Runs')) : '')
                     : renderRecipeCountLines(rec.itemInfo)}
@@ -1580,8 +1590,9 @@
                   : cant ? `<span class="tiny red blocked-note">${esc(rec.blockedReason || T('材料不足', 'Short'))}</span>`
                   : `<button type="button" class="pill-btn sm primary" data-start-skill="${esc(skill.id)}" data-start-cat="${esc(cat.id)}" data-start-rec="${esc(rec.id)}">${T('開始', 'Start')}</button>`}
               </div>
-              ${open ? renderDetails(rec.details) : ''}${rec.fishing ? renderPriorityPicker(rec) : ''}${rec.agility ? renderCourse(rec) : ''}${rec.constellation ? renderConstellation(rec) : ''}
-            </div>`;
+              ${rec.fishing ? renderPriorityPicker(rec) : ''}${rec.agility ? renderCourse(rec) : ''}${rec.constellation ? renderConstellation(rec) : ''}
+              ${canOpen ? `<button type="button" class="drawer-btn" data-open-rec="${esc(rec.id)}" aria-expanded="${open}" aria-label="${T('詳細資訊', 'Details')}">${open ? MINUS_ICON : PLUS_ICON}</button>` : ''}
+            </div>${open ? renderDetails(rec) : ''}`;
           }
         }
       }
@@ -1597,6 +1608,7 @@
 
     el.querySelectorAll('[data-skill-id]').forEach((b) => {
       on(b, 'click', () => {
+        if (state.selectedSkillId !== b.dataset.skillId) state.openDetails.clear();
         state.selectedSkillId = b.dataset.skillId;
         state.selectedSkillCatId = '';
         renderSkills(true);
@@ -1614,11 +1626,8 @@
     el.querySelectorAll('[data-stop-rec]').forEach((b) => {
       on(b, 'click', () => sendSkillCommand(b.dataset.stopRec, { action: 'stop' }));
     });
-    // The whole card opens and closes, except where a tap already does something else.
-    el.querySelectorAll('[data-key^="rec:"]').forEach((card) => on(card, 'click', (e) => {
-      const id = card.dataset.openRec;
-      const control = e.target.closest('button, a, input, select');
-      if (!id || (control && !control.classList.contains('open-btn'))) return;
+    el.querySelectorAll('[data-open-rec]').forEach((b) => on(b, 'click', () => {
+      const id = b.dataset.openRec;
       if (!state.openDetails.delete(id)) state.openDetails.add(id);
       renderSkills(true);
     }));

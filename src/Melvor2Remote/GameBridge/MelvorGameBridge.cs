@@ -484,10 +484,27 @@ public sealed class MelvorGameBridge : IGameBridge
                 result.Skills.Add(entry);
             }
 
+            result.StatIcons = BuildStatIcons();
             result.Farming = BuildFarmingDetail(zh);
             return result;
         }, label: "GetSkillsSnapshot");
     }
+
+    private StatIconsDto? _statIcons;
+
+    /// <summary>The scenes of the game's skill screens use these files. Loaded once, on the first request.</summary>
+    private StatIconsDto BuildStatIcons() => _statIcons ??= new StatIconsDto
+    {
+        Xp = LoadStatIcon("stat_xp", "res://Assets/Icons/SkillIcon.png"),
+        Steps = LoadStatIcon("stat_steps", "res://Assets/hammer.png"),
+        Interval = LoadStatIcon("stat_interval", "res://Assets/Icons/TimeInterval_48.png"),
+        Health = LoadStatIcon("stat_health", "res://Assets/Icons/Hitpoints.png"),
+        BreakChance = LoadStatIcon("stat_break", "res://Assets/Icons/prospecting.png")
+    };
+
+    /// <summary>Null when a game update moved the file. The phone then shows the name of the number instead.</summary>
+    private string? LoadStatIcon(string key, string path) =>
+        Godot.ResourceLoader.Exists(path) ? _icons.Register(key, Godot.ResourceLoader.Load<Godot.Texture2D>(path)) : null;
 
     public BankSnapshotDto GetBankSnapshot()
     {
@@ -2403,7 +2420,7 @@ public sealed class MelvorGameBridge : IGameBridge
                             CanStart = AreConditionsMet(t.Recipe.Requirements),
                             UnlockConditions = ExtractConditions(t.Recipe.Requirements),
                             ItemInfo = new RecipeCountInfoDto { Owned = GetItemQty(t.Recipe.Product?.Item) },
-                            Details = RecipeDetailsReader.Read(t, rate)
+                            Details = RecipeDetailsReader.Read(t, rate, _icons)
                         },
                         wc.CuttingTree?.Category?.Id,
                         keepShape: true);
@@ -2425,7 +2442,7 @@ public sealed class MelvorGameBridge : IGameBridge
                             CanStart = AreConditionsMet(r.Recipe.Requirements),
                             UnlockConditions = ExtractConditions(r.Recipe.Requirements),
                             ItemInfo = new RecipeCountInfoDto { Owned = GetItemQty(r.Recipe.Product?.Item) },
-                            Details = RecipeDetailsReader.Read(r, rate)
+                            Details = RecipeDetailsReader.Read(r, rate, _icons)
                         },
                         mn.CurrentRock?.Category?.Id,
                         keepShape: true);
@@ -2449,7 +2466,7 @@ public sealed class MelvorGameBridge : IGameBridge
                             UnlockConditions = ExtractConditions(r.Recipe.Requirements),
                             ItemInfo = BuildFishingItemInfo(entity, r, zh),
                             Fishing = BuildFishingSpot(r),
-                            Details = RecipeDetailsReader.Read(r, rate)
+                            Details = RecipeDetailsReader.Read(r, rate, _icons)
                         },
                         fi.CurrentRecipe?.Location.Id);
                     return entry;
@@ -2461,7 +2478,7 @@ public sealed class MelvorGameBridge : IGameBridge
                         r => r.Recipe.Products.FirstOrDefault()?.Quantity ?? 1,
                         r => r.Stats.ItemCost.Values.Select(n => n.Value),
                         r => r.Stats.CurrencyCost.Values.Select(n => n.Value),
-                        r => RecipeDetailsReader.Read(r, rate));
+                        r => RecipeDetailsReader.Read(r, rate, _icons));
                     return entry;
 
                 case CookingActionComponent ck:
@@ -2471,7 +2488,7 @@ public sealed class MelvorGameBridge : IGameBridge
                         r => r.Recipe.Products.FirstOrDefault()?.Quantity ?? 1,
                         r => r.Stats.ItemCost.Values.Select(n => n.Value),
                         r => r.Stats.CurrencyCost.Values.Select(n => n.Value),
-                        r => RecipeDetailsReader.Read(r, rate));
+                        r => RecipeDetailsReader.Read(r, rate, _icons));
                     return entry;
 
                 case FiremakingActionComponent fm:
@@ -2491,7 +2508,7 @@ public sealed class MelvorGameBridge : IGameBridge
                         r => r.Recipe.Products.FirstOrDefault()?.Quantity ?? 1,
                         r => r.Stats.ItemCost.Values.Select(n => n.Value),
                         r => r.Stats.CurrencyCost.Values.Select(n => n.Value),
-                        r => RecipeDetailsReader.Read(r, rate));
+                        r => RecipeDetailsReader.Read(r, rate, _icons));
                     return entry;
 
                 case ThievingActionComponent th:

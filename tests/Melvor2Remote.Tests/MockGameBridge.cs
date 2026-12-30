@@ -408,6 +408,11 @@ public sealed class MockGameBridge : IGameBridge
         {
             var snapshot = new SkillsSnapshotDto
             {
+                StatIcons = new()
+                {
+                    Xp = "/api/icon/stat_xp", Steps = "/api/icon/stat_steps", Interval = "/api/icon/stat_interval",
+                    Health = "/api/icon/stat_health", BreakChance = "/api/icon/stat_break"
+                },
                 Skills = new()
                 {
                     new SkillListEntryDto
@@ -648,7 +653,7 @@ public sealed class MockGameBridge : IGameBridge
 
     private static RecipeDetailsDto Crafted(long price, int steps, double xp, double seconds = 1.5) => new()
     {
-        SellPrice = price, Steps = steps, Xp = xp, IntervalSeconds = seconds,
+        SellPrice = price, SellIconUrl = "/api/icon/cur_gp", Steps = steps, Xp = xp, IntervalSeconds = seconds,
         XpPerSecond = XpRate.PerSecond(xp, seconds * 1000 * XpRate.AverageActions(steps, 0.05))
     };
 
@@ -666,7 +671,7 @@ public sealed class MockGameBridge : IGameBridge
             IconUrl = "/api/icon/rec_" + id,
             IsActive = _activeSkill == "fishing" && _activeRecipe == id,
             CanStart = true,
-            Details = new() { SellPrice = catches.Length == 1 ? 3 : null, Xp = 8 + catches.Length * 5, IntervalSeconds = 4, MaxIntervalSeconds = 8 + catches.Length, XpPerSecond = XpRate.PerSecond(8 + catches.Length * 5, 6000 + catches.Length * 500) },
+            Details = new() { SellPrice = catches.Length == 1 ? 3 : null, SellIconUrl = "/api/icon/cur_gp", Xp = 8 + catches.Length * 5, IntervalSeconds = 4, MaxIntervalSeconds = 8 + catches.Length, XpPerSecond = XpRate.PerSecond(8 + catches.Length * 5, 6000 + catches.Length * 500) },
             ItemInfo = new RecipeCountInfoDto { Owned = 1240, EquippedSupplyLabel = "魚餌 (基礎魚餌)", EquippedSupplyCount = 86 },
             Fishing = new FishingSpotDto
             {
@@ -730,7 +735,7 @@ public sealed class MockGameBridge : IGameBridge
         {
             Id = id, CategoryId = category, Name = name, IconUrl = "/api/icon/ore_iron", CanStart = true,
             ItemInfo = new RecipeCountInfoDto { Owned = 860 },
-            Details = new() { SellPrice = price, BreakChance = chance, Xp = xp, IntervalSeconds = 1.5, XpPerSecond = XpRate.PerSecond(xp, 1500 * XpRate.AverageRockHits(chance, 0)) }
+            Details = new() { SellPrice = price, SellIconUrl = "/api/icon/cur_gp", BreakChance = chance, Xp = xp, IntervalSeconds = 1.5, XpPerSecond = XpRate.PerSecond(xp, 1500 * XpRate.AverageRockHits(chance, 0)) }
         };
         static SkillCategoryDto Category(string id, string name, params SkillRecipeDto[] rocks) =>
             new() { Id = id, Name = name, Subcategories = new() { new SkillSubcategoryDto { Id = "default", Recipes = rocks.ToList() } } };
@@ -772,7 +777,7 @@ public sealed class MockGameBridge : IGameBridge
         SkillRecipeDto Tree(string id, string name, int level) => new()
         {
             Id = id, CategoryId = "trees", Name = name, IconUrl = "/api/icon/tree_" + id, CanStart = true,
-            Details = new() { SellPrice = 25, TreeHealth = 14, Xp = 24, IntervalSeconds = 1, XpPerSecond = XpRate.PerSecond(24, 1000 * XpRate.AverageTreeHits(14, 4, 0.02, 0.05, 0.1)) },
+            Details = new() { SellPrice = 25, SellIconUrl = "/api/icon/cur_gp", TreeHealth = 14, Xp = 24, IntervalSeconds = 1, XpPerSecond = XpRate.PerSecond(24, 1000 * XpRate.AverageTreeHits(14, 4, 0.02, 0.05, 0.1)) },
             ItemInfo = new RecipeCountInfoDto { Owned = 1240 }, UnlockConditions = new() { $"伐木等級{level}" }
         };
         return new SkillListEntryDto

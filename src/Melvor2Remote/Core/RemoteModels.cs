@@ -400,7 +400,18 @@ public sealed class CombatEnemyDto
 public sealed class SkillsSnapshotDto
 {
     public List<SkillListEntryDto> Skills { get; set; } = new();
+    public StatIconsDto StatIcons { get; set; } = new();
     public FarmingDetailDto Farming { get; set; } = new();
+}
+
+/// <summary>The icons the game puts in front of a number on its skill screens.</summary>
+public sealed class StatIconsDto
+{
+    public string? Xp { get; set; }
+    public string? Steps { get; set; }
+    public string? Interval { get; set; }
+    public string? Health { get; set; }
+    public string? BreakChance { get; set; }
 }
 
 public sealed class SkillListEntryDto
@@ -637,6 +648,7 @@ public sealed class SkillRecipeDto
 public sealed class RecipeDetailsDto
 {
     public long? SellPrice { get; set; }
+    public string? SellIconUrl { get; set; } // Of the currency.
     public int? Steps { get; set; }
     public int? TreeHealth { get; set; }
     public double? BreakChance { get; set; } // 0..1, per hit.
