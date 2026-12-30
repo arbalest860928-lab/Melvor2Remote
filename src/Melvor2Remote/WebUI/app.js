@@ -592,7 +592,7 @@
   // Shown under the item name: one line per material, then how many are owned.
   // Materials show icon and name together, so they can be told apart with or without reading the language.
   // On the right: how many items the materials make or, when they are not enough for one go, what is left of each.
-  function renderRecipeCountLines(info) {
+  function renderRecipeCountLines(info, canLabel = T('可做', 'Can make')) {
     if (!info) return '';
     const ings = info.ingredients || [];
     const short = ings.some((i) => i.insufficient);
@@ -601,14 +601,14 @@
       if (short) {
         right = `<span class="need-right ${i.insufficient ? 'short' : ''}">${T('剩', 'Left')} ${fmt(i.available)}</span>`;
       } else if (n === ings.length - 1 && info.craftableItems != null) {
-        right = `<span class="need-right">${T('可做', 'Can make')} <strong>${fmt(info.craftableItems)}</strong></span>`;
+        right = `<span class="need-right">${canLabel} <strong>${fmt(info.craftableItems)}</strong></span>`;
       }
       return `<span class="need-label">${n === 0 ? T('需要', 'Needs') : ''}</span>${imgTag(i.iconUrl, 'game-icon xs')}
         <span class="need-body"><span>${esc(i.name)} <strong>×${fmt(i.required)}</strong></span>${right}</span>`;
     }).join('');
     const supply = info.equippedSupplyLabel
       ? `<div>${esc(info.equippedSupplyLabel)}: ${fmt(info.equippedSupplyCount)}</div>` : '';
-    return `<div class="recipe-info">${rows ? `<div class="need-grid">${rows}</div>` : ''}${supply}<div>${T('持有', 'Owned')} ${fmt(info.owned)}</div></div>`;
+    return `<div class="recipe-info">${rows ? `<div class="need-grid">${rows}</div>` : ''}${supply}${info.owned == null ? '' : `<div>${T('持有', 'Owned')} ${fmt(info.owned)}</div>`}</div>`;
   }
 
   // ---- Fishing: catch chances, priority fish and bait ----
@@ -630,11 +630,11 @@
     </div>`;
   }
 
-  function renderPicker(attr, label, item, qty, locked) {
+  function renderPicker(attr, label, item, qty, locked, none = T('不指定', 'None')) {
     return `<button type="button" class="picker" ${attr} aria-haspopup="true">
       <span class="picker-label">${label}</span>
-      ${item ? imgTag(item.iconUrl, 'game-icon sm') : ''}
-      <span class="picker-value ${item ? '' : 'muted'}">${item ? esc(item.name) : T('不指定', 'None')}</span>
+      ${item?.iconUrl ? imgTag(item.iconUrl, 'game-icon sm') : ''}
+      <span class="picker-value ${item ? '' : 'muted'}">${item ? esc(item.name) : none}</span>
       ${qty == null ? '' : `<span class="picker-qty ${qty > 0 ? '' : 'red'}">×${fmt(qty)}</span>`}
       ${locked ? '🔒' : CARET_ICON}
     </button>`;
@@ -661,7 +661,7 @@
 
   function fishingOption(item, selected, note, right, disabled = false) {
     return `<button type="button" class="dropdown-item ${selected ? 'is-selected' : ''}" data-pick="${esc(item?.id || '')}" ${disabled ? 'disabled' : ''}>
-      ${item ? imgTag(item.iconUrl) : ''}
+      ${item?.iconUrl ? imgTag(item.iconUrl) : ''}
       <span class="grow"><span class="bold">${item ? esc(item.name) : T('不指定', 'None')}</span>${note ? `<span class="tiny muted dropdown-note">${esc(note)}</span>` : ''}</span>
       ${right ? `<span class="eat-stats">${right}</span>` : ''}
     </button>`;
@@ -671,18 +671,18 @@
     document.querySelectorAll('#dropdown [data-pick]').forEach((b) => b.addEventListener('click', () => onPick(b.dataset.pick)));
   }
 
-  function findFishingRecipe(id) {
+  function findRecipe(id) {
     for (const s of state.skills?.skills || [])
       for (const c of s.categories || [])
         for (const sub of c.subcategories || [])
           for (const rec of sub.recipes || [])
-            if (rec.fishing && rec.id === id) return rec;
+            if (rec.id === id) return rec;
     return null;
   }
 
   function openPriorityMenu(anchor) {
     const recipeId = anchor.dataset.fishPriority;
-    const spot = findFishingRecipe(recipeId)?.fishing;
+    const spot = findRecipe(recipeId)?.fishing;
     if (!spot) return;
     if (!spot.priorityUnlocked) {
       openDropdown(anchor, T('優先魚類尚未解鎖', 'Priority fish is locked'), `<div class="lock-conditions dropdown-empty">🔒 ${esc(spot.priorityConditions.join(' · '))}</div>`);
@@ -692,8 +692,8 @@
       fishingOption(null, !spot.priorityItemId) +
       spot.fish.map((f) => fishingOption(f, f.id === spot.priorityItemId, '', fmtChance(f.chance))).join(''));
     wireFishingOptions((itemId) => sendFishingChoice({ action: 'fishing_priority', recipeId, itemId }, () => {
-      const rec = findFishingRecipe(recipeId);
-      if (rec) rec.fishing.priorityItemId = itemId || null;
+      const rec = findRecipe(recipeId);
+      if (rec?.fishing) rec.fishing.priorityItemId = itemId || null;
     }));
   }
 
@@ -708,6 +708,108 @@
       const skill = fishing();
       if (skill) skill.bait.selectedItemId = itemId || null;
     }));
+  }
+
+  // ---- Agility and Astrology: what a run gives, what holds it back, and how far the next unlock is ----
+  const fmtSec = (sec) => (sec >= 60 ? fmtTime(sec) : `${sec >= 10 ? Math.round(sec * 10) / 10 : Math.round(sec * 100) / 100}${T(' 秒', 's')}`);
+  const fmtXp = (xp) => (xp < 100 ? String(Math.round(xp * 10) / 10) : fmt(xp));
+  // Same limits as the game: green is certain, red is below half.
+  const chanceColor = (chance) => (chance >= 1 ? 'green' : chance < 0.5 ? 'red' : 'gold');
+  // Rounding up to 100% would look certain when it is not.
+  const fmtSuccess = (chance) => (chance < 1 && chance >= 0.999 ? '99.9%' : fmtChance(chance));
+
+  function renderStatStrip(cells) {
+    return `<div class="stat-strip">${cells.map(([label, value, cls = '']) =>
+      `<div><span>${label}</span><strong class="${cls}">${value}</strong></div>`).join('')}</div>`;
+  }
+
+  function renderAmountRows(label, items, right = () => '') {
+    return items.map((i, n) => `<span class="need-label">${n === 0 ? label : ''}</span>${imgTag(i.iconUrl, 'game-icon xs')}
+      <span class="need-body"><span>${esc(i.name)}${i.quantity > 1 ? ` <strong>×${fmt(i.quantity)}</strong>` : ''}</span>${right(i)}</span>`).join('');
+  }
+
+  function renderCourse(rec) {
+    const course = rec.agility;
+    const path = course.paths.find((p) => p.id === course.selectedPathId);
+    const picker = renderPicker(`data-agility-path="${esc(rec.id)}"`, T('路線', 'Path'), path, null, false, T('請選擇', 'Choose'));
+    if (!path) return picker;
+
+    const running = course.paths.find((p) => p.id === course.runningPathId);
+    const right = (html) => `<strong class="need-right">${html}</strong>`;
+    const techniques = course.techniques.map((t, n) => `<span class="need-label">${n === 0 ? T('障礙', 'Obstacles') : ''}</span>
+      ${t.iconUrl ? imgTag(t.iconUrl, 'game-icon xs') : t.isTrap ? `<span class="trap-icon">${WARN_ICON}</span>` : '<span></span>'}
+      <span class="need-body"><span>${esc(t.name)}${t.count > 1 ? ` ×${t.count}` : ''}${t.difficulty ? ` · ${T('等級', 'Lv')} <strong>${t.level}</strong>／${T('難度', 'difficulty')} ${t.difficulty}` : ''}</span>
+        <strong class="need-right ${chanceColor(t.lowestChance)}">${fmtSuccess(t.lowestChance)}</strong></span>`).join('');
+    const timed = course.timedRewards.map((r) =>
+      renderAmountRows(T('限時', 'Timed'), r.items, () => right(`${T(`${fmtSec(r.withinSeconds)}內`, `within ${fmtSec(r.withinSeconds)}`)} ${fmtChance(r.chance)}`))).join('');
+    const rows = techniques + renderAmountRows(T('完成', 'Reward'), course.rewards) + timed
+      + renderAmountRows(T('途中', 'Finds'), course.finds, (i) => right(fmtChance(i.chance)));
+    return renderStatStrip([
+      [T('全程成功', 'Success'), fmtSuccess(path.successChance), chanceColor(path.successChance)],
+      [T('每趟', 'Per run'), fmtSec(path.seconds)],
+      [T('經驗', 'XP'), fmtXp(path.xp)],
+      [T('最多扣血', 'Max hit'), path.maxDamage > 0 && path.successChance < 1 ? `${fmt(path.maxDamage)} HP` : '0', path.successChance < 1 && path.maxDamage >= course.playerHp ? 'red' : ''],
+    ])
+      + (path.successChance < 1 && path.maxDamage >= course.playerHp ? `<div class="tiny red course-note">${T(`目前 HP ${fmt(course.playerHp)}，失敗一次就可能死亡`, `HP is ${fmt(course.playerHp)}: one fail can kill you`)}</div>` : '')
+      + (rows ? `<div class="recipe-info"><div class="need-grid">${rows}</div></div>` : '')
+      + (running && running !== path ? `<div class="tiny gold course-note">${T(`正在跑「${esc(running.name)}」，停止後再開始才會換路線`, `Running "${esc(running.name)}". Stop and start again to switch.`)}</div>` : '')
+      + picker;
+  }
+
+  function renderConstellation(rec) {
+    const c = rec.constellation;
+    const node = (label, n) => `<span class="need-label">${label}</span><span class="node-count"><strong>${n.unlocked}</strong> / ${n.total}</span>
+      <span class="node-note ${n.canUnlock ? 'green' : 'muted'}">${n.available > 0
+        ? (n.canUnlock ? T(`可解鎖 ${n.available} 個`, `${n.available} to unlock`) : T(`可解鎖 ${n.available} 個，但條件未達成`, `${n.available} to unlock, requirements not met`))
+        : n === c.majorNodes && c.minorNodesUntilMajor ? T(`再解鎖 ${c.minorNodesUntilMajor} 個小節點`, `after ${c.minorNodesUntilMajor} more minor`) : ''}</span>`;
+    let next = '';
+    if (c.nextNodeKnowledge != null) {
+      const left = Math.max(0, c.nextNodeKnowledge - c.knowledge);
+      const span = c.nextNodeKnowledge - c.previousNodeKnowledge;
+      const pct = span > 0 ? Math.min(100, Math.max(0, ((c.knowledge - c.previousNodeKnowledge) / span) * 100)) : 0;
+      const eta = c.knowledgePerStudy > 0 ? Math.ceil(left / c.knowledgePerStudy) * rec.intervalSeconds : 0;
+      next = `<div class="knowledge">
+        <div class="row-between"><span>${T('知識', 'Knowledge')} <strong>${fmt(c.knowledge)}</strong> / ${fmt(c.nextNodeKnowledge)}</span>${eta ? `<span>${T('約', '~')} ${fmtLongTime(eta)}</span>` : ''}</div>
+        <div class="prog-track"><div class="prog-fill" style="width:${pct}%"></div></div>
+      </div>`;
+    } else {
+      next = `<div class="knowledge">${T('知識', 'Knowledge')} <strong>${fmt(c.knowledge)}</strong></div>`;
+    }
+    return renderStatStrip([
+      [T('每次', 'Per study'), fmtSec(rec.intervalSeconds)],
+      [T('經驗', 'XP'), fmtXp(c.xp)],
+      [T('知識', 'Knowledge'), `+${fmtXp(c.knowledgePerStudy)}`],
+    ]) + `<div class="recipe-info">${next}
+      <div class="node-grid">${node(T('小節點', 'Minor nodes'), c.minorNodes)}${node(T('大節點', 'Major nodes'), c.majorNodes)}</div>
+      ${c.skills.length ? `<div class="ing-line"><span>${T('加成技能', 'Improves')}</span>${c.skills.map((s) => `<span class="ing-chip">${imgTag(s.iconUrl, 'game-icon xs')}${esc(s.name)}</span>`).join('')}</div>` : ''}
+    </div>`;
+  }
+
+  function renderAstrologyBonus(bonus) {
+    return `<div class="card ${bonus.isActivated ? 'is-active-border' : ''}" data-key="astrology-bonus">
+      <div class="recipe-row">
+        <div class="row grow"><span class="icon-tile md">${imgTag(bonus.iconUrl)}</span><div class="grow">
+          <div class="bold">${esc(bonus.name)}</div>
+          <div class="recipe-info">${bonus.effects.map((e) => `<div class="gold">${esc(e)}</div>`).join('')}
+            <div>${T('剩餘次數', 'Charges left')} <strong>${fmt(bonus.chargesLeft)}</strong></div>
+            ${bonus.isActivated ? '' : `<div>${T('啟用前沒有效果，也不會再出現新的加成', 'Does nothing until activated, and blocks new bonuses')}</div>`}
+          </div>
+        </div></div>
+        ${bonus.isActivated ? `<span class="tiny green blocked-note">${T('生效中', 'Active')}</span>`
+          : `<button type="button" class="pill-btn sm primary" data-astro-activate="${esc(bonus.id)}">${T('啟用', 'Activate')}</button>`}
+      </div>
+    </div>`;
+  }
+
+  function openPathMenu(anchor) {
+    const recipeId = anchor.dataset.agilityPath;
+    const find = () => findRecipe(recipeId)?.agility;
+    const course = find();
+    if (!course) return;
+    openDropdown(anchor, T('選擇路線', 'Choose a path'), course.paths.map((p) => fishingOption(p, p.id === course.selectedPathId,
+      `${fmtSec(p.seconds)} · ${fmtXp(p.xp)} XP`, `<span class="${chanceColor(p.successChance)}">${T('成功', 'Success')} ${fmtSuccess(p.successChance)}</span>`)).join(''));
+    // The rest of the card depends on the path, so it changes with the list fetched after the command.
+    wireFishingOptions((itemId) => sendFishingChoice({ action: 'agility_path', recipeId, itemId }, () => {}));
   }
 
   const SKULL_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M8 1a6 6 0 0 0-6 6c0 2.1 1 3.6 2.5 4.5V14a1 1 0 0 0 1 1h5a1 1 0 0 0 1-1v-2.5C13 10.6 14 9.1 14 7a6 6 0 0 0-6-6ZM5.5 6a1.6 1.6 0 1 1 0 3.2 1.6 1.6 0 0 1 0-3.2Zm5 0a1.6 1.6 0 1 1 0 3.2 1.6 1.6 0 0 1 0-3.2ZM8 9.5l1 1.8H7Z"/></svg>';
@@ -1208,6 +1310,7 @@
       }
       const cat = cats.find((c) => c.id === state.selectedSkillCatId) || cats[0];
       if (skill.bait) html += renderBaitPicker(skill.bait);
+      if (skill.astrologyBonus) html += renderAstrologyBonus(skill.astrologyBonus);
       if (cats.length > 1) {
         html += `<div class="h-tabs skill-cat-tabs">${cats.map((c) => `
           <button type="button" class="h-tab ${c.id === cat?.id ? 'is-active' : ''} ${c.isLocked ? 'is-locked' : ''}" data-cat-id="${esc(c.id)}">
@@ -1230,7 +1333,9 @@
               <div class="recipe-row">
                 <div class="row grow"><span class="icon-tile md">${imgTag(rec.iconUrl)}</span><div class="grow">
                   <div class="bold">${esc(rec.name)} ${locked ? '🔒' : ''}</div>
-                  ${locked ? `<div class="lock-conditions">${esc(rec.unlockConditions.join(' · '))}</div>` : rec.fishing ? renderFishingSpot(rec) : renderRecipeCountLines(rec.itemInfo)}
+                  ${locked ? `<div class="lock-conditions">${esc(rec.unlockConditions.join(' · '))}</div>` : rec.fishing ? renderFishingSpot(rec) : rec.constellation ? ''
+                    : rec.agility ? (rec.itemInfo?.ingredients?.length ? renderRecipeCountLines({ ...rec.itemInfo, owned: null }, T('可跑', 'Runs')) : '')
+                    : renderRecipeCountLines(rec.itemInfo)}
                 </div></div>
                 ${locked ? `<span class="lock-badge">🔒</span>`
                   : state.pendingSkill?.recId === rec.id ? `<button type="button" class="pill-btn sm pending" disabled>${state.pendingSkill.stopping ? T('停止中…', 'Stopping…') : T('啟動中…', 'Starting…')}</button>`
@@ -1239,7 +1344,7 @@
                   : cant ? `<span class="tiny red blocked-note">${esc(rec.blockedReason || T('材料不足', 'Short'))}</span>`
                   : `<button type="button" class="pill-btn sm primary" data-start-skill="${esc(skill.id)}" data-start-cat="${esc(cat.id)}" data-start-rec="${esc(rec.id)}">${T('開始', 'Start')}</button>`}
               </div>
-              ${rec.fishing ? renderPriorityPicker(rec) : ''}
+              ${rec.fishing ? renderPriorityPicker(rec) : ''}${rec.agility ? renderCourse(rec) : ''}${rec.constellation ? renderConstellation(rec) : ''}
             </div>`;
           }
         }
@@ -1275,6 +1380,10 @@
     });
     el.querySelectorAll('[data-fish-priority]').forEach((b) => on(b, 'click', () => openPriorityMenu(b)));
     el.querySelectorAll('[data-fish-bait]').forEach((b) => on(b, 'click', () => openBaitMenu(b)));
+    el.querySelectorAll('[data-agility-path]').forEach((b) => on(b, 'click', () => openPathMenu(b)));
+    el.querySelectorAll('[data-astro-activate]').forEach((b) => {
+      on(b, 'click', () => { b.disabled = true; sendCommand({ action: 'astrology_activate', itemId: b.dataset.astroActivate }).finally(() => { b.disabled = false; }); });
+    });
     el.querySelectorAll('[data-farm-cat]').forEach((b) => {
       on(b, 'click', () => {
         state.selectedFarmCatId = b.dataset.farmCat;

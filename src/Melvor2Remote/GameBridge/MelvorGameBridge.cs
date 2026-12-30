@@ -936,6 +936,8 @@ public sealed class MelvorGameBridge : IGameBridge
                     "start_skill" => CmdStartSkill(req.SkillId, req.CategoryId, req.RecipeId),
                     "fishing_priority" => CmdFishingPriority(req.RecipeId, req.ItemId),
                     "fishing_bait" => CmdFishingBait(req.ItemId),
+                    "agility_path" => CmdAgilityPath(req.RecipeId, req.ItemId),
+                    "astrology_activate" => CmdAstrologyActivate(req.ItemId),
                     "equip_item" => CmdEquipItem(game, req.SlotId, req.ItemId),
                     "unequip_item" => CmdUnequipItem(game, req.ItemId),
                     "swap_loadout" => CmdSwapLoadout(req.LoadoutId),
@@ -1096,6 +1098,32 @@ public sealed class MelvorGameBridge : IGameBridge
         return CommandResult.Success(bait == null ? "Bait cleared." : $"Bait: {SafePlural(bait.DisplayName, 1)}.");
     }
 
+    /// <summary>Only chooses, like the game. A running course stays on its path, because switching pays the entry cost again.</summary>
+    private CommandResult CmdAgilityPath(string? courseId, string? pathId)
+    {
+        var entity = _skillEntities.OfType<AgilityEntity>().FirstOrDefault();
+        var course = entity?.Action.Courses.Values.FirstOrDefault(c => c.Course.Id == courseId);
+        if (entity == null || course == null) return CommandResult.Fail("Course not found.");
+        if (!IsSkillUnlocked(entity) || !AreConditionsMet(course.Course.DisplayRequirements) || !AreConditionsMet(course.Course.Requirements))
+            return CommandResult.Fail("Course is locked.");
+        var path = course.ActivePaths.Values.FirstOrDefault(p => p.Path.Id == pathId);
+        if (path == null) return CommandResult.Fail("Path not found.");
+        course.SelectPath(path);
+        return CommandResult.Success($"Path: {path.Path.DisplayName?.Text}.");
+    }
+
+    /// <summary>The id is the bonus the player saw. It may have been skipped or replaced since.</summary>
+    private CommandResult CmdAstrologyActivate(string? eventId)
+    {
+        var entity = _skillEntities.OfType<AstrologyEntity>().FirstOrDefault();
+        if (entity == null) return CommandResult.Fail("Skill not found.");
+        if (!IsSkillUnlocked(entity)) return CommandResult.Fail("Skill is locked.");
+        var bonus = entity.Action.ActiveBonuses;
+        if (bonus == null || bonus.Event.Id != eventId) return CommandResult.Fail("This bonus is gone.");
+        bonus.Activate();
+        return CommandResult.Success($"Activated {SafePlural(bonus.Event.DisplayName, 1)}.");
+    }
+
     private CommandResult CmdStartSkill(string? skillId, string? categoryId, string? recipeId)
     {
         if (string.IsNullOrEmpty(skillId) || string.IsNullOrEmpty(recipeId))
@@ -1156,7 +1184,12 @@ public sealed class MelvorGameBridge : IGameBridge
                     var course = ag.Courses.Values.FirstOrDefault(c => c.Course.Id == recipeId);
                     if (course == null) return CommandResult.Fail("Course not found.");
                     if (!AreConditionsMet(course.Course.DisplayRequirements) || !AreConditionsMet(course.Course.Requirements)) return CommandResult.Fail("Course is locked.");
-                    if (!ag.IsStarted || ag.CurrentCourse != course) ag.SelectCourse(course);
+                    if (ag.IsStarted && ag.CurrentCourse == course) return CommandResult.Success($"Running {course.Course.DisplayName?.Text}.");
+                    // The game ignores both cases without a message.
+                    if (course.SelectedPath == null) return CommandResult.Fail(IsChinese(GetLocale()) ? "請先選擇路線。" : "Choose a path first.");
+                    if (course.Course.EntryCost != null && ag.GetRecipeIngrendientsTransaction(course.Course.EntryCost).Validate() != InventoryWalletTransactionResult.Success)
+                        return CommandResult.Fail(IsChinese(GetLocale()) ? "入場材料不足。" : "Not enough for the entry cost.");
+                    ag.SelectCourse(course);
                     return CommandResult.Success($"Running {course.Course.DisplayName?.Text}.");
                 }
                 case AstrologyActionComponent ast:
@@ -2170,22 +2203,33 @@ public sealed class MelvorGameBridge : IGameBridge
                     BuildSimpleSkillCategories(entry, ag.Courses.Values,
                         c => (c.Course.Location, c.Course.DisplayRequirements),
                         c => (c.Course.Location?.Id ?? "agility", c.Course.Location?.DisplayName?.Text ?? "Agility", "default", ""),
-                        c => new SkillRecipeDto
+                        c =>
                         {
-                            Id = c.Course.Id,
-                            CategoryId = c.Course.Location?.Id ?? "agility",
-                            Name = c.Course.DisplayName?.Text ?? c.Course.LocalId,
-                            IconUrl = _icons.Register("rec_" + c.Course.Id, c.Course.Icon, entity.Icon),
-                            IsActive = ag.IsStarted && ag.CurrentCourse == c,
-                            IsLocked = !AreConditionsMet(c.Course.Requirements),
-                            CanStart = AreConditionsMet(c.Course.Requirements),
-                            UnlockConditions = ExtractConditions(c.Course.Requirements)
+                            bool ok = AreConditionsMet(c.Course.Requirements);
+                            var cost = ok
+                                ? BuildRecipeCountInfo(null, 1, c.Course.EntryCost?.Items ?? Enumerable.Empty<ItemQuantity>(), c.Course.EntryCost?.Currencies ?? Enumerable.Empty<CurrencyQuantity>())
+                                : new RecipeCountInfoDto();
+                            return new SkillRecipeDto
+                            {
+                                Id = c.Course.Id,
+                                CategoryId = c.Course.Location?.Id ?? "agility",
+                                Name = c.Course.DisplayName?.Text ?? c.Course.LocalId,
+                                IconUrl = _icons.Register("rec_" + c.Course.Id, c.Course.Icon, entity.Icon),
+                                IsActive = ag.IsStarted && ag.CurrentCourse == c,
+                                IsLocked = !ok,
+                                CanStart = ok && c.SelectedPath != null && cost.Ingredients.All(i => !i.Insufficient),
+                                UnlockConditions = ExtractConditions(c.Course.Requirements),
+                                BlockedReason = ok && c.SelectedPath == null ? (zh ? "先選路線" : "Choose a path") : null,
+                                ItemInfo = cost,
+                                Agility = ok ? BuildAgilityCourse(ag, c, zh) : null
+                            };
                         },
                         ag.CurrentCourse?.Course.Location?.Id);
                     return entry;
 
                 case AstrologyActionComponent ast:
                     entry.IsActive = ast.IsStarted;
+                    if (skillUnlocked) entry.AstrologyBonus = BuildAstrologyBonus(ast.ActiveBonuses);
                     BuildSimpleSkillCategories(entry, ast.ActiveConstellations.Values,
                         c => (c.Constellation.Category, c.Constellation.DisplayRequirements),
                         c => (c.Constellation.Category?.Id ?? "astrology", c.Constellation.Category?.DisplayName?.Text ?? "Astrology", "default", ""),
@@ -2202,6 +2246,9 @@ public sealed class MelvorGameBridge : IGameBridge
                                 IsLocked = !ok,
                                 CanStart = ok,
                                 UnlockConditions = ExtractConditions(c.Constellation.Requirements)
+                                    .Concat(ExtractConditions(c.Constellation.SecondaryRequirements)).ToList(),
+                                IntervalSeconds = Math.Round(c.Stats.Interval.Value / 1000.0, 2),
+                                Constellation = ok ? BuildConstellation(c) : null
                             };
                         },
                         ast.StudiedConstellation?.Constellation.Category?.Id);
@@ -2984,6 +3031,100 @@ public sealed class MelvorGameBridge : IGameBridge
             PriorityItemId = spot.PriorityProduct?.Id,
             PriorityUnlocked = AreConditionsMet(spot.Location.PriorityRequirements),
             PriorityConditions = ExtractConditions(spot.Location.PriorityRequirements)
+        };
+    }
+
+    private ItemAmountDto ItemAmount(Item item, long quantity, double chance = 1) => new()
+    {
+        Name = SafePlural(item.DisplayName, (int)Math.Min(int.MaxValue, quantity)),
+        IconUrl = _icons.Register("item_" + item.Id, item.Icon),
+        Quantity = quantity,
+        Chance = chance
+    };
+
+    private AgilityCourseDto BuildAgilityCourse(AgilityActionComponent ag, ActiveAgilityCourse course, bool zh)
+    {
+        var dto = new AgilityCourseDto
+        {
+            SelectedPathId = course.SelectedPath?.Path.Id,
+            RunningPathId = ag.IsStarted && ag.CurrentCourse == course ? ag.CurrentPath?.Path.Id : null,
+            PlayerHp = ag.Health.Current,
+            Paths = course.Course.Paths.Select(p => course.ActivePaths[p]).Select(p => new AgilityPathDto
+            {
+                Id = p.Path.Id,
+                Name = p.Path.DisplayName?.Text ?? p.Path.LocalId,
+                SuccessChance = p.GetTotalSuccessChance(),
+                Seconds = Math.Round(p.GetTotalInterval() / 1000.0, 2),
+                Xp = p.Stats.Experience.XpToAdd.Value,
+                MaxDamage = p.GetMaxDamageOnFail()
+            }).ToList()
+        };
+        if (course.SelectedPath is not { } path) return dto;
+
+        // Obstacles with a shortcut are always passed, so they say nothing about what to train.
+        dto.Techniques = path.Obstacles.Where(o => !o.ShortcutCreated)
+            .GroupBy(o => (o.Obstacle.IsTrap, Technique: o.Obstacle.IsTrap ? null : o.Obstacle.Technique))
+            .Select(g => new AgilityTechniqueDto
+            {
+                Name = g.Key.IsTrap ? (zh ? "陷阱" : "Trap") : g.Key.Technique?.DisplayName?.Text ?? (zh ? "無技巧" : "No technique"),
+                IconUrl = g.Key.Technique is { } t ? _icons.Register("tech_" + t.Id, t.Icon) : null,
+                IsTrap = g.Key.IsTrap,
+                Level = g.Key.Technique is { } lt && ag.TechniquesComponent.ActiveTechniques.TryGetValue(lt, out var active) ? active.Experience.Level : 0,
+                Count = g.Count(),
+                Difficulty = g.Key.Technique == null ? 0 : (int)g.Max(o => o.Stats.ObstacleDifficulty.Value),
+                LowestChance = g.Min(o => o.GetSuccessChance())
+            }).OrderBy(t => t.LowestChance).ToList();
+        dto.Rewards = path.Stats.ItemRewards.Values.Select(n => ItemAmount(n.Value.Item, n.Value.Quantity))
+            .Concat(path.Stats.CurrencyRewards.Values.Select(n => new ItemAmountDto
+            {
+                Name = n.Value.Currency.DisplayName?.Text ?? n.Value.Currency.LocalId,
+                IconUrl = _icons.Register("cur_" + n.Value.Currency.Id, n.Value.Currency.Icon),
+                Quantity = n.Value.Quantity
+            })).ToList();
+        dto.TimedRewards = (course.Course.TimedCompletionRewards ?? Enumerable.Empty<TimedItemCurrencyRewards>())
+            .OrderBy(r => r.TimeInMS)
+            .Select(r => new TimedRewardDto
+            {
+                WithinSeconds = r.TimeInMS / 1000.0,
+                Chance = r.Chance,
+                Items = r.Items.Select(i => ItemAmount(i.Item, i.Quantity)).ToList()
+            }).ToList();
+        dto.Finds = path.Stats.ObstacleRewards.Values.Select(n => ItemAmount(n.Value.Item, n.Value.Quantity, n.Value.Chance)).ToList();
+        return dto;
+    }
+
+    private AstrologyBonusDto? BuildAstrologyBonus(ActiveBonusesEvent? bonus) => bonus == null ? null : new()
+    {
+        Id = bonus.Event.Id,
+        Name = SafePlural(bonus.Event.DisplayName, 1),
+        IconUrl = _icons.Register("astro_" + bonus.Event.Id, bonus.Event.Icon),
+        Effects = ExtractModifierValues(bonus.Event.Bonuses),
+        ChargesLeft = bonus.ChargesLeft,
+        IsActivated = bonus.IsActivated
+    };
+
+    private ConstellationDto BuildConstellation(ActiveAstrologyConstellation c)
+    {
+        var data = c.Constellation;
+        var steps = data.MinorNodeUnlockKnowledge;
+        int reached = c.AvailableMinorNodeCount;
+        bool moreMajor = c.AvailableMajorNodeCount < data.MajorNodes.Count && c.MinorNodeUnlockCount < data.MinorNodes.Count;
+        return new ConstellationDto
+        {
+            Xp = c.Stats.Experience.XpToAdd.Value,
+            KnowledgePerStudy = c.Stats.Knowledge.Value,
+            Knowledge = c.Knowledge,
+            PreviousNodeKnowledge = reached > 0 && reached <= steps.Count ? steps[reached - 1] : 0,
+            NextNodeKnowledge = reached < steps.Count ? steps[reached] : null,
+            MinorNodes = new() { Unlocked = c.MinorNodeUnlockCount, Total = data.MinorNodes.Count, Available = c.UnlockableMinorNodeCount, CanUnlock = c.CanUnlockAnyMinorNode },
+            MajorNodes = new() { Unlocked = c.MajorNodeUnlockCount, Total = data.MajorNodes.Count, Available = c.UnlockableMajorNodeCount, CanUnlock = c.CanUnlockAnyMajorNode },
+            MinorNodesUntilMajor = moreMajor ? data.MinorNodesPerMajorNode - c.MinorNodeUnlockCount % data.MinorNodesPerMajorNode : null,
+            // A skill the game does not list yet would be a spoiler.
+            Skills = data.Entities.Where(IsSkillDisplayed).Select(e => new ItemAmountDto
+            {
+                Name = e.DisplayName?.Text ?? e.LocalId,
+                IconUrl = _icons.Register("entity_" + e.Id, e.Icon)
+            }).ToList()
         };
     }
 
