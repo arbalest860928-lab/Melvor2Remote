@@ -928,18 +928,20 @@ public sealed class MelvorGameBridge : IGameBridge
 
             var data = active.Constellation;
             dto.PerMinorNodeEffects = ExtractModifierValues(data.PerMinorNodeBonuses);
-            dto.MajorNodes = data.MajorNodes.Select(n => BuildAstrologyNode(n, active.IsMajorNodeUnlocked(n))).ToList();
-            dto.MinorNodes = data.MinorNodes.Select(n => BuildAstrologyNode(n, active.IsMinorNodeUnlocked(n))).ToList();
+            dto.MajorNodes = data.MajorNodes.Select(n => BuildAstrologyNode(n, active.IsMajorNodeUnlocked(n), active.UnlockableMajorNodeCount)).ToList();
+            dto.MinorNodes = data.MinorNodes.Select(n => BuildAstrologyNode(n, active.IsMinorNodeUnlocked(n), active.UnlockableMinorNodeCount)).ToList();
             return dto;
         }, label: "GetConstellationNodes");
     }
 
-    private static AstrologyNodeDto BuildAstrologyNode(AstrologyNode node, bool unlocked) => new()
+    private static AstrologyNodeDto BuildAstrologyNode(AstrologyNode node, bool unlocked, int unlocksLeft) => new()
     {
+        Id = node.Id,
         Name = node.DisplayName?.Text ?? node.LocalId,
         Description = StripBbCode(node.Description?.Text ?? ""),
         Effects = ExtractModifierValues(node.Bonuses),
         IsUnlocked = unlocked,
+        CanUnlock = !unlocked && unlocksLeft > 0 && node.UnlockRequirements.AreMet,
         UnlockConditions = unlocked ? new() : ExtractConditions(node.UnlockRequirements)
     };
 
@@ -1017,6 +1019,7 @@ public sealed class MelvorGameBridge : IGameBridge
                     "fishing_bait" => CmdFishingBait(req.ItemId),
                     "agility_path" => CmdAgilityPath(req.RecipeId, req.ItemId),
                     "astrology_activate" => CmdAstrologyActivate(req.ItemId),
+                    "astrology_unlock" => CmdAstrologyUnlock(req.RecipeId, req.ItemId),
                     "equip_item" => CmdEquipItem(game, req.SlotId, req.ItemId),
                     "unequip_item" => CmdUnequipItem(game, req.ItemId),
                     "skill_equip" => CmdSkillEquip(game, req.SkillId, req.SlotId, req.ItemId),
@@ -1217,6 +1220,41 @@ public sealed class MelvorGameBridge : IGameBridge
         if (bonus == null || bonus.Event.Id != eventId) return CommandResult.Fail("This bonus is gone.");
         bonus.Activate();
         return CommandResult.Success($"Activated {SafePlural(bonus.Event.DisplayName, 1)}.");
+    }
+
+    /// <summary>
+    /// Unlocks a node through the same method as the game's own button. It uses one earned unlock, takes no knowledge
+    /// or items, and cannot be undone. The method checks the conditions itself, so the state is compared afterwards.
+    /// </summary>
+    private CommandResult CmdAstrologyUnlock(string? constellationId, string? nodeId)
+    {
+        bool zh = IsChinese(GetLocale());
+        var entity = _skillEntities.OfType<AstrologyEntity>().FirstOrDefault();
+        if (entity == null) return CommandResult.Fail("Skill not found.");
+        if (!IsSkillUnlocked(entity)) return CommandResult.Fail(zh ? "技能尚未解鎖" : "Skill is locked.");
+        var active = entity.Action.ActiveConstellations.Values.FirstOrDefault(c => c.Constellation.Id == constellationId);
+        if (active == null || !AstrologyActionComponent.AreConstellationRequirementsMet(active))
+            return CommandResult.Fail(zh ? "星座尚未解鎖" : "Constellation is locked.");
+
+        var node = active.Constellation.MajorNodes.FirstOrDefault(n => n.Id == nodeId);
+        bool major = node != null;
+        node ??= active.Constellation.MinorNodes.FirstOrDefault(n => n.Id == nodeId);
+        if (node == null) return CommandResult.Fail(zh ? "找不到節點" : "Node not found.");
+
+        bool IsUnlocked() => major ? active.IsMajorNodeUnlocked(node) : active.IsMinorNodeUnlocked(node);
+        int Count() => major ? active.MajorNodeUnlockCount : active.MinorNodeUnlockCount;
+        if (IsUnlocked()) return CommandResult.Fail(zh ? "節點已經解鎖" : "Node is already unlocked.");
+        if ((major ? active.UnlockableMajorNodeCount : active.UnlockableMinorNodeCount) <= 0)
+            return CommandResult.Fail(zh ? "沒有可用的解鎖次數" : "No unlocks left to use.");
+        if (!node.UnlockRequirements.AreMet)
+            return CommandResult.Fail(zh ? "尚未達成解鎖條件" : "Requirements are not met.");
+
+        int before = Count();
+        bool accepted = major ? active.UnlockMajorNode(node) : active.UnlockMinorNode(node);
+        if (!accepted || !IsUnlocked() || Count() != before + 1)
+            return CommandResult.Fail(zh ? "遊戲沒有解鎖這個節點" : "The game did not unlock this node.");
+        string name = node.DisplayName?.Text ?? node.LocalId;
+        return CommandResult.Success(zh ? $"已解鎖：{name}" : $"Unlocked: {name}");
     }
 
     private CommandResult CmdStartSkill(string? skillId, string? categoryId, string? recipeId)

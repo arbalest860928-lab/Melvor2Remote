@@ -799,10 +799,9 @@
     let list = `<div class="muted tiny">${T('載入中...', 'Loading...')}</div>`;
     if (data) {
       const minor = open.tab === 'minor';
-      const canUnlock = (minor ? c.minorNodes : c.majorNodes).available > 0;
       list = (minor && data.perMinorNodeEffects.length
         ? `<div class="node-extra tiny"><span class="muted">${T('次要節點每解鎖一次，額外獲得', 'Extra for every minor node unlocked')}</span> <span class="gold">${esc(data.perMinorNodeEffects.join(' · '))}</span></div>` : '')
-        + groupNodes(minor ? data.minorNodes : data.majorNodes).map((g) => renderNodeGroup(g, canUnlock)).join('');
+        + groupNodes(minor ? data.minorNodes : data.majorNodes).map((g) => renderNodeGroup(rec, g)).join('');
     }
     return `<div class="node-panel">
       <div class="seg-bar">${tab('major', T('主要節點', 'Major nodes'), c.majorNodes)}${tab('minor', T('次要節點', 'Minor nodes'), c.minorNodes)}</div>
@@ -821,7 +820,7 @@
     return [...groups.values()];
   }
 
-  function renderNodeGroup(nodes, canUnlock) {
+  function renderNodeGroup(rec, nodes) {
     const [first] = nodes;
     const unlocked = nodes.filter((n) => n.isUnlocked).length;
     const single = nodes.length === 1;
@@ -829,8 +828,12 @@
       ? (unlocked ? `<span class="green">✓ ${T('已解鎖', 'Unlocked')}</span>` : `<span class="muted">${T('未解鎖', 'Locked')}</span>`)
       : `<span class="${unlocked === nodes.length ? 'green' : 'muted'}">${unlocked === nodes.length ? '✓ ' : ''}${T('已解鎖', 'Unlocked')} ${unlocked}/${nodes.length}</span>`;
     const notes = nodes.filter((n) => !n.isUnlocked).map((n) => {
+      if (n.canUnlock) {
+        return `<div class="node-unlock"><strong class="grow">${esc(n.name)}</strong>
+          <button type="button" class="pill-btn sm primary" data-node-unlock="${esc(n.id)}" data-node-rec="${esc(rec.id)}">${T('解鎖', 'Unlock')}</button></div>`;
+      }
       if (n.unlockConditions.length) return `<div class="tiny muted"><strong>${esc(n.name)}</strong> ${T('需要', 'needs')} ${esc(n.unlockConditions.join(' · '))}</div>`;
-      return canUnlock ? `<div class="tiny green"><strong>${esc(n.name)}</strong> ${T('可在電腦上解鎖', 'can be unlocked on the PC')}</div>` : '';
+      return '';
     }).join('');
     return `<div class="node-item ${unlocked ? 'has-unlocked' : ''}">
       <div class="node-head"><span class="tiny muted">${esc(single ? first.name : `${first.name}–${nodes[nodes.length - 1].name}`)}</span><span class="tiny node-status">${status}</span></div>
@@ -843,7 +846,7 @@
   async function loadNodes(rec) {
     const open = state.openNodes[rec.id];
     const { minorNodes: a, majorNodes: b } = rec.constellation;
-    const version = [a.unlocked, b.unlocked, a.canUnlock].join('/');
+    const version = [a.unlocked, b.unlocked, a.canUnlock, b.canUnlock].join('/');
     if (open.version === version) return;
     open.version = version;
     try {
@@ -852,6 +855,36 @@
     } catch {
       setTimeout(() => { open.version = ''; }, 3000); // The next refresh of the list tries again.
     }
+  }
+
+  // Unlocking cannot be undone, so show what is gained and what it uses before anything happens.
+  function openNodeUnlock(recId, nodeId) {
+    const rec = findRecipe(recId);
+    const data = state.openNodes[recId]?.data;
+    if (!rec || !data) return;
+    const minor = data.minorNodes.some((n) => n.id === nodeId);
+    const node = (minor ? data.minorNodes : data.majorNodes).find((n) => n.id === nodeId);
+    if (!node) return;
+    const left = (minor ? rec.constellation.minorNodes : rec.constellation.majorNodes).available;
+    const extra = minor ? data.perMinorNodeEffects : [];
+    openModal(minor ? T('解鎖次要節點', 'Unlock minor node') : T('解鎖主要節點', 'Unlock major node'), `
+      <div class="repair-line"><strong class="grow">${esc(node.name)}</strong><span class="small muted">${esc(rec.name)}</span></div>
+      <div class="section-label">${T('獲得增益', 'Bonuses gained')}</div>
+      ${[...node.effects, ...extra].map((e) => `<div class="node-gain">${esc(e)}</div>`).join('')}
+      ${node.description ? `<div class="tiny node-desc">${esc(node.description)}</div>` : ''}
+      <div class="section-label">${T('花費', 'Cost')}</div>
+      <div class="repair-line"><span class="grow">${minor ? T('次要節點解鎖次數', 'Minor node unlocks') : T('主要節點解鎖次數', 'Major node unlocks')}</span>
+        <span class="repair-cost"><strong class="${left > 0 ? '' : 'red'}">1</strong><span class="tiny muted">${T('持有', 'Owned')} ${left}</span></span></div>
+      <div class="passive-note">${T('不會消耗知識或物品。解鎖後無法復原。', 'Takes no knowledge or items. This cannot be undone.')}</div>`,
+    `<button type="button" class="pill-btn grow" id="node-cancel">${T('取消', 'Cancel')}</button><button type="button" class="pill-btn primary grow" id="node-ok" ${left > 0 ? '' : 'disabled'}>${T('確認解鎖', 'Unlock')}</button>`);
+    on(document.getElementById('node-cancel'), 'click', closeModal);
+    on(document.getElementById('node-ok'), 'click', async () => {
+      closeModal();
+      if (await sendCommand({ action: 'astrology_unlock', recipeId: recId, itemId: nodeId })) return;
+      // What was on screen may be out of date: read the nodes again.
+      if (state.openNodes[recId]) state.openNodes[recId].version = '';
+      fetchTabData('skills');
+    });
   }
 
   function toggleNodes(button) {
@@ -1557,6 +1590,7 @@
     el.querySelectorAll('[data-agility-path]').forEach((b) => on(b, 'click', () => openPathMenu(b)));
     el.querySelectorAll('[data-node-toggle]').forEach((b) => on(b, 'click', () => toggleNodes(b)));
     el.querySelectorAll('[data-node-tab]').forEach((b) => on(b, 'click', () => { state.openNodes[b.dataset.nodeRec].tab = b.dataset.nodeTab; renderSkills(true); }));
+    el.querySelectorAll('[data-node-unlock]').forEach((b) => on(b, 'click', () => openNodeUnlock(b.dataset.nodeRec, b.dataset.nodeUnlock)));
     el.querySelectorAll('[data-astro-activate]').forEach((b) => {
       on(b, 'click', () => { b.disabled = true; sendCommand({ action: 'astrology_activate', itemId: b.dataset.astroActivate }).finally(() => { b.disabled = false; }); });
     });

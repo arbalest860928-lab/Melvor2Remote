@@ -544,10 +544,12 @@ public sealed class ConstellationNodesDto
 
 public sealed class AstrologyNodeDto
 {
+    public string Id { get; set; } = "";
     public string Name { get; set; } = "";
     public string Description { get; set; } = "";
     public List<string> Effects { get; set; } = new();
     public bool IsUnlocked { get; set; }
+    public bool CanUnlock { get; set; } // Its conditions are met and an earned unlock is left to use.
     public List<string> UnlockConditions { get; set; } = new(); // Only those not met yet.
 }
 

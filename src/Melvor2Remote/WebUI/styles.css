@@ -984,6 +984,8 @@ html, body {
 .node-effect { font-size: 13px; font-weight: 600; color: var(--text-muted); }
 .node-item.has-unlocked .node-effect { color: var(--gold); }
 .node-desc { margin-top: 2px; color: var(--text-muted); }
+.node-unlock { display: flex; align-items: center; gap: 12px; margin-top: 8px; font-size: 13px; }
+.node-gain { font-weight: 600; color: var(--gold); }
 .node-count { font-variant-numeric: tabular-nums; }
 .node-note { text-align: right; }
 .picker[data-fish-bait], .picker.skill-gear { min-height: 44px; margin-bottom: 12px; padding: 0 18px; background: var(--surface); }

@@ -821,6 +821,8 @@ public sealed class MockGameBridge : IGameBridge
     }
 
     // Same shape as the game: 4 major nodes, and 16 minor nodes in 4 runs of the same bonus.
+    private readonly HashSet<string> _unlockedNodes = new();
+
     public ConstellationNodesDto GetConstellationNodes(string constellationId)
     {
         if (constellationId == "locked_constellation") return new ConstellationNodesDto();
@@ -829,7 +831,9 @@ public sealed class MockGameBridge : IGameBridge
             for (int i = 0; i < 4; i++)
                 minor.Add(new AstrologyNodeDto
                 {
-                    Name = letter + (i + 1), Effects = new() { effect }, IsUnlocked = i < unlocked,
+                    Id = letter + (i + 1), Name = letter + (i + 1), Effects = new() { effect },
+                    IsUnlocked = i < unlocked || _unlockedNodes.Contains(letter + (i + 1)),
+                    CanUnlock = letter == "B" && i == 1 && _unlockedNodes.Count == 0,
                     UnlockConditions = i < unlocked || (letter == "B" && i == 1) ? new() : new() { $"{skill}等級達到 {new[] { 1, 20, 50, 80 }[i]}" }
                 });
         return new ConstellationNodesDto
@@ -895,9 +899,9 @@ public sealed class MockGameBridge : IGameBridge
                                 Constellation("deedree", "迪德莉", new()
                                 {
                                     Xp = 25, KnowledgePerStudy = 1.2, Knowledge = 1234, PreviousNodeKnowledge = 1000, NextNodeKnowledge = 1500,
-                                    MinorNodes = new() { Unlocked = 5, Total = 16, Available = 1, CanUnlock = true },
+                                    MinorNodes = new() { Unlocked = 5 + _unlockedNodes.Count, Total = 16, Available = 1 - _unlockedNodes.Count, CanUnlock = _unlockedNodes.Count == 0 },
                                     MajorNodes = new() { Unlocked = 1, Total = 4 },
-                                    MinorNodesUntilMajor = 3,
+                                    MinorNodesUntilMajor = 3 - _unlockedNodes.Count,
                                     Skills = new() { Skill("woodcutting", "伐木"), Skill("farming", "農耕") }
                                 }),
                                 Constellation("iridan", "伊里丹", new()
@@ -1282,6 +1286,9 @@ public sealed class MockGameBridge : IGameBridge
                     if (req.ItemId != "meteor") return CommandResult.Fail("這個加成已經不在了");
                     _bonusActivated = true;
                     return CommandResult.Success("已啟用加成");
+                case "astrology_unlock":
+                    if (req.RecipeId != "deedree" || req.ItemId != "B2") return CommandResult.Fail("尚未達成解鎖條件");
+                    return _unlockedNodes.Add("B2") ? CommandResult.Success("已解鎖：B2") : CommandResult.Fail("節點已經解鎖");
                 case "sell_item":
                     if (req.ItemId == null || !_bank.TryGetValue(req.ItemId, out var entry))
                         return CommandResult.Fail("找不到物品");
