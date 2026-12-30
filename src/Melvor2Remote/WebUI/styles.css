@@ -345,11 +345,6 @@ html, body {
 .tiny { font-size: 11px; }
 .bold { font-weight: 700; }
 
-.overview-status {
-  font-size: 14px;
-  color: var(--text-muted);
-  margin: 2px 4px 14px;
-}
 
 .icon-tile {
   width: 48px;
@@ -923,6 +918,7 @@ html, body {
 .need-body { display: flex; flex-wrap: wrap; column-gap: 6px; overflow-wrap: break-word; min-width: 0; }
 .need-body > span:first-child { min-width: 0; }
 .need-right { margin-left: auto; text-align: right; word-break: keep-all; }
+.need-right.enough { color: var(--green); font-weight: 600; }
 .need-right.short { color: var(--red); font-weight: 600; }
 .blocked-note { flex: 0 0 auto; max-width: 72px; text-align: right; }
 
@@ -966,9 +962,30 @@ html, body {
 .recipe-info strong.gold { color: var(--gold); }
 .recipe-info strong.red { color: var(--red); }
 .knowledge .prog-track { margin-top: 4px; }
-.node-grid { display: grid; grid-template-columns: auto auto minmax(0, 1fr); gap: 4px 10px; margin-top: 4px; }
-.node-count { font-variant-numeric: tabular-nums; }
-.node-note { text-align: right; }
+.node-panel { margin-top: 14px; }
+.node-panel .seg-bar { margin-bottom: 0; background: var(--surface-icon); }
+.node-panel.is-open .seg-bar { margin-bottom: 10px; }
+.node-panel .seg-btn { position: relative; min-height: 34px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.node-panel .seg-btn .caret { width: 9px; height: 9px; margin-left: 5px; color: var(--text-muted); }
+.node-panel .seg-btn.is-active .caret { color: inherit; transform: rotate(180deg); }
+/* Sits on the corner, so the button keeps its size with or without it. */
+.node-badge {
+  position: absolute; top: -7px; right: 4px;
+  min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px;
+  background: var(--green); color: #0b1a10; box-shadow: 0 0 0 2px var(--surface);
+  font-size: 11px; font-weight: 700; line-height: 18px; text-align: center;
+}
+@media (max-width: 359px) { .node-panel .seg-btn .caret { display: none; } }
+.node-badge.is-waiting { background: var(--text-muted); }
+.node-extra { margin-bottom: 8px; }
+.node-item { padding: 10px 0; border-top: 1px solid var(--border); }
+.node-item:last-child { padding-bottom: 0; }
+.node-effect { font-size: 13px; font-weight: 600; color: var(--text-muted); }
+.node-item.has-unlocked .node-effect { color: var(--gold); }
+.node-desc { margin-top: 2px; color: var(--text-muted); }
+.node-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; font-size: 13px; color: var(--text-muted); }
+.node-row > :last-child { text-align: right; }
+.node-name { flex: 0 0 auto; font-weight: 600; color: var(--text); }
 .picker[data-fish-bait], .picker.skill-gear { min-height: 44px; margin-bottom: 12px; padding: 0 18px; background: var(--surface); }
 .gear-icons { flex: 1 1 0; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 6px 0; }
 .gear-icon { width: 26px; height: 26px; display: flex; align-items: center; justify-content: center; font-size: 13px; }
@@ -1163,3 +1180,24 @@ html, body {
   accent-color: var(--gold);
   flex: 0 0 auto;
 }
+
+/* ---- More: how much of the mod's own content to show ---- */
+.level-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.level-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+}
+.level-row.is-selected { border-color: var(--gold); background: var(--gold-soft); }
+.level-tag { flex: none; width: 38px; font-weight: 700; color: var(--text-muted); }
+.level-row.is-selected .level-tag { color: var(--gold); }
+.level-row .warn-icon { margin: 0 0 0 6px; }
+.level-note { display: block; margin-top: 2px; }

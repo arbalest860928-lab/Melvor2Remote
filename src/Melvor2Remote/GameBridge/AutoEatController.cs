@@ -115,7 +115,7 @@ public static class AutoEatPlanner
             string msg = oneShot
                 ? (zh ? $"警告：單擊 {enemyMaxHitInclCrit} ≥ 血量上限{critTag}" : $"Warning: hit {enemyMaxHitInclCrit} ≥ max HP{critTag}")
                 : (zh
-                    ? $"≤{triggerHp} 吃 {typical} 個（補到 {projected}{critTag}）"
+                    ? $"≤{triggerHp} 進食 ×{typical}（補到 {projected}{critTag}）"
                     : $"At ≤{triggerHp} HP eat {typical} (→ {projected}{critTag})");
 
             bool overridesVanilla = (double)triggerHp / playerMaxHp < vanillaThresholdRatio - 0.0001 ||
@@ -142,7 +142,7 @@ public static class AutoEatPlanner
         int customProjected = Math.Min(playerMaxHp, (playerHp <= customTriggerHp ? playerHp : customTriggerHp) + (playerHp <= customTriggerHp ? customEatNow : customTypical) * foodHealAmount);
         bool customOneShot = enemyMaxHitInclCrit >= playerMaxHp;
         string customMsg = zh
-            ? $"≤{customTriggerHp}（{customPercent}%）吃 {customTypical} 個（補到 {customProjected}）"
+            ? $"≤{customTriggerHp}（{customPercent}%）進食 ×{customTypical}（補到 {customProjected}）"
             : $"At ≤{customTriggerHp} ({customPercent}%) eat {customTypical} (→ {customProjected})";
 
         return new AutoEatPlan(

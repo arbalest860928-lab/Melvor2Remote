@@ -73,6 +73,7 @@ public sealed class CommandRequest
     public string? EatMode { get; set; }
     public int CustomPercent { get; set; } = 25;
     public int WindowMinutes { get; set; } = 60;
+    public int Level { get; set; } = -1; // For "extra_level".
     public string? WebhookUrl { get; set; }
     public bool ClearWebhook { get; set; }
     public bool NotifyCombat { get; set; } = true;
@@ -108,6 +109,9 @@ public sealed class RemoteSnapshot
     public FarmingSummaryDto FarmingSummary { get; set; } = new();
     public RanchingSummaryDto RanchingSummary { get; set; } = new();
     public GainsSnapshotDto Gains { get; set; } = new();
+    /// <summary>The game's own tracker of what the active action brings in. Only sent when the mod's gains are off.</summary>
+    public TrackerDto? Tracker { get; set; }
+    public int ExtraContentLevel { get; set; }
     public DiscordSettingsDto Discord { get; set; } = new();
 }
 
@@ -534,6 +538,25 @@ public sealed class NodeProgressDto
     public bool CanUnlock { get; set; } // False when every remaining node still has other requirements.
 }
 
+/// <summary>The bonuses of one unlocked constellation. Read only when the player opens them.</summary>
+public sealed class ConstellationNodesDto
+{
+    public List<string> PerMinorNodeEffects { get; set; } = new(); // Gained once more with every minor node.
+    public List<AstrologyNodeDto> MajorNodes { get; set; } = new();
+    public List<AstrologyNodeDto> MinorNodes { get; set; } = new();
+}
+
+public sealed class AstrologyNodeDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Description { get; set; } = "";
+    public List<string> Effects { get; set; } = new();
+    public bool IsUnlocked { get; set; }
+    public bool CanUnlock { get; set; } // Its conditions are met and an earned unlock is left to use.
+    public List<string> UnlockConditions { get; set; } = new(); // Only those not met yet.
+}
+
 public sealed class FishingBaitDto
 {
     public string? SelectedItemId { get; set; }
@@ -635,7 +658,7 @@ public sealed class RanchingSummaryDto : PassiveSkillSummaryDto
 {
     public int EnclosureCount { get; set; }
     public int AnimalCount { get; set; }
-    public double Happiness { get; set; } // 0..1, average of all animals. Scales what they produce.
+    public double Happiness { get; set; } // 0..1, of the least happy enclosure.
     public double NextProductSeconds { get; set; }
     public double? FeedSeconds { get; set; } // Null when no animal needs feed.
     public bool IsFeedShort { get; set; } // The next meal cannot be served in full.
@@ -815,7 +838,8 @@ public sealed class QuestEntryDto
     public string Name { get; set; } = "";
     public string Description { get; set; } = "";
     public string State { get; set; } = ""; // claimable | in_progress | available | locked | completed
-    public double ProgressPercent { get; set; }
+    public int StepsDone { get; set; }
+    public int StepCount { get; set; }
     public List<string> UnlockConditions { get; set; } = new();
     public List<QuestTaskDto> ActiveTasks { get; set; } = new();
     public List<string> RewardTexts { get; set; } = new();
@@ -866,6 +890,20 @@ public sealed class GainsSnapshotDto
     public double EffectiveMinutes { get; set; }
     public long SessionStartedAtMs { get; set; }
     public List<GainsItemDto> Items { get; set; } = new();
+}
+
+public sealed class TrackerDto
+{
+    public int PeriodMinutes { get; set; }
+    public List<TrackerRateDto> Rates { get; set; } = new();
+}
+
+public sealed class TrackerRateDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public double PerHour { get; set; } // Negative when more is used than gained.
 }
 
 public sealed class GainsItemDto

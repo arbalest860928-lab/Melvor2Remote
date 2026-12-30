@@ -83,6 +83,10 @@ public sealed class MockGameBridge : IGameBridge
     private readonly byte[] _placeholderSvg = System.Text.Encoding.UTF8.GetBytes(
         """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="6" fill="#2a2d36"/><circle cx="16" cy="16" r="9" fill="#e5b84b"/></svg>""");
 
+    /// <summary>The mod's settings, for the parts of the bridge that read or change them.</summary>
+    public RemoteConfig? Config { get; set; }
+    private bool ShowsGameOnly => Config?.Snapshot().ExtraContentLevel == ExtraContent.GameOnly;
+
     public RemoteSnapshot GetSnapshot(int gainsWindowMinutes)
     {
         lock (_lock)
@@ -117,18 +121,18 @@ public sealed class MockGameBridge : IGameBridge
                     {
                         Id = "crops_ready",
                         Severity = "info",
-                        Title = "農作可收成",
-                        Detail = "1 塊農地已成熟",
+                        Title = "可收穫的田地 ×1",
+                        Detail = "點擊全部收穫",
                         ActionTab = "skills",
                         ActionCommand = "farm_harvest_all"
                     },
                     new AlertDto
                     {
-                        Id = "low_ore",
+                        Id = "low_food",
                         Severity = "warn",
-                        Title = "鐵礦存量偏低",
-                        Detail = "剩餘 12 個鐵礦",
-                        ActionTab = "hub"
+                        Title = "食物數量偏低",
+                        Detail = "烤蝦 ×8",
+                        ActionTab = "combat"
                     }
                 },
                 ActiveActivities = new()
@@ -211,6 +215,16 @@ public sealed class MockGameBridge : IGameBridge
                     AnimalsWantingPets = 3,
                     Issues = new() { new EnclosureIssueDto { Name = "雞舍", Kind = "critical", Value = 0.42 } },
                     CriticalRepair = CriticalPlan()
+                },
+                Tracker = !ShowsGameOnly ? null : new TrackerDto
+                {
+                    PeriodMinutes = 10,
+                    Rates = new()
+                    {
+                        new TrackerRateDto { Id = "gp", Name = "金幣", IconUrl = "/api/icon/gp", PerHour = 12840 },
+                        new TrackerRateDto { Id = "loot_wolf_fang", Name = "霜狼牙", IconUrl = "/api/icon/loot_wolf_fang", PerHour = 32.4 },
+                        new TrackerRateDto { Id = "shrimp_cooked", Name = "烤蝦", IconUrl = "/api/icon/shrimp_cooked", PerHour = -18 }
+                    }
                 },
                 Gains = new GainsSnapshotDto
                 {
@@ -759,7 +773,7 @@ public sealed class MockGameBridge : IGameBridge
                 IconUrl = "/api/icon/rec_" + id,
                 IsActive = active,
                 CanStart = selected != null && cost.All(c => !c.Insufficient),
-                BlockedReason = selected == null ? "先選路線" : null,
+                BlockedReason = selected == null ? "先選路徑" : null,
                 ItemInfo = new RecipeCountInfoDto { CraftableTimes = cost.Count == 0 ? null : (int)cost.Min(c => c.Available / c.Required), Ingredients = cost },
                 Agility = new AgilityCourseDto
                 {
@@ -768,9 +782,9 @@ public sealed class MockGameBridge : IGameBridge
                     PlayerHp = 85,
                     Paths = new()
                     {
-                        new() { Id = "steady", Name = "安穩路線", SuccessChance = 0.774, Seconds = 24.6, Xp = 132, MaxDamage = 30 },
-                        new() { Id = "daring", Name = "驚險路線", SuccessChance = 0.38, Seconds = 17.25, Xp = 208, MaxDamage = 95 },
-                        new() { Id = "easy", Name = "暖身路線", SuccessChance = 1, Seconds = 31, Xp = 74.5, MaxDamage = 12 }
+                        new() { Id = "steady", Name = "安穩路徑", SuccessChance = 0.774, Seconds = 24.6, Xp = 132, MaxDamage = 30 },
+                        new() { Id = "daring", Name = "驚險路徑", SuccessChance = 0.38, Seconds = 17.25, Xp = 208, MaxDamage = 95 },
+                        new() { Id = "easy", Name = "暖身路徑", SuccessChance = 1, Seconds = 31, Xp = 74.5, MaxDamage = 12 }
                     },
                     Techniques = selected == null ? new() : new()
                     {
@@ -820,6 +834,36 @@ public sealed class MockGameBridge : IGameBridge
         };
     }
 
+    // Same shape as the game: 4 major nodes, and 16 minor nodes in 4 runs of the same bonus.
+    private readonly HashSet<string> _unlockedNodes = new();
+
+    public ConstellationNodesDto GetConstellationNodes(string constellationId)
+    {
+        if (constellationId == "locked_constellation") return new ConstellationNodesDto();
+        var minor = new List<AstrologyNodeDto>();
+        foreach (var (letter, effect, skill, unlocked) in new[] { ("A", "伐木技能經驗 +2%", "伐木", 2), ("B", "農耕技能經驗 +2%", "農耕", 1), ("C", "伐木間隔 -1%", "伐木", 1), ("D", "農耕收成數量 +3%", "農耕", 1) })
+            for (int i = 0; i < 4; i++)
+                minor.Add(new AstrologyNodeDto
+                {
+                    Id = letter + (i + 1), Name = letter + (i + 1), Effects = new() { effect },
+                    IsUnlocked = i < unlocked || _unlockedNodes.Contains(letter + (i + 1)),
+                    CanUnlock = letter == "B" && i == 1 && _unlockedNodes.Count == 0,
+                    UnlockConditions = i < unlocked || (letter == "B" && i == 1) ? new() : new() { $"{skill}等級達到 {new[] { 1, 20, 50, 80 }[i]}" }
+                });
+        return new ConstellationNodesDto
+        {
+            PerMinorNodeEffects = new() { "知識獲得量 +2%" },
+            MinorNodes = minor,
+            MajorNodes = new()
+            {
+                new AstrologyNodeDto { Name = "主要加成1", Effects = new() { "砍伐樹木時觸發繁茂的機率 +8%" }, Description = "繁茂使命中與完整砍伐的數量 +1，每次完整砍伐消耗一層。", IsUnlocked = true },
+                new AstrologyNodeDto { Name = "主要加成2", Effects = new() { "擊中弱點的機率 +4%" }, Description = "擊中弱點會造成（0.1 × 樹木生命上限 + 3）點傷害" },
+                new AstrologyNodeDto { Name = "主要加成3", Effects = new() { "花朵生長期間的加成 +50%" } },
+                new AstrologyNodeDto { Name = "主要加成4", Effects = new() { "農耕間隔 -8%", "岩石破碎機率 +0.4% (每級力量)" } }
+            }
+        };
+    }
+
     private SkillListEntryDto BuildAstrology()
     {
         static ItemAmountDto Skill(string id, string name) => new() { Name = name, IconUrl = "/api/icon/entity_" + id };
@@ -838,7 +882,7 @@ public sealed class MockGameBridge : IGameBridge
         return new SkillListEntryDto
         {
             Id = "astrology",
-            Name = "占星",
+            Name = "占星術",
             Level = 19,
             LevelCap = 99,
             Progress = 0.7,
@@ -869,9 +913,9 @@ public sealed class MockGameBridge : IGameBridge
                                 Constellation("deedree", "迪德莉", new()
                                 {
                                     Xp = 25, KnowledgePerStudy = 1.2, Knowledge = 1234, PreviousNodeKnowledge = 1000, NextNodeKnowledge = 1500,
-                                    MinorNodes = new() { Unlocked = 5, Total = 12, Available = 1, CanUnlock = true },
-                                    MajorNodes = new() { Unlocked = 1, Total = 3 },
-                                    MinorNodesUntilMajor = 3,
+                                    MinorNodes = new() { Unlocked = 5 + _unlockedNodes.Count, Total = 16, Available = 1 - _unlockedNodes.Count, CanUnlock = _unlockedNodes.Count == 0 },
+                                    MajorNodes = new() { Unlocked = 1, Total = 4 },
+                                    MinorNodesUntilMajor = 3 - _unlockedNodes.Count,
                                     Skills = new() { Skill("woodcutting", "伐木"), Skill("farming", "農耕") }
                                 }),
                                 Constellation("iridan", "伊里丹", new()
@@ -882,7 +926,7 @@ public sealed class MockGameBridge : IGameBridge
                                     MinorNodesUntilMajor = 1,
                                     Skills = new() { Skill("mining", "採礦") }
                                 }),
-                                new SkillRecipeDto { Id = "locked_constellation", CategoryId = "sky", Name = "阿美莉亞", IsLocked = true, UnlockConditions = new() { "占星等級達到 30" } }
+                                new SkillRecipeDto { Id = "locked_constellation", CategoryId = "sky", Name = "阿美莉亞", IsLocked = true, UnlockConditions = new() { "占星術等級達到 30" } }
                             }
                         }
                     }
@@ -910,7 +954,13 @@ public sealed class MockGameBridge : IGameBridge
                 }).ToList();
 
             var index = RecipeClassifier.IndexFromMetadata(_classInputs, isChinese: true);
-            var tabs = RecipeClassifier.BuildDynamicTabs(items, index, new Dictionary<string, string?>(), isChinese: true);
+            var tabs = !ShowsGameOnly
+                ? RecipeClassifier.BuildDynamicTabs(items, index, new Dictionary<string, string?>(), isChinese: true)
+                : new List<BankTabGroupDto>
+                {
+                    new() { Id = "game_0", IconUrl = "/api/icon/ore_iron", Subgroups = { new BankSubgroupDto { Items = items.Take(4).ToList() } } },
+                    new() { Id = "game_1", Name = "戰利品", IconUrl = "/api/icon/loot_wolf_fang", Subgroups = { new BankSubgroupDto { Items = items.Skip(4).ToList() } } }
+                };
 
             return new BankSnapshotDto
             {
@@ -979,7 +1029,7 @@ public sealed class MockGameBridge : IGameBridge
             {
                 Claimable = new()
                 {
-                    new QuestEntryDto { Id = "q_claim", Name = "採礦入門", Description = "挖掘 50 塊銅礦", State = _questStates["q_claim"], ProgressPercent = 100, RewardTexts = new() { "500 GP" } }
+                    new QuestEntryDto { Id = "q_claim", Name = "採礦入門", Description = "挖掘 50 塊銅礦", State = _questStates["q_claim"], StepsDone = 3, StepCount = 3, RewardTexts = new() { "500 GP" } }
                 },
                 InProgress = new()
                 {
@@ -989,7 +1039,7 @@ public sealed class MockGameBridge : IGameBridge
                         Name = "鍛造補給",
                         Description = "交付鐵錠給鐵匠",
                         State = _questStates["q_prog"],
-                        ProgressPercent = 60,
+                        StepsDone = 2, StepCount = 3,
                         ActiveTasks = new()
                         {
                             new QuestTaskDto
@@ -1005,7 +1055,7 @@ public sealed class MockGameBridge : IGameBridge
                 },
                 Available = new()
                 {
-                    new QuestEntryDto { Id = "q_avail", Name = "探索霜林", Description = "前往霜雪森林", State = _questStates["q_avail"], ProgressPercent = 0 }
+                    new QuestEntryDto { Id = "q_avail", Name = "探索霜林", Description = "前往霜雪森林", State = _questStates["q_avail"], StepsDone = 0, StepCount = 2 }
                 },
                 Locked = new()
                 {
@@ -1013,7 +1063,7 @@ public sealed class MockGameBridge : IGameBridge
                 },
                 Completed = new()
                 {
-                    new QuestEntryDto { Id = "q_done", Name = "初入梅爾沃", Description = "完成教學", State = _questStates["q_done"], ProgressPercent = 100 }
+                    new QuestEntryDto { Id = "q_done", Name = "初入梅爾沃", Description = "完成教學", State = _questStates["q_done"], StepsDone = 3, StepCount = 3 }
                 }
             };
         }
@@ -1191,7 +1241,17 @@ public sealed class MockGameBridge : IGameBridge
                 case "set_auto_eat":
                     _eatMode = (req.EatMode ?? "default").ToLowerInvariant();
                     _customEatPct = Math.Clamp(req.CustomPercent, 5, 95);
+                    Config?.Update(c =>
+                    {
+                        c.AutoEatMode = _eatMode;
+                        c.PausedAutoEatMode = "";
+                        if (req.CustomPercent is >= 5 and <= 95) c.CustomAutoEatPercent = req.CustomPercent;
+                    });
                     return CommandResult.Success($"自動進食已切換為 {_eatMode}");
+                case "extra_level":
+                    var changed = ExtraContent.SetLevel(Config!, req.Level, req.Flag, true);
+                    _eatMode = Config!.Snapshot().AutoEatMode;
+                    return changed;
                 case "eat_once":
                     if (req.SkillId == "agility" && _agilityFood == null) return CommandResult.Fail("還沒選擇食物。");
                     _playerHp = Math.Min(PlayerMaxHp, _playerHp + 60);
@@ -1214,7 +1274,7 @@ public sealed class MockGameBridge : IGameBridge
                         _autoSlayer = !_autoSlayer;
                         return CommandResult.Success(_autoSlayer ? "已開啟自動屠殺" : "已關閉自動屠殺");
                     }
-                    return CommandResult.Success($"已完成獵殺操作：{req.BuffType}");
+                    return CommandResult.Success($"已完成殺戮者操作：{req.BuffType}");
                 case "toggle_auto_slayer":
                     _autoSlayer = !_autoSlayer;
                     return CommandResult.Success(_autoSlayer ? "已開啟自動屠殺" : "已關閉自動屠殺");
@@ -1224,7 +1284,7 @@ public sealed class MockGameBridge : IGameBridge
                     if (req.SkillId == "agility")
                     {
                         _runningPath = _agilityPath.GetValueOrDefault(req.RecipeId ?? "");
-                        if (_runningPath == null) return CommandResult.Fail("請先選擇路線。");
+                        if (_runningPath == null) return CommandResult.Fail("請先選擇路徑。");
                     }
                     _activeSkill = req.SkillId ?? "smithing";
                     _activeRecipe = req.RecipeId ?? _activeRecipe;
@@ -1251,11 +1311,14 @@ public sealed class MockGameBridge : IGameBridge
                     return CommandResult.Success("已卸下");
                 case "agility_path":
                     _agilityPath[req.RecipeId ?? ""] = req.ItemId;
-                    return CommandResult.Success("已選擇路線");
+                    return CommandResult.Success("已選擇路徑");
                 case "astrology_activate":
                     if (req.ItemId != "meteor") return CommandResult.Fail("這個加成已經不在了");
                     _bonusActivated = true;
                     return CommandResult.Success("已啟用加成");
+                case "astrology_unlock":
+                    if (req.RecipeId != "deedree" || req.ItemId != "B2") return CommandResult.Fail("尚未達成解鎖條件");
+                    return _unlockedNodes.Add("B2") ? CommandResult.Success("已解鎖：B2") : CommandResult.Fail("節點已經解鎖");
                 case "sell_item":
                     if (req.ItemId == null || !_bank.TryGetValue(req.ItemId, out var entry))
                         return CommandResult.Fail("找不到物品");
@@ -1276,26 +1339,26 @@ public sealed class MockGameBridge : IGameBridge
                     if (_gold < cost) return CommandResult.Fail("金幣不足");
                     _gold -= cost;
                     _shopBought["bank_slot"] = _shopBought.GetValueOrDefault("bank_slot") + qty;
-                    return CommandResult.Success($"已購買 {qty} 個倉庫欄位");
+                    return CommandResult.Success($"已購買 倉庫欄位 ×{qty}");
                 case "farm_harvest":
                 case "harvest_plot":
                     if (!string.IsNullOrEmpty(req.PlotId)) _farmStates[req.PlotId] = "empty";
-                    return CommandResult.Success("已收成農作");
+                    return CommandResult.Success("已收穫");
                 case "ranch_repair_critical":
                     RepairRequests.Add(req.PlanId);
-                    return req.PlanId == CriticalPlan()!.PlanId ? CommandResult.Success("已修理 1 座圍欄") : CommandResult.Fail("請重新確認");
+                    return req.PlanId == CriticalPlan()!.PlanId ? CommandResult.Success("已修理圍欄 ×1") : CommandResult.Fail("請重新確認");
                 case "ranch_pet_all":
-                    return CommandResult.Success("已撫摸 3 隻動物");
+                    return CommandResult.Success("已撫摸動物 ×3");
                 case "farm_harvest_all":
                     foreach (var k in _farmStates.Keys.Where(k => _farmStates[k] == "ready").ToList())
                         _farmStates[k] = "empty";
-                    return CommandResult.Success("已全部收成");
+                    return CommandResult.Success("已全部收穫");
                 case "farm_plant":
                     if (!string.IsNullOrEmpty(req.PlotId)) _farmStates[req.PlotId] = "growing";
                     return CommandResult.Success("已播種");
                 case "farm_buy":
                     if (!string.IsNullOrEmpty(req.PlotId)) _farmStates[req.PlotId] = "empty";
-                    return CommandResult.Success("已購買農地");
+                    return CommandResult.Success("已購買田地");
                 case "gains_window":
                     _gainsWindow = Math.Clamp(req.WindowMinutes, 1, 1440);
                     return CommandResult.Success("已更新統計區間");

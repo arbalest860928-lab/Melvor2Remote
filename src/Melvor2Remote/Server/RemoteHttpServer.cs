@@ -335,6 +335,13 @@ public sealed class RemoteHttpServer : IDisposable
             return;
         }
 
+        if (req.Method == "GET" && path == "/api/astrology/nodes")
+        {
+            string constellationId = req.Query.TryGetValue("id", out var cid) ? cid : "";
+            await WriteJsonAsync(stream, 200, _bridge.GetConstellationNodes(constellationId), ct).ConfigureAwait(false);
+            return;
+        }
+
         if (req.Method == "GET" && path == "/api/gear/skill")
         {
             string skillId = req.Query.TryGetValue("id", out var kid) ? kid : "";
@@ -389,6 +396,12 @@ public sealed class RemoteHttpServer : IDisposable
                     await WriteJsonAsync(stream, 400, CommandResult.Fail("Command expired."), ct).ConfigureAwait(false);
                     return;
                 }
+            }
+
+            if (ExtraContent.IsFeatureCommand(cmd) && _config.Snapshot().ExtraContentLevel is not ExtraContent.Features)
+            {
+                await WriteJsonAsync(stream, 400, CommandResult.Fail("請先在「更多」將模組額外內容設為 Lv.2 (Set Extra mod content to Lv.2 under More first)"), ct).ConfigureAwait(false);
+                return;
             }
 
             if (cmd.Action == "save_discord_settings")
@@ -467,6 +480,7 @@ public sealed class RemoteHttpServer : IDisposable
         var snap = _bridge.GetSnapshot(win);
         snap.AllowControls = cfgSnap.AllowControls;
         snap.Discord = DiscordAlertNotifier.BuildSettingsDto(cfgSnap);
+        ExtraContent.Apply(snap, cfgSnap.ExtraContentLevel ?? ExtraContent.DefaultLevel);
         return snap;
     }
 
