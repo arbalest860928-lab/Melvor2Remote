@@ -582,6 +582,7 @@ html, body {
 .pill-btn.sm { min-height: 36px; padding: 6px 12px; font-size: 13px; }
 .qty-quick-grid .pill-btn.sm { padding: 6px 9px; }
 .pill-btn.full { width: 100%; padding: 11px 16px; }
+.pill-btn.grow { min-height: 40px; }
 .pill-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 
 /* ---- Horizontal scrolling sub-tabs (preserve scrollLeft!) ---- */
