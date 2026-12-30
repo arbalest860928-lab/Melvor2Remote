@@ -967,6 +967,23 @@ html, body {
 .recipe-info strong.red { color: var(--red); }
 .knowledge .prog-track { margin-top: 4px; }
 .node-grid { display: grid; grid-template-columns: auto auto minmax(0, 1fr); gap: 4px 10px; margin-top: 4px; }
+.node-toggle {
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  width: 100%; min-height: 40px; margin-top: 12px;
+  border: 1px solid var(--border-strong); border-radius: var(--pill);
+  background: transparent; color: var(--text); font-family: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.node-toggle .caret { width: 9px; height: 9px; color: var(--text-muted); }
+.node-toggle.is-open .caret { transform: rotate(180deg); }
+.node-panel { margin-top: 14px; }
+.node-panel .seg-bar { background: var(--surface-icon); }
+.node-extra { margin-bottom: 8px; }
+.node-item { padding: 9px 0; border-top: 1px solid var(--border); }
+.node-head { display: flex; justify-content: space-between; gap: 8px; }
+.node-status { flex: 0 0 auto; font-variant-numeric: tabular-nums; }
+.node-effect { font-size: 13px; font-weight: 600; color: var(--text-muted); }
+.node-item.has-unlocked .node-effect { color: var(--gold); }
+.node-desc { margin-top: 2px; color: var(--text-muted); }
 .node-count { font-variant-numeric: tabular-nums; }
 .node-note { text-align: right; }
 .picker[data-fish-bait], .picker.skill-gear { min-height: 44px; margin-bottom: 12px; padding: 0 18px; background: var(--surface); }

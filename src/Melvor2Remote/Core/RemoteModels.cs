@@ -534,6 +534,23 @@ public sealed class NodeProgressDto
     public bool CanUnlock { get; set; } // False when every remaining node still has other requirements.
 }
 
+/// <summary>The bonuses of one unlocked constellation. Read only when the player opens them.</summary>
+public sealed class ConstellationNodesDto
+{
+    public List<string> PerMinorNodeEffects { get; set; } = new(); // Gained once more with every minor node.
+    public List<AstrologyNodeDto> MajorNodes { get; set; } = new();
+    public List<AstrologyNodeDto> MinorNodes { get; set; } = new();
+}
+
+public sealed class AstrologyNodeDto
+{
+    public string Name { get; set; } = "";
+    public string Description { get; set; } = "";
+    public List<string> Effects { get; set; } = new();
+    public bool IsUnlocked { get; set; }
+    public List<string> UnlockConditions { get; set; } = new(); // Only those not met yet.
+}
+
 public sealed class FishingBaitDto
 {
     public string? SelectedItemId { get; set; }

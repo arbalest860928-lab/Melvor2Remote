@@ -335,6 +335,13 @@ public sealed class RemoteHttpServer : IDisposable
             return;
         }
 
+        if (req.Method == "GET" && path == "/api/astrology/nodes")
+        {
+            string constellationId = req.Query.TryGetValue("id", out var cid) ? cid : "";
+            await WriteJsonAsync(stream, 200, _bridge.GetConstellationNodes(constellationId), ct).ConfigureAwait(false);
+            return;
+        }
+
         if (req.Method == "GET" && path == "/api/gear/skill")
         {
             string skillId = req.Query.TryGetValue("id", out var kid) ? kid : "";

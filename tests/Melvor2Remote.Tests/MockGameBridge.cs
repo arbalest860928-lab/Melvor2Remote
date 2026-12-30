@@ -820,6 +820,32 @@ public sealed class MockGameBridge : IGameBridge
         };
     }
 
+    // Same shape as the game: 4 major nodes, and 16 minor nodes in 4 runs of the same bonus.
+    public ConstellationNodesDto GetConstellationNodes(string constellationId)
+    {
+        if (constellationId == "locked_constellation") return new ConstellationNodesDto();
+        var minor = new List<AstrologyNodeDto>();
+        foreach (var (letter, effect, skill, unlocked) in new[] { ("A", "伐木技能經驗 +2%", "伐木", 2), ("B", "農耕技能經驗 +2%", "農耕", 1), ("C", "伐木間隔 -1%", "伐木", 1), ("D", "農耕收成數量 +3%", "農耕", 1) })
+            for (int i = 0; i < 4; i++)
+                minor.Add(new AstrologyNodeDto
+                {
+                    Name = letter + (i + 1), Effects = new() { effect }, IsUnlocked = i < unlocked,
+                    UnlockConditions = i < unlocked || (letter == "B" && i == 1) ? new() : new() { $"{skill}等級達到 {new[] { 1, 20, 50, 80 }[i]}" }
+                });
+        return new ConstellationNodesDto
+        {
+            PerMinorNodeEffects = new() { "知識獲得量 +2%" },
+            MinorNodes = minor,
+            MajorNodes = new()
+            {
+                new AstrologyNodeDto { Name = "主要加成1", Effects = new() { "砍伐樹木時觸發繁茂的機率 +8%" }, Description = "繁茂使命中與完整砍伐的數量 +1，每次完整砍伐消耗一層。", IsUnlocked = true },
+                new AstrologyNodeDto { Name = "主要加成2", Effects = new() { "擊中弱點的機率 +4%" }, Description = "擊中弱點會造成（0.1 × 樹木生命上限 + 3）點傷害" },
+                new AstrologyNodeDto { Name = "主要加成3", Effects = new() { "花朵生長期間的加成 +50%" } },
+                new AstrologyNodeDto { Name = "主要加成4", Effects = new() { "農耕間隔 -8%", "岩石破碎機率 +0.4% (每級力量)" } }
+            }
+        };
+    }
+
     private SkillListEntryDto BuildAstrology()
     {
         static ItemAmountDto Skill(string id, string name) => new() { Name = name, IconUrl = "/api/icon/entity_" + id };
@@ -838,7 +864,7 @@ public sealed class MockGameBridge : IGameBridge
         return new SkillListEntryDto
         {
             Id = "astrology",
-            Name = "占星",
+            Name = "占星術",
             Level = 19,
             LevelCap = 99,
             Progress = 0.7,
@@ -869,8 +895,8 @@ public sealed class MockGameBridge : IGameBridge
                                 Constellation("deedree", "迪德莉", new()
                                 {
                                     Xp = 25, KnowledgePerStudy = 1.2, Knowledge = 1234, PreviousNodeKnowledge = 1000, NextNodeKnowledge = 1500,
-                                    MinorNodes = new() { Unlocked = 5, Total = 12, Available = 1, CanUnlock = true },
-                                    MajorNodes = new() { Unlocked = 1, Total = 3 },
+                                    MinorNodes = new() { Unlocked = 5, Total = 16, Available = 1, CanUnlock = true },
+                                    MajorNodes = new() { Unlocked = 1, Total = 4 },
                                     MinorNodesUntilMajor = 3,
                                     Skills = new() { Skill("woodcutting", "伐木"), Skill("farming", "農耕") }
                                 }),
@@ -882,7 +908,7 @@ public sealed class MockGameBridge : IGameBridge
                                     MinorNodesUntilMajor = 1,
                                     Skills = new() { Skill("mining", "採礦") }
                                 }),
-                                new SkillRecipeDto { Id = "locked_constellation", CategoryId = "sky", Name = "阿美莉亞", IsLocked = true, UnlockConditions = new() { "占星等級達到 30" } }
+                                new SkillRecipeDto { Id = "locked_constellation", CategoryId = "sky", Name = "阿美莉亞", IsLocked = true, UnlockConditions = new() { "占星術等級達到 30" } }
                             }
                         }
                     }

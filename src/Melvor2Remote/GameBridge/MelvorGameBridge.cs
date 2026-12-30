@@ -51,6 +51,7 @@ using GamesByMalcs.Melvor2.Entities.Woodcutting;
 using GamesByMalcs.Melvor2.GameMenus.Pages;
 using GamesByMalcs.Melvor2.ItemCapabilities;
 using GamesByMalcs.Melvor2.Modifiers;
+using GamesByMalcs.Melvor2.ScalingFactors;
 using GamesByMalcs.Melvor2.Settings;
 using Godot;
 using Melvor2Remote.Core;
@@ -913,6 +914,34 @@ public sealed class MelvorGameBridge : IGameBridge
             return dto;
         }, label: "GetGearSlotDetail");
     }
+
+    public ConstellationNodesDto GetConstellationNodes(string constellationId)
+    {
+        return _dispatcher.Invoke(() =>
+        {
+            var dto = new ConstellationNodesDto();
+            var entity = _skillEntities.OfType<AstrologyEntity>().FirstOrDefault();
+            if (entity == null || _isComputingOffline() || !IsSkillUnlocked(entity)) return dto;
+            var active = entity.Action.ActiveConstellations.Values.FirstOrDefault(c => c.Constellation.Id == constellationId);
+            // The game lists every node of an open constellation in full, and nothing of a locked one.
+            if (active == null || !AstrologyActionComponent.AreConstellationRequirementsMet(active)) return dto;
+
+            var data = active.Constellation;
+            dto.PerMinorNodeEffects = ExtractModifierValues(data.PerMinorNodeBonuses);
+            dto.MajorNodes = data.MajorNodes.Select(n => BuildAstrologyNode(n, active.IsMajorNodeUnlocked(n))).ToList();
+            dto.MinorNodes = data.MinorNodes.Select(n => BuildAstrologyNode(n, active.IsMinorNodeUnlocked(n))).ToList();
+            return dto;
+        }, label: "GetConstellationNodes");
+    }
+
+    private static AstrologyNodeDto BuildAstrologyNode(AstrologyNode node, bool unlocked) => new()
+    {
+        Name = node.DisplayName?.Text ?? node.LocalId,
+        Description = StripBbCode(node.Description?.Text ?? ""),
+        Effects = ExtractModifierValues(node.Bonuses),
+        IsUnlocked = unlocked,
+        UnlockConditions = unlocked ? new() : ExtractConditions(node.UnlockRequirements)
+    };
 
     public SkillGearDetailDto GetSkillGear(string skillId)
     {
@@ -3115,17 +3144,38 @@ public sealed class MelvorGameBridge : IGameBridge
         return list;
     }
 
+    /// <summary>
+    /// The game writes when a bonus applies, and what it grows with, on lines of their own. Without them a small
+    /// bonus per level reads as the whole bonus, and a conditional one as permanent.
+    /// </summary>
+    private static string DescribeModifier(string text, Condition? condition, ScalingFactor? scaling)
+    {
+        var notes = new List<string>();
+        if (condition != null) notes.Add(condition.GetDescription(false, false));
+        if (scaling != null) notes.Add(scaling.PerDescription);
+        return StripBbCode(notes.Count == 0 ? text : $"{text} ({string.Join(" · ", notes)})");
+    }
+
     private static List<string> ExtractModifierValues(ModifierValues? mv)
     {
         var list = new List<string>();
         if (mv == null) return list;
         foreach (var cm in mv.Component)
         {
-            try { list.Add(StripBbCode(cm.GetDescription(1.0))); } catch { }
+            try { list.Add(DescribeModifier(cm.GetDescription(1.0), cm.Condition, cm.Scaling)); } catch { }
         }
         foreach (var gm in mv.Global)
         {
-            try { list.Add(StripBbCode(gm.GetDescription(1.0))); } catch { }
+            try { list.Add(DescribeModifier(gm.GetDescription(1.0), gm.Condition, gm.Scaling)); } catch { }
+        }
+        foreach (var ce in mv.CombatEffect)
+        {
+            try
+            {
+                string effect = ce.Modifier.Effect.GetDescription(ce.Modifier.AppliesTo, ce.Chance).Replace("[effectIcon/]", "");
+                list.Add(DescribeModifier($"{ce.Modifier.Trigger.Description} {effect}", ce.Condition, ce.Scaling));
+            }
+            catch { }
         }
         return list.Where(s => !string.IsNullOrWhiteSpace(s)).ToList();
     }
