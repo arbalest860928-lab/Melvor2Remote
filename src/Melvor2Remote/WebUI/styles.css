@@ -924,7 +924,7 @@ html, body {
 
 .need-body.special strong { color: var(--gold); }
 
-/* ---- Picker: shows the choice and opens a dropdown menu (fishing bait and priority fish) ---- */
+/* ---- Picker: shows the choice and opens a dropdown menu (fishing bait, priority fish and traps) ---- */
 .picker {
   width: 100%;
   min-height: 40px;

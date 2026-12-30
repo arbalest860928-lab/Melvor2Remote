@@ -432,6 +432,8 @@ public sealed class SkillListEntryDto
     public List<SkillCategoryDto> Categories { get; set; } = new();
     /// <summary>Fishing only: one bait is used at every spot.</summary>
     public FishingBaitDto? Bait { get; set; }
+    /// <summary>Hunting only: the traps of the unlocked animals. Each animal names the ones that work on it.</summary>
+    public List<SupplyOptionDto> Traps { get; set; } = new();
     /// <summary>Astrology only: the bonus found while studying. Null while there is none.</summary>
     public AstrologyBonusDto? AstrologyBonus { get; set; }
     /// <summary>Skills that can hurt the player. Health is shared with combat, the chosen food is not. Null for the others.</summary>
@@ -571,15 +573,33 @@ public sealed class AstrologyNodeDto
 public sealed class FishingBaitDto
 {
     public string? SelectedItemId { get; set; }
-    public List<FishingBaitOptionDto> Options { get; set; } = new();
+    public List<SupplyOptionDto> Options { get; set; } = new();
 }
 
-public sealed class FishingBaitOptionDto
+/// <summary>An item a skill uses up while it runs, such as bait or a trap.</summary>
+public sealed class SupplyOptionDto
 {
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
     public string? IconUrl { get; set; }
     public int Quantity { get; set; }
+    public List<string> Effects { get; set; } = new();
+}
+
+/// <summary>The trap chosen for one unlocked animal. Every animal keeps its own choice.</summary>
+public sealed class HuntingTrapDto
+{
+    public string? SelectedItemId { get; set; }
+    public List<string> OptionIds { get; set; } = new();
+    /// <summary>Null for animals the game cannot hunt without a trap.</summary>
+    public TraplessHuntingDto? Trapless { get; set; }
+}
+
+public sealed class TraplessHuntingDto
+{
+    public bool IsEnabled { get; set; } // The chosen trap is kept, but not used.
+    public bool IsUnlocked { get; set; }
+    public List<string> UnlockConditions { get; set; } = new();
     public List<string> Effects { get; set; } = new();
 }
 
@@ -637,6 +657,7 @@ public sealed class SkillRecipeDto
     public double IntervalSeconds { get; set; }
     public RecipeCountInfoDto ItemInfo { get; set; } = new();
     public FishingSpotDto? Fishing { get; set; }
+    public HuntingTrapDto? Trap { get; set; }
     public AgilityCourseDto? Agility { get; set; }
     public ConstellationDto? Constellation { get; set; }
     /// <summary>Shown when the player opens the card. Null while locked.</summary>

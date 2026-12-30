@@ -726,6 +726,37 @@
     }));
   }
 
+  // ---- Hunting: every animal keeps its own trap ----
+  const traplessOption = () => ({ id: '', name: T('無陷阱狩獵', 'Trapless Hunting') });
+
+  function renderTrapPicker(rec, traps) {
+    const trapless = rec.trap.trapless?.isEnabled;
+    const item = trapless ? traplessOption() : traps.find((t) => t.id === rec.trap.selectedItemId);
+    return renderPicker(`data-hunt-trap="${esc(rec.id)}"`, T('陷阱', 'Trap'), item, item?.quantity, false);
+  }
+
+  function openTrapMenu(anchor) {
+    const recipeId = anchor.dataset.huntTrap;
+    const trap = findRecipe(recipeId)?.trap;
+    if (!trap) return;
+    const traps = state.skills.skills.find((s) => s.traps?.length)?.traps || [];
+    const trapless = trap.trapless;
+    openDropdown(anchor, T('選擇陷阱', 'Select Trap'),
+      trap.optionIds.map((id) => traps.find((t) => t.id === id)).filter(Boolean).map((o) =>
+        fishingOption(o, !trapless?.isEnabled && o.id === trap.selectedItemId, (o.effects || []).join(' · '), `×${fmt(o.quantity)}`, o.quantity < 1)).join('') +
+      (trapless ? fishingOption(traplessOption(), trapless.isEnabled,
+        (trapless.isUnlocked ? trapless.effects : trapless.unlockConditions).join(' · '), trapless.isUnlocked ? '' : '🔒', !trapless.isUnlocked) : ''));
+    wireFishingOptions((itemId) => sendFishingChoice({ action: 'hunting_trap', recipeId, itemId }, () => {
+      const rec = findRecipe(recipeId);
+      if (!rec?.trap) return;
+      if (itemId) rec.trap.selectedItemId = itemId;
+      if (rec.trap.trapless) rec.trap.trapless.isEnabled = !itemId;
+      // Only traps in the bank can be chosen, so the hunt can start now.
+      rec.canStart = true;
+      rec.blockedReason = null;
+    }));
+  }
+
   // ---- Agility and Astrology: what a run gives, what holds it back, and how far the next unlock is ----
   const fmtSec = (sec) => (sec >= 60 ? fmtTime(sec) : `${sec >= 10 ? Math.round(sec * 10) / 10 : Math.round(sec * 100) / 100}${T(' 秒', 's')}`);
   const fmtXp = (xp) => (xp < 100 ? String(Math.round(xp * 10) / 10) : fmt(xp));
@@ -1467,7 +1498,8 @@
         for (const sub of cat.subcategories || []) {
           for (const rec of sub.recipes || []) {
             rec.isActive = !!act && act.targetId === rec.id;
-            if (rec.isActive && act.itemInfo) rec.itemInfo = act.itemInfo;
+            // The trap menu on the card already names the trap and counts it.
+            if (rec.isActive && act.itemInfo) rec.itemInfo = rec.trap ? { ...act.itemInfo, equippedSupplyLabel: null } : act.itemInfo;
           }
         }
       }
@@ -1590,7 +1622,7 @@
                   : cant ? `<span class="tiny red blocked-note">${esc(rec.blockedReason || T('材料不足', 'Short'))}</span>`
                   : `<button type="button" class="pill-btn sm primary" data-start-skill="${esc(skill.id)}" data-start-cat="${esc(cat.id)}" data-start-rec="${esc(rec.id)}">${T('開始', 'Start')}</button>`}
               </div>
-              ${rec.fishing ? renderPriorityPicker(rec) : ''}${rec.agility ? renderCourse(rec) : ''}${rec.constellation ? renderConstellation(rec) : ''}
+              ${rec.fishing ? renderPriorityPicker(rec) : ''}${rec.trap ? renderTrapPicker(rec, skill.traps || []) : ''}${rec.agility ? renderCourse(rec) : ''}${rec.constellation ? renderConstellation(rec) : ''}
               ${canOpen ? `<button type="button" class="drawer-btn" data-open-rec="${esc(rec.id)}" aria-expanded="${open}" aria-label="${T('詳細資訊', 'Details')}">${open ? MINUS_ICON : PLUS_ICON}</button>` : ''}
             </div>${open ? renderDetails(rec) : ''}`;
           }
@@ -1632,6 +1664,7 @@
       renderSkills(true);
     }));
     el.querySelectorAll('[data-fish-priority]').forEach((b) => on(b, 'click', () => openPriorityMenu(b)));
+    el.querySelectorAll('[data-hunt-trap]').forEach((b) => on(b, 'click', () => openTrapMenu(b)));
     el.querySelectorAll('[data-skill-gear]').forEach((b) => on(b, 'click', () => openSkillGear(b.dataset.skillGear)));
     el.querySelectorAll('[data-fish-bait]').forEach((b) => on(b, 'click', () => openBaitMenu(b)));
     el.querySelectorAll('[data-agility-path]').forEach((b) => on(b, 'click', () => openPathMenu(b)));
