@@ -757,24 +757,25 @@
       + picker;
   }
 
+  // Words follow the game's own astrology screens, in both languages.
+  const unlocksAvailable = (n) => T(`可解鎖${n}個`, `${n} Unlock${n === 1 ? '' : 's'} Available`);
+
   function renderConstellation(rec) {
     const c = rec.constellation;
     const node = (label, n) => `<span class="need-label">${label}</span><span class="node-count"><strong>${n.unlocked}</strong> / ${n.total}</span>
-      <span class="node-note ${n.canUnlock ? 'green' : 'muted'}">${n.available > 0
-        ? (n.canUnlock ? T(`可解鎖 ×${n.available}`, `${n.available} to unlock`) : T(`可解鎖 ×${n.available}，但條件未達成`, `${n.available} to unlock, requirements not met`))
-        : n === c.majorNodes && c.minorNodesUntilMajor ? T(`還需次要節點 ×${c.minorNodesUntilMajor}`, `after ${c.minorNodesUntilMajor} more minor`) : ''}</span>`;
+      <span class="node-note ${n.canUnlock ? 'green' : 'muted'}">${n.unlocked >= n.total ? T('已解鎖全部節點', 'All Nodes Unlocked')
+        : n.available > 0 ? unlocksAvailable(n.available)
+        : n === c.majorNodes && c.minorNodesUntilMajor ? T(`解鎖以下數量的次要節點後，可再次解鎖：${c.minorNodesUntilMajor}`, `Next unlock after ${c.minorNodesUntilMajor} Minor Node Unlock${c.minorNodesUntilMajor === 1 ? '' : 's'}`) : ''}</span>`;
     let next = '';
     if (c.nextNodeKnowledge != null) {
-      const left = Math.max(0, c.nextNodeKnowledge - c.knowledge);
       const span = c.nextNodeKnowledge - c.previousNodeKnowledge;
       const pct = span > 0 ? Math.min(100, Math.max(0, ((c.knowledge - c.previousNodeKnowledge) / span) * 100)) : 0;
-      const eta = c.knowledgePerStudy > 0 ? Math.ceil(left / c.knowledgePerStudy) * rec.intervalSeconds : 0;
       next = `<div class="knowledge">
-        <div class="row-between"><span>${T('知識', 'Knowledge')} <strong>${fmt(c.knowledge)}</strong> / ${fmt(c.nextNodeKnowledge)}</span>${eta ? `<span>${T('約', '~')} ${fmtLongTime(eta)}</span>` : ''}</div>
+        <div class="row-between"><span>${T('目前知識', 'Current Knowledge')} <strong>${fmt(c.knowledge)}</strong></span><span>${T('下次解鎖需要達到', 'Next unlock at')} <strong>${fmt(c.nextNodeKnowledge)}</strong></span></div>
         <div class="prog-track"><div class="prog-fill" style="width:${pct}%"></div></div>
       </div>`;
     } else {
-      next = `<div class="knowledge">${T('知識', 'Knowledge')} <strong>${fmt(c.knowledge)}</strong></div>`;
+      next = `<div class="knowledge">${T('目前知識', 'Current Knowledge')} <strong>${fmt(c.knowledge)}</strong></div>`;
     }
     return renderStatStrip([
       [T('每次', 'Per study'), fmtSec(rec.intervalSeconds)],
@@ -782,7 +783,7 @@
       [T('知識', 'Knowledge'), `+${fmtXp(c.knowledgePerStudy)}`],
     ]) + `<div class="recipe-info">${next}
       <div class="node-grid">${node(T('主要節點', 'Major nodes'), c.majorNodes)}${node(T('次要節點', 'Minor nodes'), c.minorNodes)}</div>
-      ${c.skills.length ? `<div class="ing-line"><span>${T('加成技能', 'Improves')}</span>${c.skills.map((s) => `<span class="ing-chip">${imgTag(s.iconUrl, 'game-icon xs')}${esc(s.name)}</span>`).join('')}</div>` : ''}
+      ${c.skills.length ? `<div class="ing-line"><span>${T('增益', 'Buffs')}</span>${c.skills.map((s) => `<span class="ing-chip">${imgTag(s.iconUrl, 'game-icon xs')}${esc(s.name)}</span>`).join('')}</div>` : ''}
     </div>${renderNodes(rec)}`;
   }
 
@@ -800,7 +801,7 @@
     if (data) {
       const minor = open.tab === 'minor';
       list = (minor && data.perMinorNodeEffects.length
-        ? `<div class="node-extra tiny"><span class="muted">${T('次要節點每解鎖一次，額外獲得', 'Extra for every minor node unlocked')}</span> <span class="gold">${esc(data.perMinorNodeEffects.join(' · '))}</span></div>` : '')
+        ? `<div class="node-extra tiny"><span class="muted">${T('每解鎖一個次要節點獲得的額外加成：', 'Additional bonuses per Minor Node unlocked:')}</span> <span class="gold">${esc(data.perMinorNodeEffects.join(' · '))}</span></div>` : '')
         + groupNodes(minor ? data.minorNodes : data.majorNodes).map((g) => renderNodeGroup(rec, g)).join('');
     }
     return `<div class="node-panel">
@@ -825,14 +826,14 @@
     const unlocked = nodes.filter((n) => n.isUnlocked).length;
     const single = nodes.length === 1;
     const status = single
-      ? (unlocked ? `<span class="green">✓ ${T('已解鎖', 'Unlocked')}</span>` : `<span class="muted">${T('未解鎖', 'Locked')}</span>`)
+      ? (unlocked ? `<span class="green">✓ ${T('已解鎖', 'Unlocked')}</span>` : '')
       : `<span class="${unlocked === nodes.length ? 'green' : 'muted'}">${unlocked === nodes.length ? '✓ ' : ''}${T('已解鎖', 'Unlocked')} ${unlocked}/${nodes.length}</span>`;
     const notes = nodes.filter((n) => !n.isUnlocked).map((n) => {
       if (n.canUnlock) {
         return `<div class="node-unlock"><strong class="grow">${esc(n.name)}</strong>
           <button type="button" class="pill-btn sm primary" data-node-unlock="${esc(n.id)}" data-node-rec="${esc(rec.id)}">${T('解鎖', 'Unlock')}</button></div>`;
       }
-      if (n.unlockConditions.length) return `<div class="tiny muted"><strong>${esc(n.name)}</strong> ${T('需要', 'needs')} ${esc(n.unlockConditions.join(' · '))}</div>`;
+      if (n.unlockConditions.length) return `<div class="tiny muted"><strong>${esc(n.name)}</strong> ${T('其他要求：', 'Other Requirements:')} ${esc(n.unlockConditions.join(' · '))}</div>`;
       return '';
     }).join('');
     return `<div class="node-item ${unlocked ? 'has-unlocked' : ''}">
@@ -857,7 +858,7 @@
     }
   }
 
-  // Unlocking cannot be undone, so show what is gained and what it uses before anything happens.
+  // The game unlocks at once, but a phone is easy to tap by mistake. Only the game's own information is shown.
   function openNodeUnlock(recId, nodeId) {
     const rec = findRecipe(recId);
     const data = state.openNodes[recId]?.data;
@@ -866,17 +867,15 @@
     const node = (minor ? data.minorNodes : data.majorNodes).find((n) => n.id === nodeId);
     if (!node) return;
     const left = (minor ? rec.constellation.minorNodes : rec.constellation.majorNodes).available;
-    const extra = minor ? data.perMinorNodeEffects : [];
+    const extra = minor && data.perMinorNodeEffects.length;
     openModal(minor ? T('解鎖次要節點', 'Unlock minor node') : T('解鎖主要節點', 'Unlock major node'), `
       <div class="repair-line"><strong class="grow">${esc(node.name)}</strong><span class="small muted">${esc(rec.name)}</span></div>
-      <div class="section-label">${T('獲得增益', 'Bonuses gained')}</div>
-      ${[...node.effects, ...extra].map((e) => `<div class="node-gain">${esc(e)}</div>`).join('')}
+      ${node.effects.map((e) => `<div class="node-gain">${esc(e)}</div>`).join('')}
       ${node.description ? `<div class="tiny node-desc">${esc(node.description)}</div>` : ''}
-      <div class="section-label">${T('花費', 'Cost')}</div>
-      <div class="repair-line"><span class="grow">${minor ? T('次要節點解鎖次數', 'Minor node unlocks') : T('主要節點解鎖次數', 'Major node unlocks')}</span>
-        <span class="repair-cost"><strong class="${left > 0 ? '' : 'red'}">1</strong><span class="tiny muted">${T('持有', 'Owned')} ${left}</span></span></div>
-      <div class="passive-note">${T('不會消耗知識或物品。解鎖後無法復原。', 'Takes no knowledge or items. This cannot be undone.')}</div>`,
-    `<button type="button" class="pill-btn grow" id="node-cancel">${T('取消', 'Cancel')}</button><button type="button" class="pill-btn primary grow" id="node-ok" ${left > 0 ? '' : 'disabled'}>${T('確認解鎖', 'Unlock')}</button>`);
+      ${extra ? `<div class="passive-note">${T('每解鎖一個次要節點獲得的額外加成：', 'Additional bonuses per Minor Node unlocked:')}</div>
+      ${data.perMinorNodeEffects.map((e) => `<div class="node-gain">${esc(e)}</div>`).join('')}` : ''}
+      <div class="passive-note">${unlocksAvailable(left)}</div>`,
+    `<button type="button" class="pill-btn grow" id="node-cancel">${T('取消', 'Cancel')}</button><button type="button" class="pill-btn primary grow" id="node-ok" ${left > 0 ? '' : 'disabled'}>${T('解鎖', 'Unlock')}</button>`);
     on(document.getElementById('node-cancel'), 'click', closeModal);
     on(document.getElementById('node-ok'), 'click', async () => {
       closeModal();
@@ -905,11 +904,10 @@
         <div class="row grow"><span class="icon-tile md">${imgTag(bonus.iconUrl)}</span><div class="grow">
           <div class="bold">${esc(bonus.name)}</div>
           <div class="recipe-info">${bonus.effects.map((e) => `<div class="gold">${esc(e)}</div>`).join('')}
-            <div>${T('剩餘次數', 'Charges left')} <strong>${fmt(bonus.chargesLeft)}</strong></div>
-            ${bonus.isActivated ? '' : `<div>${T('啟用前沒有效果，也不會再出現新的加成', 'Does nothing until activated, and blocks new bonuses')}</div>`}
+            <div>${T('剩餘總次數', 'Total Charges Left')} <strong>${fmt(bonus.chargesLeft)}</strong></div>
           </div>
         </div></div>
-        ${bonus.isActivated ? `<span class="tiny green blocked-note">${T('生效中', 'Active')}</span>`
+        ${bonus.isActivated ? `<span class="tiny green blocked-note">${T('已啟用', 'Activated')}</span>`
           : `<button type="button" class="pill-btn sm primary" data-astro-activate="${esc(bonus.id)}">${T('啟用', 'Activate')}</button>`}
       </div>
     </div>`;
