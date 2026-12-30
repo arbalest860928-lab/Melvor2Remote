@@ -1,4 +1,4 @@
-Melvor2Remote v1.2.0 (MIT License)
+Melvor2Remote v1.3.0 (MIT License)
 ===================================
 
 [繁體中文安裝與使用說明]
@@ -11,6 +11,7 @@ Melvor2Remote v1.2.0 (MIT License)
    - 若要允許手機進行操作，請勾選 Allow phone controls（預設為唯讀模式）。
    - iPhone 可在「更多 → 產生安裝票證與教學」透過 Safari「分享 → 加入主畫面」以全螢幕開啟。
    - 背景推播提醒：在手機「更多 → Discord 背景通知」或電腦 F4 視窗貼上 Discord 私人頻道 Webhook 網址即可（關掉網頁也能收到通知）。
+   - 新安裝預設為 Lv.0，只顯示遊戲本身的內容。想使用模組自製的資訊與功能，請到「更多 → 模組額外內容」調整等級。
 
 [從舊版升級]
 - 關閉遊戲，將新版解壓縮到遊戲根目錄並覆蓋舊檔即可，設定會保留。
@@ -27,6 +28,7 @@ Melvor2Remote v1.2.0 (MIT License)
    - Enable "Allow phone controls" to allow remote actions (view-only by default).
    - On iPhone, open "More -> Install as App" and use Safari "Share -> Add to Home Screen".
    - Background alerts: paste a Discord channel Webhook URL under "More -> Discord Alerts" or in the PC F4 window.
+   - New installations start at Lv.0, which shows only what the game itself provides. To use the mod's own information and features, raise the level under "More -> Extra mod content".
 
 [Updating]
 - Close the game and extract the new version over the old files. Your settings are kept.
