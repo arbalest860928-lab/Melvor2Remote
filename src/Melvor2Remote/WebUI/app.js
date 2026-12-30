@@ -760,8 +760,8 @@
     const c = rec.constellation;
     const node = (label, n) => `<span class="need-label">${label}</span><span class="node-count"><strong>${n.unlocked}</strong> / ${n.total}</span>
       <span class="node-note ${n.canUnlock ? 'green' : 'muted'}">${n.available > 0
-        ? (n.canUnlock ? T(`可解鎖 ${n.available} 個`, `${n.available} to unlock`) : T(`可解鎖 ${n.available} 個，但條件未達成`, `${n.available} to unlock, requirements not met`))
-        : n === c.majorNodes && c.minorNodesUntilMajor ? T(`再解鎖 ${c.minorNodesUntilMajor} 個小節點`, `after ${c.minorNodesUntilMajor} more minor`) : ''}</span>`;
+        ? (n.canUnlock ? T(`可解鎖 ×${n.available}`, `${n.available} to unlock`) : T(`可解鎖 ×${n.available}，但條件未達成`, `${n.available} to unlock, requirements not met`))
+        : n === c.majorNodes && c.minorNodesUntilMajor ? T(`還需小節點 ×${c.minorNodesUntilMajor}`, `after ${c.minorNodesUntilMajor} more minor`) : ''}</span>`;
     let next = '';
     if (c.nextNodeKnowledge != null) {
       const left = Math.max(0, c.nextNodeKnowledge - c.knowledge);
@@ -856,7 +856,7 @@
 
   function renderHpBarsInner(c) {
     const ePct = c.isSpawning ? 0 : Math.max(0, Math.min(100, (c.enemyHp / Math.max(1, c.enemyMaxHp)) * 100));
-    const enemyText = c.isSpawning ? T('等待下一隻...', 'Waiting for next...') : `${fmt(c.enemyHp)} / ${fmt(c.enemyMaxHp)}`;
+    const enemyText = c.isSpawning ? T('等待敵人出現...', 'Waiting for next...') : `${fmt(c.enemyHp)} / ${fmt(c.enemyMaxHp)}`;
     const enemyName = c.isSpawning ? T('敵人', 'Enemy') : (c.enemyName || T('敵人', 'Enemy'));
     return `
       <div class="hp-block">
@@ -955,14 +955,14 @@
   // Combat's food has no skill id. A skill has its own food, and only the game's own automatic eating.
   function renderEatGroup(food, skillId = '', extra = '') {
     const canEat = !!food && food.quantity > 0;
-    const stats = food ? `+${fmt(food.healAmount)} HP · ${fmt(food.quantity)}${T('個', '')}` : '';
+    const stats = food ? `+${fmt(food.healAmount)} HP · ×${fmt(food.quantity)}` : '';
     const main = food
       ? `<span class="eat-name">${esc(food.name)}</span><span class="eat-stats">${stats}</span>`
       : `<span class="eat-name">${T('選擇食物', 'Select Food')}</span>`;
     const owner = `data-food-skill="${esc(skillId)}"`;
     return `<div class="eat-group">
           <button type="button" class="eat-main" ${owner} data-action="${canEat ? 'eat-once' : 'open-food-menu'}"
-            aria-label="${canEat ? `${T('吃一個', 'Eat one')} ${esc(food.name)} ${stats}` : T('選擇食物', 'Select Food')}">${skillId && food?.iconUrl ? imgTag(food.iconUrl, 'game-icon sm') : ''}${main}</button>
+            aria-label="${canEat ? `${T('食用', 'Eat one')} ${esc(food.name)} ${stats}` : T('選擇食物', 'Select Food')}">${skillId && food?.iconUrl ? imgTag(food.iconUrl, 'game-icon sm') : ''}${main}</button>
           <button type="button" class="eat-side" ${owner} data-action="open-food-menu" aria-haspopup="true" aria-label="${T('選擇食物', 'Select Food')}">${SWAP_ICON}${CARET_ICON}</button>
           ${extra}
         </div>`;
@@ -1091,7 +1091,7 @@
     const g = s.gains || { windowMinutes: 60, effectiveMinutes: 0, items: [] };
     let bankSub = `${s.bankSummary.usedSlots} / ${s.bankSummary.maxSlots} ${T('倉庫空間', 'bank slots')}`;
     if (g.items && g.items.length > 0) {
-      bankSub += ` · ${T(`近期獲得 ${g.items.length} 項物品`, `${g.items.length} items gained lately`)}`;
+      bankSub += ` · ${T(`近期獲得種類：${g.items.length}`, `${g.items.length} items gained lately`)}`;
     }
     html += `<div class="card">
         <div class="summary-gold-main">${fmt(s.bankSummary.gold)} GP</div>
@@ -1131,8 +1131,8 @@
   // Farming and Ranching run by themselves next to the active action, so they share one card.
   function renderPassiveSkills(farm, ranch) {
     const rows = [];
-    if (farm?.isVisible) rows.push(renderPassiveRow('farm', farm, T(`${fmt(farm.totalPlots)} 塊農地`, `${fmt(farm.totalPlots)} plots`), farmingStatus(farm)));
-    if (ranch?.isVisible) rows.push(renderPassiveRow('ranch', ranch, T(`${fmt(ranch.animalCount)} 隻動物`, `${fmt(ranch.animalCount)} animals`), ranchingStatus(ranch)));
+    if (farm?.isVisible) rows.push(renderPassiveRow('farm', farm, T(`農地 ×${fmt(farm.totalPlots)}`, `${fmt(farm.totalPlots)} plots`), farmingStatus(farm)));
+    if (ranch?.isVisible) rows.push(renderPassiveRow('ranch', ranch, T(`動物 ×${fmt(ranch.animalCount)}`, `${fmt(ranch.animalCount)} animals`), ranchingStatus(ranch)));
     return rows.length ? `<div class="card passive-card" data-key="passive-skills">${rows.join('')}</div>` : '';
   }
 
@@ -1223,7 +1223,7 @@
       </div>
       <div class="prog-track thin"><div class="prog-fill green" style="width:${Math.round(f.nextCropProgress * 100)}%"></div></div>
     </div>`;
-    const notes = f.waterableCount > 0 ? [['', T(`${f.waterableCount} 塊農地可以澆水`, `${f.waterableCount} plots can be watered`)]] : [];
+    const notes = f.waterableCount > 0 ? [['', T(`可澆水的農地 ×${f.waterableCount}`, `${f.waterableCount} plots can be watered`)]] : [];
     const actions = f.readyCount > 0 ? [passiveButton('farm_harvest_all', 'good', SPROUT_ICON, T('全部收成', 'Harvest all'))] : [];
     return { chip, body: passiveStats(stats) + next + passiveNotes(notes) + passiveActions(actions) };
   }
@@ -1239,14 +1239,14 @@
       const found = r.issues.filter((i) => i.kind === kind).sort((x, y) => x.value - y.value);
       if (!found.length) continue;
       const name = esc(found[0].name), value = pct(found[0].value), n = found.length;
-      const zh = n > 1 ? `${name}等 ${n} 處` : name, en = n > 1 ? `${name} and ${n - 1} more` : name;
-      const low = n > 1 ? '最低 ' : '', lowEn = n > 1 ? 'lowest ' : '';
-      notes.push(kind === 'critical' ? ['red', T(`${zh}岌岌可危，維護度${low || ' '}${value}`, `Critical wear: ${en}, ${lowEn}${value}`)]
-        : kind === 'repair' ? ['gold', T(`${zh}需要修理，維護度${low || ' '}${value}`, `Needs repair: ${en}, ${lowEn}${value}`)]
-        : kind === 'hungry' ? ['red', T(`${zh}的動物餓了，飽足度${low || ' '}${value}`, `Hungry animals: ${en}, ${lowEn}${value} fed`)]
-        : ['gold', T(`${zh}的動物心情偏低，${low}${value}`, `Unhappy animals: ${en}, ${lowEn}${value}`)]);
+      const zh = n > 1 ? `${name}與其他 ×${n - 1}` : name, en = n > 1 ? `${name} and ${n - 1} more` : name;
+      const low = n > 1 ? '最低' : '', lowEn = n > 1 ? 'lowest ' : '';
+      notes.push(kind === 'critical' ? ['red', T(`岌岌可危：${zh}，${low}維護度 ${value}`, `Critical wear: ${en}, ${lowEn}${value}`)]
+        : kind === 'repair' ? ['gold', T(`需要修理：${zh}，${low}維護度 ${value}`, `Needs repair: ${en}, ${lowEn}${value}`)]
+        : kind === 'hungry' ? ['red', T(`動物餓了：${zh}，${low}飽足度 ${value}`, `Hungry animals: ${en}, ${lowEn}${value} fed`)]
+        : ['gold', T(`動物心情偏低：${zh}，${low}心情 ${value}`, `Unhappy animals: ${en}, ${lowEn}${value}`)]);
     }
-    if (r.animalsWantingPets > 0) notes.push(['gold', T(`${fmt(r.animalsWantingPets)} 隻動物想被撫摸`, `${fmt(r.animalsWantingPets)} animals want to be petted`)]);
+    if (r.animalsWantingPets > 0) notes.push(['gold', T(`想被撫摸的動物 ×${fmt(r.animalsWantingPets)}`, `${fmt(r.animalsWantingPets)} animals want to be petted`)]);
     const chip = notes.length || r.requiresAttention ? [r.isFeedShort || r.criticalRepair ? 'red' : 'gold', T('需要照料', 'Needs care')] : ['green', T('狀況良好', 'All good')];
     return {
       chip,
@@ -1763,7 +1763,7 @@
         return `<button type="button" class="dropdown-item ${selected ? 'is-selected' : ''}" data-pick-food="${esc(f.itemId)}">
           ${imgTag(f.iconUrl)}
           <span class="grow"><span class="bold">${esc(f.name)}</span>${notes ? `<span class="tiny muted dropdown-note">${esc(notes)}</span>` : ''}</span>
-          <span class="eat-stats green">+${fmt(f.healAmount)} HP · ${fmt(f.quantity)}${T('個', '')}</span>
+          <span class="eat-stats green">+${fmt(f.healAmount)} HP · ×${fmt(f.quantity)}</span>
         </button>`;
       }).join('');
     openDropdown(anchor, T('選擇食物', 'Select Food'), html);
@@ -1900,7 +1900,7 @@
     if (!b) return `<div class="card muted">${T('載入倉庫中...', 'Loading bank...')}</div>`;
 
     let html = `<div class="card row-between" style="padding:10px 14px">
-      <span>${b.summary.usedSlots}/${b.summary.maxSlots} ${T('格', 'slots')}</span>
+      <span>${T(`倉庫空間 ${b.summary.usedSlots}/${b.summary.maxSlots}`, `${b.summary.usedSlots}/${b.summary.maxSlots} slots`)}</span>
       <span class="gold bold">${fmt(b.summary.gold)} GP</span>
     </div>
     <input id="bank-search" class="search-input" type="search" value="${esc(state.bankSearch)}" placeholder="${T('搜尋整個倉庫...', 'Search entire bank...')}" />`;

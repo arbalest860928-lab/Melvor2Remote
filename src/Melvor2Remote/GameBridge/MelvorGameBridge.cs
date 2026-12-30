@@ -390,7 +390,7 @@ public sealed class MelvorGameBridge : IGameBridge
             var farm = BuildFarmingSummary();
             if (farm.ReadyCount > 0)
             {
-                alerts.Add(new AlertDto { Id = "crops_ready", Severity = "info", Title = zh ? $"{farm.ReadyCount} 塊農田可收成" : $"{farm.ReadyCount} plots ready", Detail = zh ? "前往農耕一鍵收成" : "Open Farming to harvest all", ActionTab = "skills", ActionCommand = "farm_harvest_all" });
+                alerts.Add(new AlertDto { Id = "crops_ready", Severity = "info", Title = zh ? $"可收成的農地 ×{farm.ReadyCount}" : $"{farm.ReadyCount} plots ready", Detail = zh ? "前往農耕一鍵收成" : "Open Farming to harvest all", ActionTab = "skills", ActionCommand = "farm_harvest_all" });
             }
 
             _discord.EvaluateAndEnqueue(
@@ -1061,7 +1061,7 @@ public sealed class MelvorGameBridge : IGameBridge
         string name = SafePlural(food.SelectedFood.Item.DisplayName, 1);
         if (GetItemQty(food.SelectedFood.Item) <= 0) return CommandResult.Fail(zh ? $"{name}已經吃完了。" : $"Out of {name}.");
         food.ManualEat();
-        return CommandResult.Success(zh ? $"已吃一個{name}" : $"Ate 1 {name}.");
+        return CommandResult.Success(zh ? $"已食用 {name} ×1" : $"Ate 1 {name}.");
     }
 
     private CommandResult CmdEatMode(CommandRequest req)
@@ -1469,8 +1469,8 @@ public sealed class MelvorGameBridge : IGameBridge
             if (harvested) count++; else left++;
         }
         if (left > 0)
-            return CommandResult.Fail(zh ? $"倉庫空間不足：已收成 {count} 塊，還有 {left} 塊" : $"Bank is full: harvested {count}, {left} left.");
-        return CommandResult.Success(zh ? $"已收成 {count} 塊農地" : $"Harvested {count} plot(s).");
+            return CommandResult.Fail(zh ? $"倉庫空間不足：已收成農地 ×{count}，剩餘 ×{left}" : $"Bank is full: harvested {count}, {left} left.");
+        return CommandResult.Success(zh ? $"已收成農地 ×{count}" : $"Harvested {count} plot(s).");
     }
 
     private CommandResult CmdRanchPetAll()
@@ -1481,7 +1481,7 @@ public sealed class MelvorGameBridge : IGameBridge
         int count = _ranching.Passive.GetAnimalsRequiringPets();
         if (count == 0) return CommandResult.Success(zh ? "目前沒有動物想被撫摸" : "No animal wants to be petted.");
         _ranching.Passive.PetAllAnimals();
-        return CommandResult.Success(zh ? $"已撫摸 {count} 隻動物" : $"Petted {count} animal(s).");
+        return CommandResult.Success(zh ? $"已撫摸動物 ×{count}" : $"Petted {count} animal(s).");
     }
 
     private CommandResult CmdRanchRepairCritical(string? planId)
@@ -1499,8 +1499,8 @@ public sealed class MelvorGameBridge : IGameBridge
         foreach (var enclosure in enclosures) enclosure.Repair();
         int done = enclosures.Count(e => e.Maintenance >= 1.0);
         return done == enclosures.Count
-            ? CommandResult.Success(zh ? $"已修理 {done} 座圍欄" : $"Repaired {done} enclosure(s).")
-            : CommandResult.Fail(zh ? $"只修好 {done}/{enclosures.Count} 座圍欄，請到電腦端確認" : $"Repaired only {done} of {enclosures.Count}. Please check in the game.");
+            ? CommandResult.Success(zh ? $"已修理圍欄 ×{done}" : $"Repaired {done} enclosure(s).")
+            : CommandResult.Fail(zh ? $"圍欄只修好 {done}/{enclosures.Count}，請到電腦端確認" : $"Repaired only {done} of {enclosures.Count}. Please check in the game.");
     }
 
     /// <param name="cost">All repairs as one transaction, to check that the whole plan can be paid. Never executed.</param>
@@ -1613,7 +1613,7 @@ public sealed class MelvorGameBridge : IGameBridge
         string name = SafePlural(stack.Item.DisplayName, sellQty);
         bool zh = IsChinese(GetLocale());
         string msg = zh
-            ? $"已賣出 {sellQty:N0} {name}（+{total:N0} 金幣）"
+            ? $"已賣出 {name} ×{sellQty:N0}（+{total:N0} 金幣）"
             : $"Sold {sellQty:N0} {name} (+{total:N0} GP)";
         return CommandResult.Success(msg);
     }
@@ -1636,7 +1636,7 @@ public sealed class MelvorGameBridge : IGameBridge
             return CommandResult.Fail(DescribePurchaseFailure(outcome, zh));
 
         string name = purchase.DisplayName?.Text ?? purchase.LocalId;
-        string msg = zh ? $"已購買 {capped:N0} {name}" : $"Bought {capped:N0} {name}";
+        string msg = zh ? $"已購買 {name} ×{capped:N0}" : $"Bought {capped:N0} {name}";
         return CommandResult.Success(msg);
     }
 
@@ -1723,7 +1723,7 @@ public sealed class MelvorGameBridge : IGameBridge
             snap.Alerts.Add(new AlertDto { Id = "bank_full", Severity = "danger", Title = zh ? "倉庫已滿" : "Bank is full", Detail = $"{snap.BankSummary.UsedSlots}/{snap.BankSummary.MaxSlots}", ActionTab = "hub" });
 
         if (snap.FarmingSummary.ReadyCount > 0)
-            snap.Alerts.Add(new AlertDto { Id = "crops_ready", Severity = "info", Title = zh ? $"{snap.FarmingSummary.ReadyCount} 塊農田可收成" : $"{snap.FarmingSummary.ReadyCount} plots ready", Detail = zh ? "點擊全部收成" : "Tap to harvest all", ActionTab = "skills", ActionCommand = "farm_harvest_all" });
+            snap.Alerts.Add(new AlertDto { Id = "crops_ready", Severity = "info", Title = zh ? $"可收成的農地 ×{snap.FarmingSummary.ReadyCount}" : $"{snap.FarmingSummary.ReadyCount} plots ready", Detail = zh ? "點擊全部收成" : "Tap to harvest all", ActionTab = "skills", ActionCommand = "farm_harvest_all" });
     }
 
     private void BuildActiveActivities(Game game, List<ActiveActivityDto> list)
@@ -1941,11 +1941,11 @@ public sealed class MelvorGameBridge : IGameBridge
         {
             IsFighting = fighting,
             IsSpawning = spawning,
-            StateLabel = spawning ? (zh ? "等待下一隻..." : "Waiting for next...") : (fighting ? (zh ? "戰鬥中" : "Fighting") : (zh ? "待機中" : "Idle")),
+            StateLabel = spawning ? (zh ? "等待敵人出現..." : "Waiting for next...") : (fighting ? (zh ? "戰鬥中" : "Fighting") : (zh ? "待機中" : "Idle")),
             AreaId = _combat.Areas.CurrentArea?.Area.Id ?? "",
             AreaName = _combat.Areas.CurrentArea?.DisplayName?.Text ?? "",
             EnemyId = enemyData?.Id ?? "",
-            EnemyName = spawning ? (zh ? "等待下一隻..." : "Waiting for next...") : (enemyData?.DisplayName?.Text ?? ""),
+            EnemyName = spawning ? (zh ? "等待敵人出現..." : "Waiting for next...") : (enemyData?.DisplayName?.Text ?? ""),
             EnemyIconUrl = (!spawning && enemyData != null) ? RegisterEnemyIcon(enemyData) : null,
             EnemyHp = enemyHp,
             EnemyMaxHp = Math.Max(1, enemyMaxHp),
