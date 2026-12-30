@@ -948,7 +948,7 @@ public sealed class MelvorGameBridge : IGameBridge
                     if (tool.FitsInSlot != slot.Slot.FitsType) continue;
                     // An item can only be worn once, but a stack that is already worn can be topped up.
                     if (gear.Toolbelt.IsItemEquipped(item) && !(tool.CanEquipQuantity && slot.Equipped?.Item == item)) continue;
-                    detail.Candidates.Add(BuildToolCandidate(gear.Toolbelt, item, tool, tool.CanEquipQuantity ? quantity : 1, false));
+                    detail.Candidates.Add(BuildToolCandidate(gear.Toolbelt, item, tool, quantity, false));
                 }
                 detail.Candidates = detail.Candidates.OrderByDescending(c => c.RequirementsMet).ToList();
             }
@@ -1888,7 +1888,8 @@ public sealed class MelvorGameBridge : IGameBridge
             {
                 Name = item != null ? SafePlural(item.DisplayName, 1) : slot.Slot.DisplayName?.Text ?? slot.Slot.LocalId,
                 IconUrl = item != null ? _icons.Register("item_" + item.Id, item.Icon) : _icons.Register("toolslot_" + type.Id, type.Icon),
-                IsEquipped = item != null
+                IsEquipped = item != null,
+                StackQuantity = slot.Equipped?.Toolbelt.CanEquipQuantity == true ? slot.Quantity : null
             });
         }
         return list;
@@ -2060,6 +2061,8 @@ public sealed class MelvorGameBridge : IGameBridge
                 EquippedItemName = eq != null ? SafePlural(eq.Item.DisplayName, slot.Quantity) : null,
                 IconUrl = eq != null ? _icons.Register("item_" + eq.Item.Id, eq.Item.Icon) : null,
                 Quantity = slot.Quantity,
+                // A slot blocked by a two-handed weapon has no quantity of its own.
+                IsStack = eq?.Equipment.CanEquipQuantity == true && slot.Quantity > 0,
                 IsOccupied = slot.IsOccupied
             });
         }
@@ -3026,6 +3029,7 @@ public sealed class MelvorGameBridge : IGameBridge
             Name = SafePlural(item.DisplayName, qty),
             IconUrl = _icons.Register("item_" + item.Id, item.Icon),
             Quantity = qty,
+            IsStack = eqCap.CanEquipQuantity && qty > 0,
             IsEquipped = isEquipped,
             RequirementsMet = AreConditionsMet(eqCap.Requirements),
             Requirements = BuildRequirementLines(eqCap.Requirements),

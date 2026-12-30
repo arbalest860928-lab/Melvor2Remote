@@ -314,7 +314,8 @@ public sealed class MockGameBridge : IGameBridge
             EquipmentSlots = new()
             {
                 new EquipmentSlotSummaryDto { SlotId = "weapon", SlotName = "主手", EquippedItemId = "sword_bronze", EquippedItemName = "青銅長劍", IconUrl = "/api/icon/sword_bronze", Quantity = 1, IsOccupied = true },
-                new EquipmentSlotSummaryDto { SlotId = "body", SlotName = "身體", EquippedItemId = null, EquippedItemName = null, IsOccupied = false }
+                new EquipmentSlotSummaryDto { SlotId = "body", SlotName = "身體", EquippedItemId = null, EquippedItemName = null, IsOccupied = false },
+                new EquipmentSlotSummaryDto { SlotId = "ammo", SlotName = "彈藥", EquippedItemId = "stone_arrow", EquippedItemName = "石箭矢", IconUrl = "/api/icon/stone_arrow", Quantity = 1840, IsStack = true }
             },
             BuffGroups = new()
             {
@@ -1077,7 +1078,7 @@ public sealed class MockGameBridge : IGameBridge
         var list = ToolSlots.Select(s =>
         {
             var worn = Tools.FirstOrDefault(t => t.Id == _worn.GetValueOrDefault(s.Id));
-            return new SkillGearSlotDto { Name = worn.Name ?? s.Name, IconUrl = "/api/icon/" + (worn.Id ?? "toolslot_" + s.Id), IsEquipped = worn.Id != null };
+            return new SkillGearSlotDto { Name = worn.Name ?? s.Name, IconUrl = "/api/icon/" + (worn.Id ?? "toolslot_" + s.Id), IsEquipped = worn.Id != null, StackQuantity = worn.Stack > 0 ? worn.Stack : null };
         }).ToList();
         list.Add(new SkillGearSlotDto { Name = "鎖定", IsLocked = true });
         return list;
@@ -1112,6 +1113,14 @@ public sealed class MockGameBridge : IGameBridge
 
     public GearSlotDetailDto GetGearSlotDetail(string slotId)
     {
+        if (slotId == "ammo")
+            return new GearSlotDetailDto
+            {
+                SlotId = slotId,
+                SlotName = "彈藥",
+                Equipped = new GearCandidateDto { ItemId = "stone_arrow", Name = "石箭矢", IconUrl = "/api/icon/stone_arrow", Quantity = 1840, IsStack = true, IsEquipped = true },
+                Candidates = new() { new GearCandidateDto { ItemId = "iron_arrow", Name = "鐵箭矢", IconUrl = "/api/icon/iron_arrow", Quantity = 1250000, IsStack = true } }
+            };
         return new GearSlotDetailDto
         {
             SlotId = slotId,

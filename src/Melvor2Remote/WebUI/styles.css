@@ -973,6 +973,9 @@ html, body {
 .gear-icons { flex: 1 1 0; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 6px 0; }
 .gear-icon { width: 26px; height: 26px; display: flex; align-items: center; justify-content: center; font-size: 13px; }
 .gear-icon.is-empty { opacity: 0.35; }
+.gear-count { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.gear-count strong, strong.gear-count { color: var(--text); }
+.gear-icons .gear-count { margin-left: -4px; }
 .gear-none { margin-bottom: 12px; }
 .skill-food .hp-block { margin-bottom: 0; }
 .skill-food .eat-group { margin-top: 14px; }

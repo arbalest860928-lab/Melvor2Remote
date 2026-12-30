@@ -904,7 +904,7 @@
     const usable = slots.filter((g) => !g.isLocked);
     return `<button type="button" class="picker skill-gear" data-skill-gear="${esc(skill.id)}" aria-haspopup="true">
       <span class="picker-label">${T('裝備', 'Gear')}</span>
-      <span class="gear-icons">${slots.map((g) => `<span class="gear-icon ${g.isEquipped ? '' : 'is-empty'}" role="img" aria-label="${esc(g.name)}">${g.isLocked ? '🔒' : imgTag(g.iconUrl, 'game-icon sm')}</span>`).join('')}</span>
+      <span class="gear-icons">${slots.map((g) => `<span class="gear-icon ${g.isEquipped ? '' : 'is-empty'}" role="img" aria-label="${esc(g.name)}">${g.isLocked ? '🔒' : imgTag(g.iconUrl, 'game-icon sm')}</span>${g.stackQuantity == null ? '' : `<span class="tiny gear-count">×${fmt(g.stackQuantity)}</span>`}`).join('')}</span>
       <span class="picker-qty">${usable.filter((g) => g.isEquipped).length}/${usable.length}</span>
       ${CARET_ICON}
     </button>`;
@@ -1652,7 +1652,7 @@
         <button type="button" class="gear-slot-btn" data-gear-slot="${esc(sl.slotId)}">
           ${sl.iconUrl ? imgTag(sl.iconUrl) : `<span class="game-icon"></span>`}
           <span class="bold">${esc(sl.slotName)}</span>
-          <span class="tiny muted">${esc(sl.equippedItemName || T('空', 'Empty'))}</span>
+          <span class="tiny muted">${esc(sl.equippedItemName || T('空', 'Empty'))}${sl.isStack ? ` <strong class="gear-count">×${fmt(sl.quantity)}</strong>` : ''}</span>
         </button>`).join('')}</div>`;
     } else if (state.combatSub === 'buffs') {
       for (const bg of c.BuffGroups || c.buffGroups || []) {
@@ -1717,7 +1717,8 @@
     <div class="card ${cand.isEquipped ? 'is-active-border' : ''}">
       <div class="row-between">
         <div class="row grow">${imgTag(cand.iconUrl)}<div class="grow">
-          <div class="bold">${esc(cand.name)}${cand.isStack ? ` <span class="tiny muted">×${fmt(cand.quantity)}</span>` : ''} ${cand.isEquipped ? `<span class="tiny gold">(${T('裝備中', 'Equipped')})</span>` : ''}</div>
+          <div class="bold">${esc(cand.name)}</div>
+          <div class="tiny ${cand.isEquipped ? 'gold' : 'muted'} gear-count">${cand.isEquipped ? T('裝備中', 'Equipped') : T('倉庫', 'In bank')}${cand.isEquipped && !cand.isStack ? '' : ` <strong>×${fmt(cand.quantity)}</strong>`}</div>
           ${cand.requirements?.map((r) => `<div class="tiny ${r.isMet ? 'green' : 'red'}">${r.isMet ? '✓' : '✗'} ${esc(r.text)}</div>`).join('') || ''}
         </div></div>
         ${cand.isEquipped ? `<button type="button" class="pill-btn sm danger" data-unequip="${esc(cand.itemId)}" data-gear-slot-id="${esc(slotId)}">${T('卸下', 'Remove')}</button>`

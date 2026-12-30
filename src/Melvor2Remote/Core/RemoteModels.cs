@@ -272,6 +272,7 @@ public sealed class EquipmentSlotSummaryDto
     public string? EquippedItemName { get; set; }
     public string? IconUrl { get; set; }
     public int Quantity { get; set; }
+    public bool IsStack { get; set; }
     public bool IsOccupied { get; set; }
 }
 
@@ -290,6 +291,7 @@ public sealed class GearCandidateDto
     public string ItemId { get; set; } = "";
     public string Name { get; set; } = "";
     public string? IconUrl { get; set; }
+    /// <summary>In the slot when equipped, otherwise in the bank.</summary>
     public int Quantity { get; set; }
     /// <summary>Used up over time, so the whole stack is equipped.</summary>
     public bool IsStack { get; set; }
@@ -438,6 +440,8 @@ public sealed class SkillGearSlotDto
     public string? IconUrl { get; set; }
     public bool IsEquipped { get; set; }
     public bool IsLocked { get; set; }
+    /// <summary>Only for items worn as a stack, such as supplies.</summary>
+    public int? StackQuantity { get; set; }
 }
 
 public sealed class SkillGearDetailDto
