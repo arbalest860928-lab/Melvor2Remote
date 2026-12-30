@@ -352,7 +352,7 @@ public sealed class MockGameBridge : IGameBridge
                 new SlayerMasterDto
                 {
                     Id = "sm_master",
-                    Name = "鎖定",
+                    Name = "宗師屠殺者導師",
                     IsLocked = true,
                     UnlockConditions = new() { "屠殺者等級達到 60" }
                 }

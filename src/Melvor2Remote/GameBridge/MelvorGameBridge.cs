@@ -2135,7 +2135,7 @@ public sealed class MelvorGameBridge : IGameBridge
                 dto.SlayerMasters.Add(new SlayerMasterDto
                 {
                     Id = sm.Data.Id,
-                    Name = unlocked ? sm.Data.DisplayName?.Text ?? sm.Data.LocalId : LockedMask.Name(zh),
+                    Name = sm.Data.DisplayName?.Text ?? sm.Data.LocalId, // The game names a locked master too.
                     IconUrl = unlocked ? _icons.Register("slayer_" + sm.Data.Id, sm.Data.Icon) : null,
                     IsLocked = !unlocked,
                     UnlockConditions = unlocked ? new() : ExtractConditions(sm.Data.UnlockRequirements),

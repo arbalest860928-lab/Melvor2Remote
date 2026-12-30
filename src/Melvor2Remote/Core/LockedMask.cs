@@ -3,7 +3,7 @@ namespace Melvor2Remote.Core;
 /// <summary>
 /// Hides what a locked entry is, to the same degree as the game does on that page. Done before sending, so the
 /// phone never receives the hidden details. Each page's rule was read from the game's own views: shop purchases,
-/// combat areas, skills and seeds keep their name while locked, so they are not masked.
+/// combat areas, slayer masters, skills and seeds keep their name while locked, so they are not masked.
 /// </summary>
 public static class LockedMask
 {
