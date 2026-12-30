@@ -216,18 +216,25 @@
   // With a translucent status bar, iOS lays the page out in a viewport that is shorter than the screen
   // by the top safe area, although it paints the whole screen. dvh / svh / 100% / bottom:0 all inherit
   // that, so everything docked to the bottom floated above it by the notch height.
+  // Without it (icons added since the status bar changed), the page starts below the status bar and the top safe
+  // area is 0, but vh may still count the status bar, so take the height of the viewport itself.
   function syncAppHeight() {
     if (window.navigator.standalone !== true) return;
     const probe = document.createElement('div');
     probe.style.cssText = 'position:fixed;visibility:hidden;padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px)';
     document.body.appendChild(probe);
     const insets = probe.offsetHeight;
+    const topInset = parseFloat(getComputedStyle(probe).paddingTop);
     probe.remove();
     const portrait = window.matchMedia('(orientation: portrait)').matches;
     const { width, height } = window.screen; // iOS reports portrait dimensions in both orientations.
     const full = portrait ? Math.max(width, height) : Math.min(width, height);
     const gap = full - window.innerHeight;
     const root = document.documentElement.style;
+    if (portrait && !topInset) {
+      root.setProperty('--app-height', document.documentElement.clientHeight + 'px');
+      return;
+    }
     // A larger gap means the app really is in a smaller window (iPad Split View / Stage Manager).
     if (gap >= 0 && gap <= insets + 1) root.setProperty('--app-height', full + 'px');
     else root.removeProperty('--app-height');
