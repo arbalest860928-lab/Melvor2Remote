@@ -209,8 +209,8 @@ public sealed class RemoteHttpServer : IDisposable
                 start_url = startUrl,
                 scope = "/",
                 display = "standalone",
-                background_color = "#111318",
-                theme_color = "#111318",
+                background_color = "#151413",
+                theme_color = "#151413",
                 icons = new[]
                 {
                     new { src = "/app-icon-192.png", sizes = "192x192", type = "image/png", purpose = "any" },
