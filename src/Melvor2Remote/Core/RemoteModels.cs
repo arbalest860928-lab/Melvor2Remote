@@ -272,6 +272,7 @@ public sealed class EquipmentSlotSummaryDto
     public string? EquippedItemName { get; set; }
     public string? IconUrl { get; set; }
     public int Quantity { get; set; }
+    public bool IsStack { get; set; }
     public bool IsOccupied { get; set; }
 }
 
@@ -279,6 +280,8 @@ public sealed class GearSlotDetailDto
 {
     public string SlotId { get; set; } = "";
     public string SlotName { get; set; } = "";
+    public bool IsLocked { get; set; }
+    public List<string> UnlockConditions { get; set; } = new();
     public GearCandidateDto? Equipped { get; set; }
     public List<GearCandidateDto> Candidates { get; set; } = new();
 }
@@ -288,7 +291,10 @@ public sealed class GearCandidateDto
     public string ItemId { get; set; } = "";
     public string Name { get; set; } = "";
     public string? IconUrl { get; set; }
+    /// <summary>In the slot when equipped, otherwise in the bank.</summary>
     public int Quantity { get; set; }
+    /// <summary>Used up over time, so the whole stack is equipped.</summary>
+    public bool IsStack { get; set; }
     public bool IsEquipped { get; set; }
     public bool RequirementsMet { get; set; } = true;
     public List<RequirementLineDto> Requirements { get; set; } = new();
@@ -411,6 +417,121 @@ public sealed class SkillListEntryDto
     public List<SkillCategoryDto> Categories { get; set; } = new();
     /// <summary>Fishing only: one bait is used at every spot.</summary>
     public FishingBaitDto? Bait { get; set; }
+    /// <summary>Astrology only: the bonus found while studying. Null while there is none.</summary>
+    public AstrologyBonusDto? AstrologyBonus { get; set; }
+    /// <summary>Skills that can hurt the player. Health is shared with combat, the chosen food is not. Null for the others.</summary>
+    public SkillFoodDto? Food { get; set; }
+    /// <summary>This skill's own equipment. What fits each slot is only read when the player opens it.</summary>
+    public List<SkillGearSlotDto> Gear { get; set; } = new();
+}
+
+public sealed class SkillFoodDto
+{
+    public FoodSlotDto? Selected { get; set; }
+    public List<FoodSlotDto> Options { get; set; } = new();
+    /// <summary>The game eats by itself at or below this health. 0 while no food is chosen.</summary>
+    public int AutoEatHp { get; set; }
+}
+
+public sealed class SkillGearSlotDto
+{
+    /// <summary>The equipped item, or the kind of item the slot takes while it is empty.</summary>
+    public string Name { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public bool IsEquipped { get; set; }
+    public bool IsLocked { get; set; }
+    /// <summary>Only for items worn as a stack, such as supplies.</summary>
+    public int? StackQuantity { get; set; }
+}
+
+public sealed class SkillGearDetailDto
+{
+    public List<GearSlotDetailDto> Slots { get; set; } = new();
+}
+
+/// <summary>A found bonus does nothing until it is activated, and no other bonus can be found while it waits.</summary>
+public sealed class AstrologyBonusDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public List<string> Effects { get; set; } = new();
+    public int ChargesLeft { get; set; }
+    public bool IsActivated { get; set; }
+}
+
+/// <summary>One unlocked agility course. The chosen path decides the chances, the time and what is found on the way.</summary>
+public sealed class AgilityCourseDto
+{
+    public List<AgilityPathDto> Paths { get; set; } = new();
+    /// <summary>Null until the player chooses a path. The game cannot start the course before that.</summary>
+    public string? SelectedPathId { get; set; }
+    /// <summary>The path being run. Choosing another one does not switch a running course.</summary>
+    public string? RunningPathId { get; set; }
+    public int PlayerHp { get; set; }
+    public List<AgilityTechniqueDto> Techniques { get; set; } = new(); // Of the chosen path, as are Finds.
+    public List<ItemAmountDto> Rewards { get; set; } = new();
+    public List<TimedRewardDto> TimedRewards { get; set; } = new();
+    public List<ItemAmountDto> Finds { get; set; } = new();
+}
+
+public sealed class AgilityPathDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public double SuccessChance { get; set; } // 0..1, for the whole path without a single fail.
+    public double Seconds { get; set; }
+    public double Xp { get; set; }
+    public int MaxDamage { get; set; } // Worst single fail.
+}
+
+/// <summary>All obstacles of a path that need the same technique. Traps ignore technique levels.</summary>
+public sealed class AgilityTechniqueDto
+{
+    public string Name { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public bool IsTrap { get; set; }
+    public int Level { get; set; }
+    public int Count { get; set; }
+    public int Difficulty { get; set; } // Of the hardest obstacle.
+    public double LowestChance { get; set; } // 0..1
+}
+
+public sealed class ItemAmountDto
+{
+    public string Name { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public long Quantity { get; set; }
+    public double Chance { get; set; } = 1;
+}
+
+public sealed class TimedRewardDto
+{
+    public double WithinSeconds { get; set; }
+    public double Chance { get; set; }
+    public List<ItemAmountDto> Items { get; set; } = new();
+}
+
+/// <summary>One unlocked constellation: what a study gives and how far the nodes are.</summary>
+public sealed class ConstellationDto
+{
+    public double Xp { get; set; }
+    public double KnowledgePerStudy { get; set; }
+    public double Knowledge { get; set; }
+    public double PreviousNodeKnowledge { get; set; }
+    public double? NextNodeKnowledge { get; set; } // Null when study opens no more minor nodes.
+    public NodeProgressDto MinorNodes { get; set; } = new();
+    public NodeProgressDto MajorNodes { get; set; } = new();
+    public int? MinorNodesUntilMajor { get; set; }
+    public List<ItemAmountDto> Skills { get; set; } = new(); // The skills its nodes improve.
+}
+
+public sealed class NodeProgressDto
+{
+    public int Unlocked { get; set; }
+    public int Total { get; set; }
+    public int Available { get; set; } // Unlocks the player has earned and not used.
+    public bool CanUnlock { get; set; } // False when every remaining node still has other requirements.
 }
 
 public sealed class FishingBaitDto
@@ -481,6 +602,8 @@ public sealed class SkillRecipeDto
     public double IntervalSeconds { get; set; }
     public RecipeCountInfoDto ItemInfo { get; set; } = new();
     public FishingSpotDto? Fishing { get; set; }
+    public AgilityCourseDto? Agility { get; set; }
+    public ConstellationDto? Constellation { get; set; }
 }
 
 /// <summary>What the Overview shows for a skill that runs by itself, without being the active action.</summary>

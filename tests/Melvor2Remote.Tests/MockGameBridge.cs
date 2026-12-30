@@ -19,6 +19,9 @@ public sealed class MockGameBridge : IGameBridge
     private string _activeSkill = "smithing";
     private string _activeRecipe = "iron_platebody";
     private string? _bait = "basic_bait";
+    private readonly Dictionary<string, string?> _agilityPath = new() { ["rooftops"] = "steady" };
+    private string? _runningPath;
+    private bool _bonusActivated;
     private readonly Dictionary<string, string?> _priority = new() { ["sardine_shoal"] = "raw_sardine" };
     private int _playerHp = 260;
     private const int PlayerMaxHp = 400;
@@ -311,7 +314,8 @@ public sealed class MockGameBridge : IGameBridge
             EquipmentSlots = new()
             {
                 new EquipmentSlotSummaryDto { SlotId = "weapon", SlotName = "主手", EquippedItemId = "sword_bronze", EquippedItemName = "青銅長劍", IconUrl = "/api/icon/sword_bronze", Quantity = 1, IsOccupied = true },
-                new EquipmentSlotSummaryDto { SlotId = "body", SlotName = "身體", EquippedItemId = null, EquippedItemName = null, IsOccupied = false }
+                new EquipmentSlotSummaryDto { SlotId = "body", SlotName = "身體", EquippedItemId = null, EquippedItemName = null, IsOccupied = false },
+                new EquipmentSlotSummaryDto { SlotId = "ammo", SlotName = "彈藥", EquippedItemId = "stone_arrow", EquippedItemName = "石箭矢", IconUrl = "/api/icon/stone_arrow", Quantity = 1840, IsStack = true }
             },
             BuffGroups = new()
             {
@@ -552,6 +556,8 @@ public sealed class MockGameBridge : IGameBridge
                     new SkillListEntryDto { Id = "mining", Name = "採礦", IconUrl = "/api/icon/ore_iron", Level = 41, LevelCap = 99, Progress = 0.62 },
                     BuildWoodcutting(),
                     BuildFishing(),
+                    BuildAgility(),
+                    BuildAstrology(),
                     new SkillListEntryDto { Id = "cooking", Name = "烹飪", Level = 31, LevelCap = 99, Progress = 0.74 },
                     new SkillListEntryDto { Id = "firemaking", Name = "生火", Level = 27, LevelCap = 99, Progress = 0.36 },
                     new SkillListEntryDto
@@ -561,7 +567,8 @@ public sealed class MockGameBridge : IGameBridge
                         Level = 22,
                         LevelCap = 99,
                         Progress = 0.3,
-                        IsFarming = true
+                        IsFarming = true,
+                        Gear = BuildGear()
                     },
                     new SkillListEntryDto
                     {
@@ -713,6 +720,169 @@ public sealed class MockGameBridge : IGameBridge
                                 Tree("willow", "柳樹", 25),
                                 LockedMask.Apply(Tree("maple", "楓樹", 35), "鎖定", keepShape: true),
                                 LockedMask.Apply(Tree("yew", "紫杉", 50), "???", keepShape: true)
+                            }
+                        }
+                    }
+                }
+            }
+        };
+    }
+
+    private SkillFoodDto AgilityFood()
+    {
+        FoodSlotDto Food(string id, string name, int heal) => new()
+        {
+            ItemId = id, Name = name, IconUrl = "/api/icon/" + id, Quantity = _bank["shrimp_cooked"].Qty, HealAmount = heal, AutoEatHealAmount = heal
+        };
+        var options = new List<FoodSlotDto> { Food("shrimp_cooked", "烤蝦", 60) };
+        return new SkillFoodDto
+        {
+            Options = options,
+            Selected = options.FirstOrDefault(f => f.ItemId == _agilityFood),
+            AutoEatHp = _agilityFood == null ? 0 : PlayerMaxHp / 4
+        };
+    }
+
+    private SkillListEntryDto BuildAgility()
+    {
+        static ItemAmountDto Item(string id, string name, long qty, double chance = 1) =>
+            new() { Name = name, IconUrl = "/api/icon/item_" + id, Quantity = qty, Chance = chance };
+        SkillRecipeDto Course(string id, string name, List<IngredientCostDto> cost)
+        {
+            string? selected = _agilityPath.GetValueOrDefault(id);
+            bool active = _activeSkill == "agility" && _activeRecipe == id;
+            return new SkillRecipeDto
+            {
+                Id = id,
+                CategoryId = "town",
+                Name = name,
+                IconUrl = "/api/icon/rec_" + id,
+                IsActive = active,
+                CanStart = selected != null && cost.All(c => !c.Insufficient),
+                BlockedReason = selected == null ? "先選路線" : null,
+                ItemInfo = new RecipeCountInfoDto { CraftableTimes = cost.Count == 0 ? null : (int)cost.Min(c => c.Available / c.Required), Ingredients = cost },
+                Agility = new AgilityCourseDto
+                {
+                    SelectedPathId = selected,
+                    RunningPathId = active ? _runningPath : null,
+                    PlayerHp = 85,
+                    Paths = new()
+                    {
+                        new() { Id = "steady", Name = "安穩路線", SuccessChance = 0.774, Seconds = 24.6, Xp = 132, MaxDamage = 30 },
+                        new() { Id = "daring", Name = "驚險路線", SuccessChance = 0.38, Seconds = 17.25, Xp = 208, MaxDamage = 95 },
+                        new() { Id = "easy", Name = "暖身路線", SuccessChance = 1, Seconds = 31, Xp = 74.5, MaxDamage = 12 }
+                    },
+                    Techniques = selected == null ? new() : new()
+                    {
+                        new() { Name = "陷阱", IsTrap = true, Count = 1, LowestChance = 0.8 },
+                        new() { Name = "平衡", IconUrl = "/api/icon/tech_balance", Level = 12, Count = 3, Difficulty = 14, LowestChance = 0.926 },
+                        new() { Name = "攀爬", IconUrl = "/api/icon/tech_climb", Level = 18, Count = 2, Difficulty = 15, LowestChance = 1 }
+                    },
+                    Rewards = new() { Item("gp", "金幣", 1250) },
+                    TimedRewards = selected == null ? new() : new() { new() { WithinSeconds = 30, Chance = 0.25, Items = new() { Item("mark", "靈巧徽記", 1) } } },
+                    Finds = selected == null ? new() : new() { Item("feather", "羽毛", 5, 0.12), Item("gem", "失落的寶石", 1, 0.004) }
+                }
+            };
+        }
+
+        return new SkillListEntryDto
+        {
+            Id = "agility",
+            Name = "敏捷",
+            Level = 24,
+            LevelCap = 99,
+            Progress = 0.4,
+            IsActive = _activeSkill == "agility",
+            ActiveCategoryId = "town",
+            Food = AgilityFood(),
+            Gear = BuildGear(),
+            Categories = new()
+            {
+                new SkillCategoryDto
+                {
+                    Id = "town",
+                    Name = "城鎮",
+                    Subcategories = new()
+                    {
+                        new SkillSubcategoryDto
+                        {
+                            Id = "default",
+                            Recipes = new()
+                            {
+                                Course("rooftops", "屋頂跑道", new() { new() { Id = "gp", Name = "金幣", IconUrl = "/api/icon/item_gp", Required = 200, Available = 58400, IsCurrency = true } }),
+                                Course("harbour", "港口跑道", new()),
+                                new SkillRecipeDto { Id = "locked_course", CategoryId = "town", Name = "懸崖跑道", IsLocked = true, UnlockConditions = new() { "敏捷等級達到 40" } }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+    }
+
+    private SkillListEntryDto BuildAstrology()
+    {
+        static ItemAmountDto Skill(string id, string name) => new() { Name = name, IconUrl = "/api/icon/entity_" + id };
+        SkillRecipeDto Constellation(string id, string name, ConstellationDto info) => new()
+        {
+            Id = id,
+            CategoryId = "sky",
+            Name = name,
+            IconUrl = "/api/icon/rec_" + id,
+            IsActive = _activeSkill == "astrology" && _activeRecipe == id,
+            CanStart = true,
+            IntervalSeconds = 3,
+            Constellation = info
+        };
+
+        return new SkillListEntryDto
+        {
+            Id = "astrology",
+            Name = "占星",
+            Level = 19,
+            LevelCap = 99,
+            Progress = 0.7,
+            IsActive = _activeSkill == "astrology",
+            ActiveCategoryId = "sky",
+            AstrologyBonus = new AstrologyBonusDto
+            {
+                Id = "meteor",
+                Name = "流星雨",
+                IconUrl = "/api/icon/astro_meteor",
+                Effects = new() { "+10% 技能經驗", "-5% 動作間隔" },
+                ChargesLeft = 50,
+                IsActivated = _bonusActivated
+            },
+            Categories = new()
+            {
+                new SkillCategoryDto
+                {
+                    Id = "sky",
+                    Name = "星座",
+                    Subcategories = new()
+                    {
+                        new SkillSubcategoryDto
+                        {
+                            Id = "default",
+                            Recipes = new()
+                            {
+                                Constellation("deedree", "迪德莉", new()
+                                {
+                                    Xp = 25, KnowledgePerStudy = 1.2, Knowledge = 1234, PreviousNodeKnowledge = 1000, NextNodeKnowledge = 1500,
+                                    MinorNodes = new() { Unlocked = 5, Total = 12, Available = 1, CanUnlock = true },
+                                    MajorNodes = new() { Unlocked = 1, Total = 3 },
+                                    MinorNodesUntilMajor = 3,
+                                    Skills = new() { Skill("woodcutting", "伐木"), Skill("farming", "農耕") }
+                                }),
+                                Constellation("iridan", "伊里丹", new()
+                                {
+                                    Xp = 60, KnowledgePerStudy = 1, Knowledge = 25200, PreviousNodeKnowledge = 25000,
+                                    MinorNodes = new() { Unlocked = 11, Total = 12, Available = 1 },
+                                    MajorNodes = new() { Unlocked = 2, Total = 3 },
+                                    MinorNodesUntilMajor = 1,
+                                    Skills = new() { Skill("mining", "採礦") }
+                                }),
+                                new SkillRecipeDto { Id = "locked_constellation", CategoryId = "sky", Name = "阿美莉亞", IsLocked = true, UnlockConditions = new() { "占星等級達到 30" } }
                             }
                         }
                     }
@@ -892,8 +1062,65 @@ public sealed class MockGameBridge : IGameBridge
         };
     }
 
+    private string? _agilityFood;
+    private readonly Dictionary<string, string> _worn = new() { ["boots"] = "boots_iron" };
+    private static readonly (string Id, string Slot, string Name, string Effect, int Stack, bool Usable)[] Tools =
+    [
+        ("boots_iron", "boots", "鐵釘跑鞋", "Agility 速度 +5%", 0, true),
+        ("boots_steel", "boots", "鋼釘跑鞋", "Agility 速度 +8%", 0, true),
+        ("boots_rune", "boots", "符文跑鞋", "Agility 速度 +15%", 0, false),
+        ("chalk", "supply", "防滑粉", "成功率 +3%", 240, true)
+    ];
+    private static readonly (string Id, string Name)[] ToolSlots = [("boots", "跑鞋"), ("supply", "耗材"), ("charm", "護符")];
+
+    private List<SkillGearSlotDto> BuildGear()
+    {
+        var list = ToolSlots.Select(s =>
+        {
+            var worn = Tools.FirstOrDefault(t => t.Id == _worn.GetValueOrDefault(s.Id));
+            return new SkillGearSlotDto { Name = worn.Name ?? s.Name, IconUrl = "/api/icon/" + (worn.Id ?? "toolslot_" + s.Id), IsEquipped = worn.Id != null, StackQuantity = worn.Stack > 0 ? worn.Stack : null };
+        }).ToList();
+        list.Add(new SkillGearSlotDto { Name = "鎖定", IsLocked = true });
+        return list;
+    }
+
+    public SkillGearDetailDto GetSkillGear(string skillId)
+    {
+        static GearCandidateDto Candidate((string Id, string Slot, string Name, string Effect, int Stack, bool Usable) t, bool worn) => new()
+        {
+            ItemId = t.Id, Name = t.Name, IconUrl = "/api/icon/" + t.Id, Quantity = Math.Max(1, t.Stack), IsStack = t.Stack > 0,
+            IsEquipped = worn, RequirementsMet = t.Usable, Effects = new() { t.Effect },
+            Requirements = t.Usable ? new() : new() { new RequirementLineDto { Text = "Agility 等級達到 80" } }
+        };
+        lock (_lock)
+        {
+            var dto = new SkillGearDetailDto();
+            foreach (var (id, name) in ToolSlots)
+            {
+                var wornId = _worn.GetValueOrDefault(id);
+                dto.Slots.Add(new GearSlotDetailDto
+                {
+                    SlotId = id,
+                    SlotName = name,
+                    Equipped = wornId == null ? null : Candidate(Tools.First(t => t.Id == wornId), true),
+                    Candidates = Tools.Where(t => t.Slot == id && t.Id != wornId).Select(t => Candidate(t, false)).ToList()
+                });
+            }
+            dto.Slots.Add(new GearSlotDetailDto { SlotId = "extra", SlotName = "鎖定", IsLocked = true, UnlockConditions = new() { "Agility 等級達到 60" } });
+            return dto;
+        }
+    }
+
     public GearSlotDetailDto GetGearSlotDetail(string slotId)
     {
+        if (slotId == "ammo")
+            return new GearSlotDetailDto
+            {
+                SlotId = slotId,
+                SlotName = "彈藥",
+                Equipped = new GearCandidateDto { ItemId = "stone_arrow", Name = "石箭矢", IconUrl = "/api/icon/stone_arrow", Quantity = 1840, IsStack = true, IsEquipped = true },
+                Candidates = new() { new GearCandidateDto { ItemId = "iron_arrow", Name = "鐵箭矢", IconUrl = "/api/icon/iron_arrow", Quantity = 1250000, IsStack = true } }
+            };
         return new GearSlotDetailDto
         {
             SlotId = slotId,
@@ -966,6 +1193,7 @@ public sealed class MockGameBridge : IGameBridge
                     _customEatPct = Math.Clamp(req.CustomPercent, 5, 95);
                     return CommandResult.Success($"自動進食已切換為 {_eatMode}");
                 case "eat_once":
+                    if (req.SkillId == "agility" && _agilityFood == null) return CommandResult.Fail("還沒選擇食物。");
                     _playerHp = Math.Min(PlayerMaxHp, _playerHp + 60);
                     return CommandResult.Success("已進食烤蝦 +60 HP");
                 case "stop":
@@ -993,6 +1221,11 @@ public sealed class MockGameBridge : IGameBridge
                 case "start_skill":
                 case "start_recipe":
                     if (req.RecipeId == "mythril_plate") return CommandResult.Fail("尚未解鎖");
+                    if (req.SkillId == "agility")
+                    {
+                        _runningPath = _agilityPath.GetValueOrDefault(req.RecipeId ?? "");
+                        if (_runningPath == null) return CommandResult.Fail("請先選擇路線。");
+                    }
                     _activeSkill = req.SkillId ?? "smithing";
                     _activeRecipe = req.RecipeId ?? _activeRecipe;
                     return CommandResult.Success("已開始製作");
@@ -1002,6 +1235,27 @@ public sealed class MockGameBridge : IGameBridge
                 case "fishing_bait":
                     _bait = string.IsNullOrEmpty(req.ItemId) ? null : req.ItemId;
                     return CommandResult.Success("已更新魚餌");
+                case "select_food":
+                    if (req.SkillId == "agility") _agilityFood = req.ItemId;
+                    return CommandResult.Success("已選擇食物");
+                case "skill_equip":
+                {
+                    var tool = Tools.FirstOrDefault(t => t.Id == req.ItemId && t.Slot == req.SlotId);
+                    if (tool.Id == null || !tool.Usable) return CommandResult.Fail("無法穿上");
+                    _worn[req.SlotId!] = tool.Id;
+                    return CommandResult.Success($"已穿上{tool.Name}");
+                }
+                case "skill_unequip":
+                    if (_worn.GetValueOrDefault(req.SlotId ?? "") != req.ItemId) return CommandResult.Fail("已經不在裝備欄了");
+                    _worn.Remove(req.SlotId!);
+                    return CommandResult.Success("已卸下");
+                case "agility_path":
+                    _agilityPath[req.RecipeId ?? ""] = req.ItemId;
+                    return CommandResult.Success("已選擇路線");
+                case "astrology_activate":
+                    if (req.ItemId != "meteor") return CommandResult.Fail("這個加成已經不在了");
+                    _bonusActivated = true;
+                    return CommandResult.Success("已啟用加成");
                 case "sell_item":
                     if (req.ItemId == null || !_bank.TryGetValue(req.ItemId, out var entry))
                         return CommandResult.Fail("找不到物品");

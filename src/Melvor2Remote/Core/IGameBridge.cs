@@ -13,6 +13,7 @@ public interface IGameBridge
     QuestsSnapshotDto GetQuestsSnapshot();
     CompletionSnapshotDto GetCompletionSnapshot();
     GearSlotDetailDto GetGearSlotDetail(string slotId);
+    SkillGearDetailDto GetSkillGear(string skillId);
     CommandResult ExecuteCommand(CommandRequest request);
     (byte[] Bytes, string ContentType, string ETag)? GetIcon(string iconKey);
 }

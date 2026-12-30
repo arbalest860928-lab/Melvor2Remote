@@ -10,6 +10,7 @@ using GamesByMalcs.Melvor2.Components.CraftingAction;
 using GamesByMalcs.Melvor2.Components.Equipment;
 using GamesByMalcs.Melvor2.Components.Experience;
 using GamesByMalcs.Melvor2.Components.Inventories;
+using GamesByMalcs.Melvor2.Components.ItemEquipping;
 using GamesByMalcs.Melvor2.Components.ItemSales;
 using GamesByMalcs.Melvor2.Components.Loadouts;
 using GamesByMalcs.Melvor2.Components.MagicSpells;
@@ -19,6 +20,7 @@ using GamesByMalcs.Melvor2.Components.Prayers;
 using GamesByMalcs.Melvor2.Components.Shop;
 using GamesByMalcs.Melvor2.Components.SlayerTasks;
 using GamesByMalcs.Melvor2.Components.Toolbelt;
+using GamesByMalcs.Melvor2.Components.ToolbeltEquipping;
 using GamesByMalcs.Melvor2.Conditions;
 using GamesByMalcs.Melvor2.Core.InventoryWalletTransactions;
 using GamesByMalcs.Melvor2.Data;
@@ -468,14 +470,14 @@ public sealed class MelvorGameBridge : IGameBridge
             foreach (var entity in _skillEntities)
             {
                 if (!IsSkillDisplayed(entity)) continue;
-                if (entity is FarmingEntity)
+                var entry = entity is FarmingEntity ? BuildFarmingSkillEntry(entity, zh) : BuildSkillListEntry(game, entity, zh);
+                if (entry == null) continue;
+                if (!entry.IsLocked)
                 {
-                    result.Skills.Add(BuildFarmingSkillEntry(entity, zh));
-                    continue;
+                    entry.Food = BuildSkillFood(entity);
+                    entry.Gear = BuildSkillGear(entity, zh);
                 }
-
-                var entry = BuildSkillListEntry(game, entity, zh);
-                if (entry != null) result.Skills.Add(entry);
+                result.Skills.Add(entry);
             }
 
             result.Farming = BuildFarmingDetail(zh);
@@ -901,13 +903,57 @@ public sealed class MelvorGameBridge : IGameBridge
             {
                 if (stack.Quantity <= 0 || stack.Item == null) continue;
                 if (!stack.Item.Capabilities.TryGet<EquipmentCapability>(out var eqCap) || eqCap == null) continue;
-                if (eqCap.OccupiesSlots == null || !eqCap.OccupiesSlots.Contains(targetSlot.Slot)) continue;
+                if (!FitsSlot(eqCap, targetSlot.Slot)) continue;
+                // An item can only be worn once, but a stack that is already worn can be topped up.
+                if (_combat.Equipment.IsItemEquipped(stack.Item) && !(eqCap.CanEquipQuantity && currentEquip?.Item == stack.Item)) continue;
 
                 dto.Candidates.Add(BuildGearCandidate(stack.Item, eqCap, stack.Quantity, false, currentEquip?.Equipment));
             }
 
             return dto;
         }, label: "GetGearSlotDetail");
+    }
+
+    public SkillGearDetailDto GetSkillGear(string skillId)
+    {
+        return _dispatcher.Invoke(() =>
+        {
+            var dto = new SkillGearDetailDto();
+            var entity = _skillEntities.FirstOrDefault(e => e.Id == skillId);
+            if (_bank == null || _isComputingOffline() || FindSkillGear(entity) is not { } gear || !IsSkillUnlocked(entity!)) return dto;
+            bool zh = IsChinese(GetLocale());
+
+            var tools = new List<(Item Item, ToolbeltCapability Tool, int Quantity)>();
+            foreach (var stack in _bank.Inventory.Stacks)
+                if (stack.Quantity > 0 && stack.Item != null && stack.Item.Capabilities.TryGet<ToolbeltCapability>(out var tool))
+                    tools.Add((stack.Item, tool, stack.Quantity));
+
+            foreach (var slot in EnumerateSkillGearSlots(gear.Toolbelt))
+            {
+                bool unlocked = AreConditionsMet(slot.Slot.UnlockRequirements);
+                var detail = new GearSlotDetailDto
+                {
+                    SlotId = slot.Slot.Id,
+                    SlotName = unlocked ? slot.Slot.DisplayName?.Text ?? slot.Slot.LocalId : LockedMask.Name(zh),
+                    IsLocked = !unlocked,
+                    UnlockConditions = unlocked ? new() : ExtractConditions(slot.Slot.UnlockRequirements)
+                };
+                dto.Slots.Add(detail);
+                if (!unlocked) continue;
+
+                if (slot.Equipped != null)
+                    detail.Equipped = BuildToolCandidate(gear.Toolbelt, slot.Equipped.Item, slot.Equipped.Toolbelt, slot.Quantity, true);
+                foreach (var (item, tool, quantity) in tools)
+                {
+                    if (tool.FitsInSlot != slot.Slot.FitsType) continue;
+                    // An item can only be worn once, but a stack that is already worn can be topped up.
+                    if (gear.Toolbelt.IsItemEquipped(item) && !(tool.CanEquipQuantity && slot.Equipped?.Item == item)) continue;
+                    detail.Candidates.Add(BuildToolCandidate(gear.Toolbelt, item, tool, quantity, false));
+                }
+                detail.Candidates = detail.Candidates.OrderByDescending(c => c.RequirementsMet).ToList();
+            }
+            return dto;
+        }, label: "GetSkillGear");
     }
 
     public CommandResult ExecuteCommand(CommandRequest req)
@@ -932,16 +978,20 @@ public sealed class MelvorGameBridge : IGameBridge
                 return req.Action switch
                 {
                     "stop" => CmdStop(game),
-                    "eat_once" => CmdEatOnce(),
+                    "eat_once" => CmdEatOnce(req.SkillId),
                     "eat_mode" => CmdEatMode(req),
-                    "select_food" => CmdSelectFood(game, req.ItemId),
+                    "select_food" => CmdSelectFood(game, req.SkillId, req.ItemId),
                     "select_stance" => CmdSelectStance(req.StanceId),
                     "start_fight" => CmdStartFight(req.AreaId, req.EnemyId, req.DungeonId),
                     "start_skill" => CmdStartSkill(req.SkillId, req.CategoryId, req.RecipeId),
                     "fishing_priority" => CmdFishingPriority(req.RecipeId, req.ItemId),
                     "fishing_bait" => CmdFishingBait(req.ItemId),
+                    "agility_path" => CmdAgilityPath(req.RecipeId, req.ItemId),
+                    "astrology_activate" => CmdAstrologyActivate(req.ItemId),
                     "equip_item" => CmdEquipItem(game, req.SlotId, req.ItemId),
                     "unequip_item" => CmdUnequipItem(game, req.ItemId),
+                    "skill_equip" => CmdSkillEquip(game, req.SkillId, req.SlotId, req.ItemId),
+                    "skill_unequip" => CmdSkillUnequip(req.SkillId, req.SlotId, req.ItemId),
                     "swap_loadout" => CmdSwapLoadout(req.LoadoutId),
                     "toggle_buff" => CmdToggleBuff(req.BuffType, req.BuffId),
                     "slayer_action" => CmdSlayerAction(req.MasterId, req.BuffType),
@@ -993,12 +1043,25 @@ public sealed class MelvorGameBridge : IGameBridge
         return CommandResult.Success("Stopped.");
     }
 
-    private CommandResult CmdEatOnce()
+    /// <summary>Combat's food without a skill id. A skill that can hurt the player has its own.</summary>
+    private FoodComponent? FindFood(string? skillId)
     {
-        if (_combat?.Food.SelectedFood == null) return CommandResult.Fail("No food equipped.");
-        string name = SafePlural(_combat.Food.SelectedFood.Item.DisplayName, 1);
-        _combat.Food.ManualEat();
-        return CommandResult.Success(IsChinese(GetLocale()) ? $"已吃一個{name}" : $"Ate 1 {name}.");
+        if (string.IsNullOrEmpty(skillId)) return _combat?.Food;
+        var entity = _skillEntities.FirstOrDefault(e => e.Id == skillId);
+        return entity != null && IsSkillUnlocked(entity) ? entity.Components.Values.OfType<FoodComponent>().FirstOrDefault() : null;
+    }
+
+    private CommandResult CmdEatOnce(string? skillId)
+    {
+        bool zh = IsChinese(GetLocale());
+        var food = FindFood(skillId);
+        if (food?.SelectedFood == null || _combat == null) return CommandResult.Fail(zh ? "還沒選擇食物。" : "No food selected.");
+        // The game ignores eating at full health.
+        if (_combat.Player.Health.Current >= _combat.Player.Health.Max) return CommandResult.Fail(zh ? "生命值已滿。" : "Health is already full.");
+        string name = SafePlural(food.SelectedFood.Item.DisplayName, 1);
+        if (GetItemQty(food.SelectedFood.Item) <= 0) return CommandResult.Fail(zh ? $"{name}已經吃完了。" : $"Out of {name}.");
+        food.ManualEat();
+        return CommandResult.Success(zh ? $"已吃一個{name}" : $"Ate 1 {name}.");
     }
 
     private CommandResult CmdEatMode(CommandRequest req)
@@ -1015,12 +1078,13 @@ public sealed class MelvorGameBridge : IGameBridge
         return CommandResult.Success($"Eat mode set to {mode}.");
     }
 
-    private CommandResult CmdSelectFood(Game game, string? itemId)
+    private CommandResult CmdSelectFood(Game game, string? skillId, string? itemId)
     {
-        if (_combat == null || string.IsNullOrEmpty(itemId)) return CommandResult.Fail("Invalid food.");
+        var food = FindFood(skillId);
+        if (food == null || string.IsNullOrEmpty(itemId)) return CommandResult.Fail("Invalid food.");
         if (!game.Data.GetDataRegistryOutput<Item>().TryGetObjectById(itemId, out var item) || item == null)
             return CommandResult.Fail("Food item not found.");
-        _combat.Food.SelectFood(item);
+        food.SelectFood(item);
         return CommandResult.Success($"Selected {SafePlural(item.DisplayName, 1)}.");
     }
 
@@ -1100,6 +1164,32 @@ public sealed class MelvorGameBridge : IGameBridge
         return CommandResult.Success(bait == null ? "Bait cleared." : $"Bait: {SafePlural(bait.DisplayName, 1)}.");
     }
 
+    /// <summary>Only chooses, like the game. A running course stays on its path, because switching pays the entry cost again.</summary>
+    private CommandResult CmdAgilityPath(string? courseId, string? pathId)
+    {
+        var entity = _skillEntities.OfType<AgilityEntity>().FirstOrDefault();
+        var course = entity?.Action.Courses.Values.FirstOrDefault(c => c.Course.Id == courseId);
+        if (entity == null || course == null) return CommandResult.Fail("Course not found.");
+        if (!IsSkillUnlocked(entity) || !AreConditionsMet(course.Course.DisplayRequirements) || !AreConditionsMet(course.Course.Requirements))
+            return CommandResult.Fail("Course is locked.");
+        var path = course.ActivePaths.Values.FirstOrDefault(p => p.Path.Id == pathId);
+        if (path == null) return CommandResult.Fail("Path not found.");
+        course.SelectPath(path);
+        return CommandResult.Success($"Path: {path.Path.DisplayName?.Text}.");
+    }
+
+    /// <summary>The id is the bonus the player saw. It may have been skipped or replaced since.</summary>
+    private CommandResult CmdAstrologyActivate(string? eventId)
+    {
+        var entity = _skillEntities.OfType<AstrologyEntity>().FirstOrDefault();
+        if (entity == null) return CommandResult.Fail("Skill not found.");
+        if (!IsSkillUnlocked(entity)) return CommandResult.Fail("Skill is locked.");
+        var bonus = entity.Action.ActiveBonuses;
+        if (bonus == null || bonus.Event.Id != eventId) return CommandResult.Fail("This bonus is gone.");
+        bonus.Activate();
+        return CommandResult.Success($"Activated {SafePlural(bonus.Event.DisplayName, 1)}.");
+    }
+
     private CommandResult CmdStartSkill(string? skillId, string? categoryId, string? recipeId)
     {
         if (string.IsNullOrEmpty(skillId) || string.IsNullOrEmpty(recipeId))
@@ -1160,7 +1250,12 @@ public sealed class MelvorGameBridge : IGameBridge
                     var course = ag.Courses.Values.FirstOrDefault(c => c.Course.Id == recipeId);
                     if (course == null) return CommandResult.Fail("Course not found.");
                     if (!AreConditionsMet(course.Course.DisplayRequirements) || !AreConditionsMet(course.Course.Requirements)) return CommandResult.Fail("Course is locked.");
-                    if (!ag.IsStarted || ag.CurrentCourse != course) ag.SelectCourse(course);
+                    if (ag.IsStarted && ag.CurrentCourse == course) return CommandResult.Success($"Running {course.Course.DisplayName?.Text}.");
+                    // The game ignores both cases without a message.
+                    if (course.SelectedPath == null) return CommandResult.Fail(IsChinese(GetLocale()) ? "請先選擇路線。" : "Choose a path first.");
+                    if (course.Course.EntryCost != null && ag.GetRecipeIngrendientsTransaction(course.Course.EntryCost).Validate() != InventoryWalletTransactionResult.Success)
+                        return CommandResult.Fail(IsChinese(GetLocale()) ? "入場材料不足。" : "Not enough for the entry cost.");
+                    ag.SelectCourse(course);
                     return CommandResult.Success($"Running {course.Course.DisplayName?.Text}.");
                 }
                 case AstrologyActionComponent ast:
@@ -1206,6 +1301,10 @@ public sealed class MelvorGameBridge : IGameBridge
         return CommandResult.Success($"Started {(match.Recipe as IDescribedObject)?.DisplayName?.Text ?? recipeId}.");
     }
 
+    /// <summary>OccupiesSlots lists only the extra slots an item blocks, such as the off hand of a two-handed weapon.</summary>
+    private static bool FitsSlot(EquipmentCapability gear, EquipmentSlot slot) =>
+        gear.Type == slot.FitsType && gear.OccupiesSlots?.Contains(slot) != true;
+
     private CommandResult CmdEquipItem(Game game, string? slotId, string? itemId)
     {
         if (_combat == null || _bank == null || string.IsNullOrEmpty(slotId) || string.IsNullOrEmpty(itemId))
@@ -1216,14 +1315,15 @@ public sealed class MelvorGameBridge : IGameBridge
             return CommandResult.Fail("Item not found.");
         int qty = _bank.Inventory.GetQuantity(item);
         if (qty <= 0) return CommandResult.Fail("Item not in bank.");
-        if (!item.Capabilities.TryGet<EquipmentCapability>(out var eqCap))
-            return CommandResult.Fail("Item cannot be equipped.");
+        // The game does not check the slot itself, so a wrong one would put the item where it does not belong.
+        if (!item.Capabilities.TryGet<EquipmentCapability>(out var eqCap) || !FitsSlot(eqCap, slot.Slot))
+            return CommandResult.Fail("Item does not fit this slot.");
         if (!AreConditionsMet(eqCap.Requirements))
             return CommandResult.Fail("Requirements not met.");
 
-        int equipQty = eqCap.CanEquipQuantity ? qty : 1;
-        bool ok = _combat.Equipment.TryEquipItem(item, equipQty, slot.Slot);
-        return ok ? CommandResult.Success($"Equipped {SafePlural(item.DisplayName, 1)}.") : CommandResult.Fail("Could not equip item.");
+        // Equipment.TryEquipItem only fills the slot. This one also takes the item out of the bank and puts the replaced gear back.
+        _combat.ItemEquipping.EquipItem(item, eqCap.CanEquipQuantity ? qty : 1, slot.Slot);
+        return EquipResult(item, _bank.Inventory.GetQuantity(item) < qty);
     }
 
     private CommandResult CmdUnequipItem(Game game, string? itemId)
@@ -1231,8 +1331,60 @@ public sealed class MelvorGameBridge : IGameBridge
         if (_combat == null || string.IsNullOrEmpty(itemId)) return CommandResult.Fail("Invalid item.");
         if (!game.Data.GetDataRegistryOutput<Item>().TryGetObjectById(itemId, out var item) || item == null)
             return CommandResult.Fail("Item not found.");
-        bool ok = _combat.Equipment.TryUnequipItem(item);
-        return ok ? CommandResult.Success($"Unequipped {SafePlural(item.DisplayName, 1)}.") : CommandResult.Fail("Could not unequip item.");
+        var slot = EnumerateEquipmentSlots(_combat.Equipment).FirstOrDefault(s => !s.IsEmpty && s.Equipped?.Item == item);
+        if (slot == null) return CommandResult.Fail("Item is not equipped.");
+        // Equipment.TryUnequipItem would destroy the item. This one returns it to the bank first.
+        _combat.ItemEquipping.UnequipSlot(slot.Slot);
+        return UnequipResult(item, !_combat.Equipment.IsItemEquipped(item));
+    }
+
+    // The game's equip methods return nothing, and do nothing when the bank has no room for what comes off.
+    private CommandResult EquipResult(Item item, bool ok)
+    {
+        bool zh = IsChinese(GetLocale());
+        string name = SafePlural(item.DisplayName, 1);
+        if (ok) return CommandResult.Success(zh ? $"已穿上{name}" : $"Equipped {name}.");
+        return CommandResult.Fail(zh ? $"無法穿上{name}，請確認倉庫有空位。" : $"Could not equip {name}. Check that the bank has room.");
+    }
+
+    private CommandResult UnequipResult(Item item, bool ok)
+    {
+        bool zh = IsChinese(GetLocale());
+        string name = SafePlural(item.DisplayName, 1);
+        if (ok) return CommandResult.Success(zh ? $"已卸下{name}" : $"Unequipped {name}.");
+        return CommandResult.Fail(zh ? $"無法卸下{name}，請確認倉庫有空位。" : $"Could not unequip {name}. Check that the bank has room.");
+    }
+
+    private (ToolbeltEquippingComponent Gear, IActiveToolbeltSlot Slot)? FindSkillGearSlot(string? skillId, string? slotId)
+    {
+        var entity = _skillEntities.FirstOrDefault(e => e.Id == skillId);
+        if (entity == null || !IsSkillUnlocked(entity) || FindSkillGear(entity) is not { } gear) return null;
+        var slot = EnumerateSkillGearSlots(gear.Toolbelt).FirstOrDefault(s => s.Slot.Id == slotId);
+        return slot == null ? null : (gear, slot);
+    }
+
+    /// <summary>Goes through the game's own equip step, which moves the items between the bank and the slot.</summary>
+    private CommandResult CmdSkillEquip(Game game, string? skillId, string? slotId, string? itemId)
+    {
+        if (_bank == null || string.IsNullOrEmpty(itemId) || FindSkillGearSlot(skillId, slotId) is not { } found) return CommandResult.Fail("Slot not found.");
+        if (!game.Data.GetDataRegistryOutput<Item>().TryGetObjectById(itemId, out var item) || item == null
+            || !item.Capabilities.TryGet<ToolbeltCapability>(out var tool) || tool.FitsInSlot != found.Slot.Slot.FitsType)
+            return CommandResult.Fail("Item does not fit this slot.");
+        if (!AreConditionsMet(tool.Requirements) || !AreConditionsMet(found.Slot.Slot.UnlockRequirements)) return CommandResult.Fail("Requirements not met.");
+        int owned = _bank.Inventory.GetQuantity(item);
+        if (owned <= 0) return CommandResult.Fail("Item not in bank.");
+        found.Gear.EquipItem(item, tool.CanEquipQuantity ? owned : 1, found.Slot.Slot);
+        return EquipResult(item, _bank.Inventory.GetQuantity(item) < owned);
+    }
+
+    /// <summary>The item id is what the player saw in the slot. It may have been swapped or used up since.</summary>
+    private CommandResult CmdSkillUnequip(string? skillId, string? slotId, string? itemId)
+    {
+        if (FindSkillGearSlot(skillId, slotId) is not { } found) return CommandResult.Fail("Slot not found.");
+        var item = found.Slot.Equipped?.Item;
+        if (item == null || item.Id != itemId) return CommandResult.Fail("Item is not equipped.");
+        found.Gear.UnequipSlot(found.Slot.Slot);
+        return UnequipResult(item, found.Slot.Equipped == null);
     }
 
     private CommandResult CmdSwapLoadout(string? loadoutId)
@@ -1666,6 +1818,83 @@ public sealed class MelvorGameBridge : IGameBridge
         };
     }
 
+    /// <summary>Food in the bank with what it heals for this owner. Combat and each dangerous skill have their own food choice and bonuses.</summary>
+    private List<FoodSlotDto> BuildFoods(FoodComponent food, out FoodSlotDto? selected)
+    {
+        selected = null;
+        var foods = new List<FoodSlotDto>();
+        if (_bank == null) return foods;
+        foreach (var stack in _bank.Inventory.Stacks)
+        {
+            if (stack.Quantity <= 0 || stack.Item == null) continue;
+            if (!stack.Item.Capabilities.TryGet<FoodCapability>(out var fc)) continue;
+            var stats = food.CreateStats(new FoodItem(stack.Item, fc));
+            int heal, autoHeal;
+            try { heal = stats.Healing.Value; autoHeal = stats.AutoEatHealing.Value; }
+            finally { stats.Destroy(); }
+
+            var dto = new FoodSlotDto
+            {
+                ItemId = stack.Item.Id,
+                Name = SafePlural(stack.Item.DisplayName, stack.Quantity),
+                IconUrl = _icons.Register("item_" + stack.Item.Id, stack.Item.Icon),
+                Quantity = stack.Quantity,
+                HealAmount = heal,
+                AutoEatHealAmount = autoHeal,
+                Effects = ExtractModifierDescriptions(fc.Bonuses?.Modifiers)
+            };
+            foods.Add(dto);
+            if (food.SelectedFood?.Item == stack.Item) selected = dto;
+        }
+        return foods;
+    }
+
+    private SkillFoodDto? BuildSkillFood(GameEntity entity)
+    {
+        var food = entity.Components.Values.OfType<FoodComponent>().FirstOrDefault();
+        if (food == null || _combat == null) return null;
+        var dto = new SkillFoodDto { Options = BuildFoods(food, out var selected), Selected = selected };
+        if (selected != null && food.Stats != null)
+            dto.AutoEatHp = (int)Math.Round(food.Stats.AutoEatThreshold.Value * _combat.Player.Health.Max);
+        return dto;
+    }
+
+    private static ToolbeltEquippingComponent? FindSkillGear(GameEntity? entity) =>
+        entity?.Components.Values.OfType<ToolbeltEquippingComponent>().FirstOrDefault();
+
+    /// <summary>In the order of the game's own equipment grid, row by row.</summary>
+    private static IEnumerable<IActiveToolbeltSlot> EnumerateSkillGearSlots(ToolbeltComponent tb)
+    {
+        for (int y = tb.GridRangeY.Item1; y <= tb.GridRangeY.Item2; y++)
+            for (int x = tb.GridRangeX.Item1; x <= tb.GridRangeX.Item2; x++)
+                if (tb.TryGetSlotAtPosition(x, y, out var slot) && slot != null) yield return slot;
+    }
+
+    private List<SkillGearSlotDto> BuildSkillGear(GameEntity entity, bool zh)
+    {
+        var list = new List<SkillGearSlotDto>();
+        if (FindSkillGear(entity) is not { } gear) return list;
+        foreach (var slot in EnumerateSkillGearSlots(gear.Toolbelt))
+        {
+            // The game hides what a locked slot is for.
+            if (!AreConditionsMet(slot.Slot.UnlockRequirements))
+            {
+                list.Add(new SkillGearSlotDto { Name = LockedMask.Name(zh), IsLocked = true });
+                continue;
+            }
+            var item = slot.Equipped?.Item;
+            var type = slot.Slot.FitsType;
+            list.Add(new SkillGearSlotDto
+            {
+                Name = item != null ? SafePlural(item.DisplayName, 1) : slot.Slot.DisplayName?.Text ?? slot.Slot.LocalId,
+                IconUrl = item != null ? _icons.Register("item_" + item.Id, item.Icon) : _icons.Register("toolslot_" + type.Id, type.Icon),
+                IsEquipped = item != null,
+                StackQuantity = slot.Equipped?.Toolbelt.CanEquipQuantity == true ? slot.Quantity : null
+            });
+        }
+        return list;
+    }
+
     private CombatSnapshotDto? BuildCombatSnapshot(Game game, bool zh)
     {
         if (_combat == null) return null;
@@ -1688,35 +1917,7 @@ public sealed class MelvorGameBridge : IGameBridge
         bool canCrit = critChance > 0.0001 && critMult > 1.0001;
         int enemyMaxHitInclCrit = canCrit ? (int)Math.Ceiling(enemyMaxHit * critMult) : enemyMaxHit;
 
-        // Build foods list
-        FoodSlotDto? selectedFood = null;
-        var foods = new List<FoodSlotDto>();
-        if (_bank != null)
-        {
-            foreach (var stack in _bank.Inventory.Stacks)
-            {
-                if (stack.Quantity <= 0 || stack.Item == null) continue;
-                if (!stack.Item.Capabilities.TryGet<FoodCapability>(out var fc)) continue;
-                var fs = _combat.Food.CreateStats(new FoodItem(stack.Item, fc));
-                int heal = fc.BaseHealing;
-                int autoHeal = fc.BaseHealing;
-                try { heal = fs.Healing.Value; autoHeal = fs.AutoEatHealing.Value; }
-                finally { fs.Destroy(); }
-
-                var slotDto = new FoodSlotDto
-                {
-                    ItemId = stack.Item.Id,
-                    Name = SafePlural(stack.Item.DisplayName, stack.Quantity),
-                    IconUrl = _icons.Register("item_" + stack.Item.Id, stack.Item.Icon),
-                    Quantity = stack.Quantity,
-                    HealAmount = heal,
-                    AutoEatHealAmount = autoHeal,
-                    Effects = ExtractModifierDescriptions(fc.Bonuses?.Modifiers)
-                };
-                foods.Add(slotDto);
-                if (_combat.Food.SelectedFood?.Item == stack.Item) selectedFood = slotDto;
-            }
-        }
+        var foods = BuildFoods(_combat.Food, out var selectedFood);
 
         double vanillaThreshold = _combat.Food.BaseAutoEatThreshold;
         double vanillaLimit = _combat.Food.BaseAutoEatLimit;
@@ -1860,6 +2061,8 @@ public sealed class MelvorGameBridge : IGameBridge
                 EquippedItemName = eq != null ? SafePlural(eq.Item.DisplayName, slot.Quantity) : null,
                 IconUrl = eq != null ? _icons.Register("item_" + eq.Item.Id, eq.Item.Icon) : null,
                 Quantity = slot.Quantity,
+                // A slot blocked by a two-handed weapon has no quantity of its own.
+                IsStack = eq?.Equipment.CanEquipQuantity == true && slot.Quantity > 0,
                 IsOccupied = slot.IsOccupied
             });
         }
@@ -2187,16 +2390,26 @@ public sealed class MelvorGameBridge : IGameBridge
                     BuildSimpleSkillCategories(entry, ag.Courses.Values,
                         c => (c.Course.Location, c.Course.DisplayRequirements),
                         c => (c.Course.Location?.Id ?? "agility", c.Course.Location?.DisplayName?.Text ?? "Agility", "default", ""),
-                        c => new SkillRecipeDto
+                        c =>
                         {
-                            Id = c.Course.Id,
-                            CategoryId = c.Course.Location?.Id ?? "agility",
-                            Name = c.Course.DisplayName?.Text ?? c.Course.LocalId,
-                            IconUrl = _icons.Register("rec_" + c.Course.Id, c.Course.Icon, entity.Icon),
-                            IsActive = ag.IsStarted && ag.CurrentCourse == c,
-                            IsLocked = !AreConditionsMet(c.Course.Requirements),
-                            CanStart = AreConditionsMet(c.Course.Requirements),
-                            UnlockConditions = ExtractConditions(c.Course.Requirements)
+                            bool ok = AreConditionsMet(c.Course.Requirements);
+                            var cost = ok
+                                ? BuildRecipeCountInfo(null, 1, c.Course.EntryCost?.Items ?? Enumerable.Empty<ItemQuantity>(), c.Course.EntryCost?.Currencies ?? Enumerable.Empty<CurrencyQuantity>())
+                                : new RecipeCountInfoDto();
+                            return new SkillRecipeDto
+                            {
+                                Id = c.Course.Id,
+                                CategoryId = c.Course.Location?.Id ?? "agility",
+                                Name = c.Course.DisplayName?.Text ?? c.Course.LocalId,
+                                IconUrl = _icons.Register("rec_" + c.Course.Id, c.Course.Icon, entity.Icon),
+                                IsActive = ag.IsStarted && ag.CurrentCourse == c,
+                                IsLocked = !ok,
+                                CanStart = ok && c.SelectedPath != null && cost.Ingredients.All(i => !i.Insufficient),
+                                UnlockConditions = ExtractConditions(c.Course.Requirements),
+                                BlockedReason = ok && c.SelectedPath == null ? (zh ? "先選路線" : "Choose a path") : null,
+                                ItemInfo = cost,
+                                Agility = ok ? BuildAgilityCourse(ag, c, zh) : null
+                            };
                         },
                         ag.CurrentCourse?.Course.Location?.Id,
                         maskName: LockedMask.Unknown);
@@ -2204,6 +2417,7 @@ public sealed class MelvorGameBridge : IGameBridge
 
                 case AstrologyActionComponent ast:
                     entry.IsActive = ast.IsStarted;
+                    if (skillUnlocked) entry.AstrologyBonus = BuildAstrologyBonus(ast.ActiveBonuses);
                     BuildSimpleSkillCategories(entry, ast.ActiveConstellations.Values,
                         c => (c.Constellation.Category, c.Constellation.DisplayRequirements),
                         c => (c.Constellation.Category?.Id ?? "astrology", c.Constellation.Category?.DisplayName?.Text ?? "Astrology", "default", ""),
@@ -2219,7 +2433,9 @@ public sealed class MelvorGameBridge : IGameBridge
                                 IsActive = ast.IsStarted && ast.StudiedConstellation == c,
                                 IsLocked = !ok,
                                 CanStart = ok,
-                                UnlockConditions = [.. ExtractConditions(c.Constellation.Requirements), .. ExtractConditions(c.Constellation.SecondaryRequirements)]
+                                UnlockConditions = [.. ExtractConditions(c.Constellation.Requirements), .. ExtractConditions(c.Constellation.SecondaryRequirements)],
+                                IntervalSeconds = Math.Round(c.Stats.Interval.Value / 1000.0, 2),
+                                Constellation = ok ? BuildConstellation(c) : null
                             };
                         },
                         ast.StudiedConstellation?.Constellation.Category?.Id);
@@ -2758,23 +2974,29 @@ public sealed class MelvorGameBridge : IGameBridge
         _itemClassIndex = RecipeClassifier.IndexFromMetadata(entries, zh);
     }
 
+    private static List<RequirementLineDto> BuildRequirementLines(ConditionGroup? group) =>
+        group == null ? new() : group.Conditions.Select(c => new RequirementLineDto
+        {
+            Text = StripBbCode(c.GetDescription(false, false)),
+            IsMet = c.IsMet
+        }).ToList();
+
+    private GearCandidateDto BuildToolCandidate(ToolbeltComponent toolbelt, Item item, ToolbeltCapability tool, int qty, bool isEquipped) => new()
+    {
+        ItemId = item.Id,
+        Name = SafePlural(item.DisplayName, qty),
+        IconUrl = _icons.Register("item_" + item.Id, item.Icon),
+        Quantity = qty,
+        IsStack = tool.CanEquipQuantity,
+        IsEquipped = isEquipped,
+        RequirementsMet = AreConditionsMet(tool.Requirements),
+        Requirements = BuildRequirementLines(tool.Requirements),
+        Effects = ExtractModifierValues(tool.Bonuses),
+        SetBonuses = toolbelt.GetSetBonusesForItem(item).Select(b => b.DisplayName?.Text ?? b.LocalId).ToList()
+    };
+
     private GearCandidateDto BuildGearCandidate(Item item, EquipmentCapability eqCap, int qty, bool isEquipped, EquipmentCapability? compared)
     {
-        var reqLines = new List<RequirementLineDto>();
-        bool reqMet = true;
-        if (eqCap.Requirements != null)
-        {
-            reqMet = eqCap.Requirements.AreMet;
-            foreach (var c in eqCap.Requirements.Conditions)
-            {
-                reqLines.Add(new RequirementLineDto
-                {
-                    Text = StripBbCode(c.GetDescription(false, false)),
-                    IsMet = c.IsMet
-                });
-            }
-        }
-
         var stats = new List<StatComparisonDto>();
         if (eqCap.Stats != null && _combat != null)
         {
@@ -2807,9 +3029,10 @@ public sealed class MelvorGameBridge : IGameBridge
             Name = SafePlural(item.DisplayName, qty),
             IconUrl = _icons.Register("item_" + item.Id, item.Icon),
             Quantity = qty,
+            IsStack = eqCap.CanEquipQuantity && qty > 0,
             IsEquipped = isEquipped,
-            RequirementsMet = reqMet,
-            Requirements = reqLines,
+            RequirementsMet = AreConditionsMet(eqCap.Requirements),
+            Requirements = BuildRequirementLines(eqCap.Requirements),
             Stats = stats,
             Effects = ExtractModifierValues(eqCap.Bonuses),
             SpecialAttacks = attacks,
@@ -3029,6 +3252,100 @@ public sealed class MelvorGameBridge : IGameBridge
             PriorityItemId = spot.PriorityProduct?.Id,
             PriorityUnlocked = AreConditionsMet(spot.Location.PriorityRequirements),
             PriorityConditions = ExtractConditions(spot.Location.PriorityRequirements)
+        };
+    }
+
+    private ItemAmountDto ItemAmount(Item item, long quantity, double chance = 1) => new()
+    {
+        Name = SafePlural(item.DisplayName, (int)Math.Min(int.MaxValue, quantity)),
+        IconUrl = _icons.Register("item_" + item.Id, item.Icon),
+        Quantity = quantity,
+        Chance = chance
+    };
+
+    private AgilityCourseDto BuildAgilityCourse(AgilityActionComponent ag, ActiveAgilityCourse course, bool zh)
+    {
+        var dto = new AgilityCourseDto
+        {
+            SelectedPathId = course.SelectedPath?.Path.Id,
+            RunningPathId = ag.IsStarted && ag.CurrentCourse == course ? ag.CurrentPath?.Path.Id : null,
+            PlayerHp = ag.Health.Current,
+            Paths = course.Course.Paths.Select(p => course.ActivePaths[p]).Select(p => new AgilityPathDto
+            {
+                Id = p.Path.Id,
+                Name = p.Path.DisplayName?.Text ?? p.Path.LocalId,
+                SuccessChance = p.GetTotalSuccessChance(),
+                Seconds = Math.Round(p.GetTotalInterval() / 1000.0, 2),
+                Xp = p.Stats.Experience.XpToAdd.Value,
+                MaxDamage = p.GetMaxDamageOnFail()
+            }).ToList()
+        };
+        if (course.SelectedPath is not { } path) return dto;
+
+        // Obstacles with a shortcut are always passed, so they say nothing about what to train.
+        dto.Techniques = path.Obstacles.Where(o => !o.ShortcutCreated)
+            .GroupBy(o => (o.Obstacle.IsTrap, Technique: o.Obstacle.IsTrap ? null : o.Obstacle.Technique))
+            .Select(g => new AgilityTechniqueDto
+            {
+                Name = g.Key.IsTrap ? (zh ? "陷阱" : "Trap") : g.Key.Technique?.DisplayName?.Text ?? (zh ? "無技巧" : "No technique"),
+                IconUrl = g.Key.Technique is { } t ? _icons.Register("tech_" + t.Id, t.Icon) : null,
+                IsTrap = g.Key.IsTrap,
+                Level = g.Key.Technique is { } lt && ag.TechniquesComponent.ActiveTechniques.TryGetValue(lt, out var active) ? active.Experience.Level : 0,
+                Count = g.Count(),
+                Difficulty = g.Key.Technique == null ? 0 : (int)g.Max(o => o.Stats.ObstacleDifficulty.Value),
+                LowestChance = g.Min(o => o.GetSuccessChance())
+            }).OrderBy(t => t.LowestChance).ToList();
+        dto.Rewards = path.Stats.ItemRewards.Values.Select(n => ItemAmount(n.Value.Item, n.Value.Quantity))
+            .Concat(path.Stats.CurrencyRewards.Values.Select(n => new ItemAmountDto
+            {
+                Name = n.Value.Currency.DisplayName?.Text ?? n.Value.Currency.LocalId,
+                IconUrl = _icons.Register("cur_" + n.Value.Currency.Id, n.Value.Currency.Icon),
+                Quantity = n.Value.Quantity
+            })).ToList();
+        dto.TimedRewards = (course.Course.TimedCompletionRewards ?? Enumerable.Empty<TimedItemCurrencyRewards>())
+            .OrderBy(r => r.TimeInMS)
+            .Select(r => new TimedRewardDto
+            {
+                WithinSeconds = r.TimeInMS / 1000.0,
+                Chance = r.Chance,
+                Items = r.Items.Select(i => ItemAmount(i.Item, i.Quantity)).ToList()
+            }).ToList();
+        dto.Finds = path.Stats.ObstacleRewards.Values.Select(n => ItemAmount(n.Value.Item, n.Value.Quantity, n.Value.Chance)).ToList();
+        return dto;
+    }
+
+    private AstrologyBonusDto? BuildAstrologyBonus(ActiveBonusesEvent? bonus) => bonus == null ? null : new()
+    {
+        Id = bonus.Event.Id,
+        Name = SafePlural(bonus.Event.DisplayName, 1),
+        IconUrl = _icons.Register("astro_" + bonus.Event.Id, bonus.Event.Icon),
+        Effects = ExtractModifierValues(bonus.Event.Bonuses),
+        ChargesLeft = bonus.ChargesLeft,
+        IsActivated = bonus.IsActivated
+    };
+
+    private ConstellationDto BuildConstellation(ActiveAstrologyConstellation c)
+    {
+        var data = c.Constellation;
+        var steps = data.MinorNodeUnlockKnowledge;
+        int reached = c.AvailableMinorNodeCount;
+        bool moreMajor = c.AvailableMajorNodeCount < data.MajorNodes.Count && c.MinorNodeUnlockCount < data.MinorNodes.Count;
+        return new ConstellationDto
+        {
+            Xp = c.Stats.Experience.XpToAdd.Value,
+            KnowledgePerStudy = c.Stats.Knowledge.Value,
+            Knowledge = c.Knowledge,
+            PreviousNodeKnowledge = reached > 0 && reached <= steps.Count ? steps[reached - 1] : 0,
+            NextNodeKnowledge = reached < steps.Count ? steps[reached] : null,
+            MinorNodes = new() { Unlocked = c.MinorNodeUnlockCount, Total = data.MinorNodes.Count, Available = c.UnlockableMinorNodeCount, CanUnlock = c.CanUnlockAnyMinorNode },
+            MajorNodes = new() { Unlocked = c.MajorNodeUnlockCount, Total = data.MajorNodes.Count, Available = c.UnlockableMajorNodeCount, CanUnlock = c.CanUnlockAnyMajorNode },
+            MinorNodesUntilMajor = moreMajor ? data.MinorNodesPerMajorNode - c.MinorNodeUnlockCount % data.MinorNodesPerMajorNode : null,
+            // A skill the game does not list yet would be a spoiler.
+            Skills = data.Entities.Where(IsSkillDisplayed).Select(e => new ItemAmountDto
+            {
+                Name = e.DisplayName?.Text ?? e.LocalId,
+                IconUrl = _icons.Register("entity_" + e.Id, e.Icon)
+            }).ToList()
         };
     }
 
