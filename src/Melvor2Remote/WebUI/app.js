@@ -1464,7 +1464,8 @@
         for (const sub of cat.subcategories || []) {
           for (const rec of sub.recipes || []) {
             rec.isActive = !!act && act.targetId === rec.id;
-            if (rec.isActive && act.itemInfo) rec.itemInfo = act.itemInfo;
+            // The trap menu on the card already names the trap and counts it.
+            if (rec.isActive && act.itemInfo) rec.itemInfo = rec.trap ? { ...act.itemInfo, equippedSupplyLabel: null } : act.itemInfo;
           }
         }
       }

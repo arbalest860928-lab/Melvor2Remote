@@ -165,7 +165,7 @@ public sealed class MockGameBridge : IGameBridge
                         Progress = 0.45,
                         RemainingSeconds = 1.6,
                         IntervalSeconds = 3.0,
-                        ItemInfo = new RecipeCountInfoDto
+                        ItemInfo = _activeSkill == "hunting" ? new RecipeCountInfoDto { Owned = 214, EquippedSupplyLabel = "陷阱 (基礎圈套陷阱)", EquippedSupplyCount = 30 } : new RecipeCountInfoDto
                         {
                             Owned = 4,
                             CraftableTimes = 7,
