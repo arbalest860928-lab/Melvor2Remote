@@ -641,7 +641,11 @@ public sealed class SkillRecipeDto
     public ConstellationDto? Constellation { get; set; }
     /// <summary>Shown when the player opens the card. Null while locked.</summary>
     public RecipeDetailsDto? Details { get; set; }
-    public bool IsBestXp { get; set; } // The mod's own: most experience per second of what is unlocked in this skill.
+    public bool IsBestXp { get; set; } // The mod's own: most experience per second of what can be started now in this skill.
+
+    /// <summary>Never sent. The game's own check, for what CanStart leaves out: no room in the bank, no trap.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Func<bool>? GameCanStart { get; init; }
 }
 
 /// <summary>What the game shows about an entry besides its materials. Null where the game shows no such number for the skill.</summary>

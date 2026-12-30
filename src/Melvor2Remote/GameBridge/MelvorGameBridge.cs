@@ -2478,7 +2478,8 @@ public sealed class MelvorGameBridge : IGameBridge
                         r => r.Recipe.Products.FirstOrDefault()?.Quantity ?? 1,
                         r => r.Stats.ItemCost.Values.Select(n => n.Value),
                         r => r.Stats.CurrencyCost.Values.Select(n => n.Value),
-                        r => RecipeDetailsReader.Read(r, rate, _icons));
+                        r => RecipeDetailsReader.Read(r, rate, _icons),
+                        art.CanCreateRecipe);
                     return entry;
 
                 case CookingActionComponent ck:
@@ -2488,7 +2489,8 @@ public sealed class MelvorGameBridge : IGameBridge
                         r => r.Recipe.Products.FirstOrDefault()?.Quantity ?? 1,
                         r => r.Stats.ItemCost.Values.Select(n => n.Value),
                         r => r.Stats.CurrencyCost.Values.Select(n => n.Value),
-                        r => RecipeDetailsReader.Read(r, rate, _icons));
+                        r => RecipeDetailsReader.Read(r, rate, _icons),
+                        ck.CanCreateRecipe);
                     return entry;
 
                 case FiremakingActionComponent fm:
@@ -2498,7 +2500,8 @@ public sealed class MelvorGameBridge : IGameBridge
                         _ => 1,
                         r => r.Stats.ItemCost.Values.Select(n => n.Value),
                         r => r.Stats.CurrencyCost.Values.Select(n => n.Value),
-                        r => RecipeDetailsReader.Read(r, rate));
+                        r => RecipeDetailsReader.Read(r, rate),
+                        fm.CanCreateRecipe);
                     return entry;
 
                 case HerbloreActionComponent hb:
@@ -2508,7 +2511,8 @@ public sealed class MelvorGameBridge : IGameBridge
                         r => r.Recipe.Products.FirstOrDefault()?.Quantity ?? 1,
                         r => r.Stats.ItemCost.Values.Select(n => n.Value),
                         r => r.Stats.CurrencyCost.Values.Select(n => n.Value),
-                        r => RecipeDetailsReader.Read(r, rate, _icons));
+                        r => RecipeDetailsReader.Read(r, rate, _icons),
+                        hb.CanCreateRecipe);
                     return entry;
 
                 case ThievingActionComponent th:
@@ -2618,7 +2622,8 @@ public sealed class MelvorGameBridge : IGameBridge
                                 CanStart = ok,
                                 UnlockConditions = ExtractConditions(a.Animal.Requirements),
                                 ItemInfo = BuildHuntingItemInfo(hu, a, zh),
-                                Details = ok ? RecipeDetailsReader.Read(a, rate) : null
+                                Details = ok ? RecipeDetailsReader.Read(a, rate) : null,
+                                GameCanStart = () => hu.CanTrackAnimal(a)
                             };
                         },
                         hu.CurrentAnimal?.Animal.Location?.Id);
@@ -2637,7 +2642,8 @@ public sealed class MelvorGameBridge : IGameBridge
         Func<TActRec, int> getOutputQty,
         Func<TActRec, IEnumerable<ItemQuantity>> getItemCosts,
         Func<TActRec, IEnumerable<CurrencyQuantity>> getCurrCosts,
-        Func<TActRec, RecipeDetailsDto> getDetails)
+        Func<TActRec, RecipeDetailsDto> getDetails,
+        Func<TActRec, bool> canCreate)
         where TCat : RecipeCategory, INamespacedDataClass<TCat>
         where TActCat : ActiveRecipeCategory<TCat, TActRec>
         where TActRec : class, IActiveCategorizedRecipe
@@ -2691,7 +2697,8 @@ public sealed class MelvorGameBridge : IGameBridge
                     UnlockConditions = conds,
                     BlockedReason = blockedReason,
                     ItemInfo = info,
-                    Details = recUnlocked ? getDetails(rec) : null
+                    Details = recUnlocked ? getDetails(rec) : null,
+                    GameCanStart = () => canCreate(rec)
                 };
                 subDto.Recipes.Add(recUnlocked ? recipe : LockedMask.Apply(recipe, LockedMask.Name(zh), keepShape: false));
             }
