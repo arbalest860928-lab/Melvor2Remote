@@ -322,7 +322,8 @@ public sealed class MockGameBridge : IGameBridge
                     Entries = new()
                     {
                         new BuffEntryDto { Id = "prayer_atk", Name = "精準打擊", IsActive = _activePrayers["prayer_atk"], Effects = new() { "+5% 近戰命中" } },
-                        new BuffEntryDto { Id = "prayer_def", Name = "厚重皮膚", IsActive = _activePrayers["prayer_def"], Effects = new() { "+5% 物理防禦" } }
+                        new BuffEntryDto { Id = "prayer_def", Name = "厚重皮膚", IsActive = _activePrayers["prayer_def"], Effects = new() { "+5% 物理防禦" } },
+                        LockedMask.Apply(new BuffEntryDto { Id = "prayer_secret", Name = "神聖之力", Effects = new() { "+15% 近戰命中" }, UnlockConditions = new() { "祈禱等級達到 40" } }, zh: true)
                     }
                 }
             },
@@ -347,7 +348,7 @@ public sealed class MockGameBridge : IGameBridge
                 new SlayerMasterDto
                 {
                     Id = "sm_master",
-                    Name = "宗師屠殺者導師",
+                    Name = "鎖定",
                     IsLocked = true,
                     UnlockConditions = new() { "屠殺者等級達到 60" }
                 }
@@ -367,7 +368,7 @@ public sealed class MockGameBridge : IGameBridge
                             Enemies = new()
                             {
                                 new CombatEnemyDto { Id = "frost_wolf", Name = "霜狼", CombatLevel = 42, MaxHp = 240, IsFighting = true },
-                                new CombatEnemyDto { Id = "ice_golem", Name = "冰霜魔像", CombatLevel = 68, MaxHp = 650, IsLocked = true, UnlockConditions = new() { "擊敗霜狼 20 次" } }
+                                LockedMask.Apply(new CombatEnemyDto { Id = "ice_golem", Name = "冰霜魔像", CombatLevel = 68, MaxHp = 650, UnlockConditions = new() { "擊敗霜狼 20 次" } }, zh: true)
                             }
                         },
                         new CombatAreaDto
@@ -526,7 +527,7 @@ public sealed class MockGameBridge : IGameBridge
                                                 IntervalSeconds = 3.2,
                                                 ItemInfo = new RecipeCountInfoDto { Owned = 0, CraftableTimes = 5, OutputQuantity = 1, Ingredients = new() { new IngredientCostDto { Id = "bar_iron", Name = "鐵錠", Required = 6, Available = _bank["bar_iron"].Qty } } }
                                             },
-                                            new SkillRecipeDto
+                                            LockedMask.Apply(new SkillRecipeDto
                                             {
                                                 Id = "mythril_plate",
                                                 CategoryId = "armor",
@@ -534,7 +535,7 @@ public sealed class MockGameBridge : IGameBridge
                                                 IsLocked = true,
                                                 CanStart = false,
                                                 UnlockConditions = new() { "鍛造等級達到 65" }
-                                            }
+                                            }, "鎖定", keepShape: false)
                                         }
                                     }
                                 }
@@ -542,14 +543,14 @@ public sealed class MockGameBridge : IGameBridge
                             new SkillCategoryDto
                             {
                                 Id = "astral",
-                                Name = "星界鍛造",
+                                Name = "鎖定",
                                 IsLocked = true,
                                 UnlockConditions = new() { "完成星界祭壇解鎖", "鍛造等級達到 80" }
                             }
                         }
                     },
                     new SkillListEntryDto { Id = "mining", Name = "採礦", IconUrl = "/api/icon/ore_iron", Level = 41, LevelCap = 99, Progress = 0.62 },
-                    new SkillListEntryDto { Id = "woodcutting", Name = "伐木", Level = 35, LevelCap = 99, Progress = 0.48 },
+                    BuildWoodcutting(),
                     BuildFishing(),
                     new SkillListEntryDto { Id = "cooking", Name = "烹飪", Level = 31, LevelCap = 99, Progress = 0.74 },
                     new SkillListEntryDto { Id = "firemaking", Name = "生火", Level = 27, LevelCap = 99, Progress = 0.36 },
@@ -678,7 +679,40 @@ public sealed class MockGameBridge : IGameBridge
                                 Spot("shallow_pools", "淺水池", 0.8, [("raw_shrimp", "生蝦", 1)], Item("bait_box", "魚餌盒", 0.01), unlocked: false),
                                 Spot("sardine_shoal", "沙丁魚群", 0.8, [("raw_sardine", "生沙丁魚", 0.5), ("raw_shrimp", "生蝦", 0.5)], Item("pearl_clam", "珍珠蚌", 0.005)),
                                 Spot("lobster_reef", "龍蝦礁", 0.9, [("raw_sardine", "生沙丁魚", 4 / 9.0), ("raw_lobster", "生龍蝦", 5 / 9.0)], Item("lost_ring", "失落的釣魚戒指", 0.00006)),
-                                new SkillRecipeDto { Id = "locked_spot", CategoryId = "shallow", Name = "深水區", IsLocked = true, UnlockConditions = new() { "釣魚等級達到 40" } }
+                                LockedMask.Apply(new SkillRecipeDto { Id = "locked_spot", CategoryId = "shallow", Name = "深水區", UnlockConditions = new() { "釣魚等級達到 40" } }, "鎖定", keepShape: false)
+                            }
+                        }
+                    }
+                }
+            }
+        };
+    }
+
+    private SkillListEntryDto BuildWoodcutting()
+    {
+        SkillRecipeDto Tree(string id, string name, int level) => new()
+        {
+            Id = id, CategoryId = "trees", Name = name, IconUrl = "/api/icon/tree_" + id, CanStart = true, IntervalSeconds = 1,
+            ItemInfo = new RecipeCountInfoDto { Owned = 1240 }, UnlockConditions = new() { $"伐木等級{level}" }
+        };
+        return new SkillListEntryDto
+        {
+            Id = "woodcutting", Name = "伐木", Level = 26, LevelCap = 99, Progress = 0.48, ActiveCategoryId = "trees",
+            Categories = new()
+            {
+                new SkillCategoryDto
+                {
+                    Id = "trees", Name = "樹木",
+                    Subcategories = new()
+                    {
+                        new SkillSubcategoryDto
+                        {
+                            Id = "default",
+                            Recipes = new()
+                            {
+                                Tree("willow", "柳樹", 25),
+                                LockedMask.Apply(Tree("maple", "楓樹", 35), "鎖定", keepShape: true),
+                                LockedMask.Apply(Tree("yew", "紫杉", 50), "???", keepShape: true)
                             }
                         }
                     }
@@ -805,7 +839,7 @@ public sealed class MockGameBridge : IGameBridge
                 },
                 Locked = new()
                 {
-                    new QuestEntryDto { Id = "q_lock", Name = "火山遠征", Description = "需要前置任務", State = _questStates["q_lock"], UnlockConditions = new() { "完成任務：探索霜林" } }
+                    new QuestEntryDto { Id = "q_lock", Name = "鎖定", State = _questStates["q_lock"], UnlockConditions = new() { "完成任務：探索霜林" } }
                 },
                 Completed = new()
                 {

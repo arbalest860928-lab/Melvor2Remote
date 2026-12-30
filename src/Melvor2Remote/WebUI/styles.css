@@ -494,6 +494,10 @@ html, body {
 /* Undiscovered entries: black shape on a lighter tile so it stays visible on the dark card. */
 .silhouette { display: inline-flex; flex: 0 0 auto; border-radius: 4px; background: #6b6358; }
 .silhouette .game-icon { filter: brightness(0); background: none; }
+.icon-tile > .silhouette { width: 100%; height: 100%; }
+.icon-tile:has(> .silhouette) { background: #6b6358; }
+.lock-icon { display: inline-flex; align-items: center; justify-content: center; font-size: 15px; }
+.lock-icon.sm { font-size: 12px; }
 .game-icon.xs { width: 16px; height: 16px; border-radius: 3px; }
 .game-icon.lg { width: 42px; height: 42px; border-radius: 10px; }
 
