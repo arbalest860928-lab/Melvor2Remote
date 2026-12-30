@@ -318,6 +318,10 @@ html, body {
   background: var(--surface-locked);
   opacity: 0.68;
 }
+/* The card stays dimmed around the equip button. */
+.card.is-locked.can-equip { opacity: 1; }
+.can-equip .recipe-row > .row { opacity: 0.68; }
+.equip-note { margin-top: 12px; }
 .card.is-active-border {
   border-color: var(--border-strong);
 }
@@ -924,7 +928,7 @@ html, body {
 
 .need-body.special strong { color: var(--gold); }
 
-/* ---- Picker: shows the choice and opens a dropdown menu (fishing bait and priority fish) ---- */
+/* ---- Picker: shows the choice and opens a dropdown menu (fishing bait, priority fish and traps) ---- */
 .picker {
   width: 100%;
   min-height: 40px;
@@ -947,6 +951,61 @@ html, body {
 .picker-qty { flex: 0 0 auto; font-weight: 700; font-variant-numeric: tabular-nums; }
 .picker .caret { width: 9px; height: 9px; flex: 0 0 auto; color: var(--text-muted); }
 .card > .picker { margin-top: 12px; }
+
+/* ---- Skill card: drawer, and the mark for the most experience per second ---- */
+.card.can-open, .card:has(> .best-xp) { position: relative; z-index: 1; }
+.card.can-open { padding-bottom: 26px; }
+.card.is-open { margin-bottom: 0; }
+/* The tap area is larger than the sign: it also covers the gap below the card, and stays clear of the start button. */
+.drawer-btn {
+  position: absolute;
+  right: 0;
+  bottom: -10px;
+  width: 64px;
+  height: 33px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.drawer-btn svg { position: absolute; right: 18px; bottom: 18px; width: 13px; height: 13px; }
+.drawer-btn:active { color: var(--gold); }
+/* Starts behind the card, so it looks pulled out from under it. */
+.card-drawer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 10px;
+  margin: calc(var(--radius) * -1) 12px 12px;
+  padding: calc(var(--radius) + 9px) 14px 9px;
+  border: 1px solid var(--border);
+  border-top: 0;
+  border-radius: 0 0 16px 16px;
+  background: var(--surface-icon);
+}
+.drawer-stat { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font-size: 13px; }
+.drawer-stat strong { font-variant-numeric: tabular-nums; }
+.drawer-label { font-size: 12px; color: var(--text-muted); }
+.drawer-stat.is-extra, .drawer-stat.is-extra .drawer-label { color: var(--gold); }
+@media (max-width: 359px) { .card-drawer { padding-left: 10px; padding-right: 10px; column-gap: 6px; } .drawer-stat { font-size: 12px; } .drawer-label { font-size: 11px; } }
+/* Sits in the padding above the button, so it takes no room from the name or the button. */
+.best-xp {
+  position: absolute;
+  top: 5px;
+  right: 24px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--gold);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 12px;
+}
+.best-xp svg { width: 9px; height: 9px; }
+.best-xp-tab { display: inline-flex; color: var(--gold); }
+.best-xp-tab svg { width: 10px; height: 10px; }
 
 /* ---- Agility course and constellation ---- */
 .stat-strip { display: flex; margin-top: 12px; padding: 8px 0; border-radius: 12px; background: var(--surface-icon); }

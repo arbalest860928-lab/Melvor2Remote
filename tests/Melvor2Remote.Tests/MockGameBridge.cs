@@ -165,7 +165,7 @@ public sealed class MockGameBridge : IGameBridge
                         Progress = 0.45,
                         RemainingSeconds = 1.6,
                         IntervalSeconds = 3.0,
-                        ItemInfo = new RecipeCountInfoDto
+                        ItemInfo = _activeSkill == "hunting" ? new RecipeCountInfoDto { Owned = 214, EquippedSupplyLabel = "陷阱 (基礎圈套陷阱)", EquippedSupplyCount = 30 } : new RecipeCountInfoDto
                         {
                             Owned = 4,
                             CraftableTimes = 7,
@@ -406,8 +406,13 @@ public sealed class MockGameBridge : IGameBridge
     {
         lock (_lock)
         {
-            return new SkillsSnapshotDto
+            var snapshot = new SkillsSnapshotDto
             {
+                StatIcons = new()
+                {
+                    Xp = "/api/icon/stat_xp", Steps = "/api/icon/stat_steps", Interval = "/api/icon/stat_interval",
+                    Health = "/api/icon/stat_health", BreakChance = "/api/icon/stat_break"
+                },
                 Skills = new()
                 {
                     new SkillListEntryDto
@@ -444,7 +449,7 @@ public sealed class MockGameBridge : IGameBridge
                                                 IsActive = _activeSkill == "smithing" && _activeRecipe == "iron_platebody",
                                                 IsLocked = false,
                                                 CanStart = true,
-                                                IntervalSeconds = 3.0,
+                                                Details = Crafted(190, 5, 12),
                                                 ItemInfo = new RecipeCountInfoDto
                                                 {
                                                     Owned = 4,
@@ -465,7 +470,7 @@ public sealed class MockGameBridge : IGameBridge
                                                 IconUrl = "/api/icon/bar_iron",
                                                 IsLocked = false,
                                                 CanStart = true,
-                                                IntervalSeconds = 2.4,
+                                                Details = Crafted(76, 2, 5),
                                                 ItemInfo = new RecipeCountInfoDto { Owned = 2, CraftableTimes = 11, OutputQuantity = 1, Ingredients = new() { new IngredientCostDto { Id = "bar_iron", Name = "鐵錠", Required = 3, Available = _bank["bar_iron"].Qty } } }
                                             },
                                             new SkillRecipeDto
@@ -476,7 +481,7 @@ public sealed class MockGameBridge : IGameBridge
                                                 IconUrl = "/api/icon/bar_iron",
                                                 IsLocked = false,
                                                 CanStart = true,
-                                                IntervalSeconds = 2.0,
+                                                Details = Crafted(60, 2, 4.5),
                                                 ItemInfo = new RecipeCountInfoDto { Owned = 1, CraftableTimes = 17, OutputQuantity = 1, Ingredients = new() { new IngredientCostDto { Id = "bar_iron", Name = "鐵錠", Required = 2, Available = _bank["bar_iron"].Qty } } }
                                             },
                                             new SkillRecipeDto
@@ -487,7 +492,7 @@ public sealed class MockGameBridge : IGameBridge
                                                 IconUrl = "/api/icon/bar_iron",
                                                 IsLocked = false,
                                                 CanStart = true,
-                                                IntervalSeconds = 2.0,
+                                                Details = Crafted(60, 2, 4.5),
                                                 ItemInfo = new RecipeCountInfoDto { Owned = 3, CraftableTimes = 17, OutputQuantity = 1, Ingredients = new() { new IngredientCostDto { Id = "bar_iron", Name = "鐵錠", Required = 2, Available = _bank["bar_iron"].Qty } } }
                                             },
                                             new SkillRecipeDto
@@ -498,7 +503,7 @@ public sealed class MockGameBridge : IGameBridge
                                                 IconUrl = "/api/icon/bar_iron",
                                                 IsLocked = false,
                                                 CanStart = true,
-                                                IntervalSeconds = 2.6,
+                                                Details = Crafted(114, 3, 8.5),
                                                 ItemInfo = new RecipeCountInfoDto { Owned = 0, CraftableTimes = 8, OutputQuantity = 1, Ingredients = new() { new IngredientCostDto { Id = "bar_iron", Name = "鐵錠", Required = 4, Available = _bank["bar_iron"].Qty } } }
                                             },
                                             new SkillRecipeDto
@@ -509,7 +514,7 @@ public sealed class MockGameBridge : IGameBridge
                                                 IconUrl = "/api/icon/bar_iron",
                                                 IsLocked = false,
                                                 CanStart = true,
-                                                IntervalSeconds = 2.8,
+                                                Details = Crafted(152, 4, 9.5),
                                                 ItemInfo = new RecipeCountInfoDto { Owned = 2, CraftableTimes = 8, OutputQuantity = 1, Ingredients = new() { new IngredientCostDto { Id = "bar_iron", Name = "鐵錠", Required = 4, Available = _bank["bar_iron"].Qty } } }
                                             },
                                             new SkillRecipeDto
@@ -520,7 +525,7 @@ public sealed class MockGameBridge : IGameBridge
                                                 IconUrl = "/api/icon/bar_iron",
                                                 IsLocked = false,
                                                 CanStart = true,
-                                                IntervalSeconds = 2.5,
+                                                Details = Crafted(110, 3, 7),
                                                 ItemInfo = new RecipeCountInfoDto { Owned = 1, CraftableTimes = 11, OutputQuantity = 1, Ingredients = new() { new IngredientCostDto { Id = "bar_iron", Name = "鐵錠", Required = 3, Available = _bank["bar_iron"].Qty } } }
                                             },
                                             new SkillRecipeDto
@@ -531,7 +536,7 @@ public sealed class MockGameBridge : IGameBridge
                                                 IconUrl = "/api/icon/bar_iron",
                                                 IsLocked = false,
                                                 CanStart = true,
-                                                IntervalSeconds = 2.5,
+                                                Details = Crafted(70, 2, 5),
                                                 ItemInfo = new RecipeCountInfoDto { Owned = 0, CraftableTimes = 11, OutputQuantity = 1, Ingredients = new() { new IngredientCostDto { Id = "bar_iron", Name = "鐵錠", Required = 3, Available = _bank["bar_iron"].Qty } } }
                                             },
                                             new SkillRecipeDto
@@ -542,7 +547,7 @@ public sealed class MockGameBridge : IGameBridge
                                                 IconUrl = "/api/icon/bar_iron",
                                                 IsLocked = false,
                                                 CanStart = true,
-                                                IntervalSeconds = 3.2,
+                                                Details = Crafted(228, 6, 14),
                                                 ItemInfo = new RecipeCountInfoDto { Owned = 0, CraftableTimes = 5, OutputQuantity = 1, Ingredients = new() { new IngredientCostDto { Id = "bar_iron", Name = "鐵錠", Required = 6, Available = _bank["bar_iron"].Qty } } }
                                             },
                                             LockedMask.Apply(new SkillRecipeDto
@@ -567,9 +572,11 @@ public sealed class MockGameBridge : IGameBridge
                             }
                         }
                     },
-                    new SkillListEntryDto { Id = "mining", Name = "採礦", IconUrl = "/api/icon/ore_iron", Level = 41, LevelCap = 99, Progress = 0.62 },
+                    BuildMining(),
+                    BuildThieving(),
                     BuildWoodcutting(),
                     BuildFishing(),
+                    BuildHunting(),
                     BuildAgility(),
                     BuildAstrology(),
                     new SkillListEntryDto { Id = "cooking", Name = "烹飪", Level = 31, LevelCap = 99, Progress = 0.74 },
@@ -636,8 +643,20 @@ public sealed class MockGameBridge : IGameBridge
                     }
                 }
             };
+            // The live bridge does not work out the averages either when the player does not want them.
+            foreach (var skill in snapshot.Skills)
+                if (!ShowsGameOnly) XpRate.MarkBest(skill);
+                else foreach (var recipe in skill.Categories.SelectMany(c => c.Subcategories).SelectMany(x => x.Recipes))
+                    if (recipe.Details != null) recipe.Details.XpPerSecond = null;
+            return snapshot;
         }
     }
+
+    private static RecipeDetailsDto Crafted(long price, int steps, double xp, double seconds = 1.5) => new()
+    {
+        SellPrice = price, SellIconUrl = "/api/icon/cur_gp", Steps = steps, Xp = xp, IntervalSeconds = seconds,
+        XpPerSecond = XpRate.PerSecond(xp, seconds * 1000 * XpRate.AverageActions(steps, 0.05))
+    };
 
     private SkillListEntryDto BuildFishing()
     {
@@ -653,6 +672,7 @@ public sealed class MockGameBridge : IGameBridge
             IconUrl = "/api/icon/rec_" + id,
             IsActive = _activeSkill == "fishing" && _activeRecipe == id,
             CanStart = true,
+            Details = new() { SellPrice = catches.Length == 1 ? 3 : null, SellIconUrl = "/api/icon/cur_gp", Xp = 8 + catches.Length * 5, IntervalSeconds = 4, MaxIntervalSeconds = 8 + catches.Length, XpPerSecond = XpRate.PerSecond(8 + catches.Length * 5, 6000 + catches.Length * 500) },
             ItemInfo = new RecipeCountInfoDto { Owned = 1240, EquippedSupplyLabel = "魚餌 (基礎魚餌)", EquippedSupplyCount = 86 },
             Fishing = new FishingSpotDto
             {
@@ -709,11 +729,199 @@ public sealed class MockGameBridge : IGameBridge
         };
     }
 
+    // Numbers of the game data (v0.11.9).
+    // Gear that opens entries. Items, slots and requirements as in the game data (v0.11.9).
+    private static readonly Dictionary<string, (string Name, string SlotType, bool Stacks)> SkillTools = new()
+    {
+        ["starfall_log"] = ("星落開採紀錄", "log", true), ["golden_log"] = ("金色星落開採紀錄", "log", true), ["meteorite_log"] = ("隕石開採紀錄", "log", true),
+        ["wizard_hat"] = ("烈火巫師帽", "hat", false), ["wizard_robes"] = ("烈火巫師長袍", "torso", false), ["thief_hood"] = ("盜賊兜帽", "hat", false),
+        ["lockpick"] = ("撬鎖器", "tool", true), ["thug_key"] = ("惡棍寶箱鑰匙", "tool", false)
+    };
+    private readonly Dictionary<string, int> _toolBank = new() { ["starfall_log"] = 12, ["meteorite_log"] = 3, ["golden_log"] = 5, ["wizard_hat"] = 1, ["wizard_robes"] = 1, ["lockpick"] = 20 };
+    private readonly Dictionary<string, (string Item, int Quantity)> _toolWorn = new() { ["thieving hat"] = ("thief_hood", 1) };
+    private static readonly Dictionary<string, (string Name, int Level, string[] Gear)> GearTargets = new()
+    {
+        ["mining fallen_star"] = ("墜星", 30, ["starfall_log"]), ["mining golden_star"] = ("黃金墜星", 50, ["golden_log"]), ["mining meteorite"] = ("隕石礦石", 41, ["meteorite_log"]),
+        ["thieving thug_chest"] = ("上鎖的惡棍寶箱", 10, ["lockpick", "thug_key"]), ["thieving mage_tower"] = ("法師塔", 28, ["wizard_hat", "wizard_robes"])
+    };
+
+    private List<GearPlanner.Need> ReadNeeds(string skill, string id)
+    {
+        var (_, level, gear) = GearTargets[$"{skill} {id}"];
+        bool Worn(string item) => _toolWorn.Any(w => w.Key.StartsWith(skill) && w.Value.Item == item);
+        return [new(41 >= level), .. gear.Select((g, i) => new GearPlanner.Need(Worn(g), id == "thug_chest" && i > 0, g))];
+    }
+
+    private bool HasGearFor(string skill, string id) => GearTargets.ContainsKey($"{skill} {id}") && GearPlanner.StaysMet([ReadNeeds(skill, id)], []);
+
+    private (List<GearPlanner.Step> Steps, RequiredGearDto Dto)? PlanGear(string skill, string id)
+    {
+        if (Config?.Snapshot().ExtraContentLevel is not >= ExtraContent.Features || !GearTargets.ContainsKey($"{skill} {id}")) return null;
+        var slots = new[] { "hat", "torso", "tool", "log" }.Select(t => new GearPlanner.Slot(t, t, _toolWorn.TryGetValue($"{skill} {t}", out var w) ? w.Item : null)).ToList();
+        var steps = GearPlanner.Plan([ReadNeeds(skill, id)], slots, i => new(SkillTools[i].SlotType, _toolBank.GetValueOrDefault(i), Stacks: SkillTools[i].Stacks, IsUsedUp: SkillTools[i].Stacks));
+        if (steps == null) return null;
+        bool affects = _activeSkill == skill && steps.Any(s => s.ReplacedItemId != null);
+        bool stops = affects && GearTargets.ContainsKey($"{skill} {_activeRecipe}") && !GearPlanner.StaysMet([ReadNeeds(skill, _activeRecipe)], steps);
+        return (steps, new RequiredGearDto
+        {
+            PlanId = GearPlanner.Id(steps, affects ? _activeRecipe : null, stops), StopsAction = stops,
+            AffectedAction = !affects ? null : GearTargets.TryGetValue($"{skill} {_activeRecipe}", out var t) ? t.Name : _activeRecipe,
+            Items = steps.Select(s => new RequiredGearItemDto
+            {
+                Name = SkillTools[s.ItemId].Name, IconUrl = "/api/icon/item_" + s.ItemId,
+                ReplacedName = s.ReplacedItemId == null ? null : SkillTools[s.ReplacedItemId].Name, ReplacedIconUrl = s.ReplacedItemId == null ? null : "/api/icon/item_" + s.ReplacedItemId
+            }).ToList()
+        });
+    }
+
+    private CommandResult EquipRequired(string skill, string id, string? planId)
+    {
+        if (PlanGear(skill, id) is not { } plan || plan.Dto.PlanId != planId) return CommandResult.Fail("裝備狀態已改變，請再試一次");
+        foreach (var s in plan.Steps)
+        {
+            if (_toolWorn.Remove($"{skill} {s.SlotId}", out var old)) _toolBank[old.Item] = _toolBank.GetValueOrDefault(old.Item) + old.Quantity;
+            int amount = SkillTools[s.ItemId].Stacks ? _toolBank[s.ItemId] : 1;
+            _toolBank[s.ItemId] -= amount;
+            _toolWorn[$"{skill} {s.SlotId}"] = (s.ItemId, amount);
+        }
+        if (plan.Dto.StopsAction) (_activeSkill, _activeRecipe) = ("", "");
+        string back = string.Join("、", plan.Dto.Items.Where(i => i.ReplacedName != null).Select(i => i.ReplacedName));
+        return CommandResult.Success($"已裝備：{string.Join("、", plan.Dto.Items.Select(i => i.Name))}" + (back == "" ? "" : $"，已放回倉庫：{back}"));
+    }
+
+    private SkillListEntryDto BuildThieving()
+    {
+        bool tower = HasGearFor("thieving", "mage_tower"), chest = HasGearFor("thieving", "thug_chest");
+        SkillRecipeDto Target(string category, string id, string name, bool open) => new()
+        {
+            Id = id, CategoryId = category, Name = name, IconUrl = "/api/icon/rec_" + id, CanStart = open, IsLocked = !open, IsActive = _activeSkill == "thieving" && _activeRecipe == id,
+            Details = !open ? null : new() { SuccessChance = 0.7, Xp = 12, IntervalSeconds = 3, XpPerSecond = 2.8 },
+            UnlockConditions = open ? [] : ["撬鎖器裝備在偷竊工具帶上", "惡棍寶箱鑰匙裝備在偷竊工具帶上"], RequiredGear = open ? null : PlanGear("thieving", id)?.Dto
+        };
+        return new SkillListEntryDto
+        {
+            Id = "thieving", Name = "偷竊", Level = 41, LevelCap = 99, Progress = 0.3, IsActive = _activeSkill == "thieving", ActiveCategoryId = "lowtown",
+            Categories =
+            [
+                new() { Id = "lowtown", Name = "下城區", Subcategories = [new() { Id = "default", Recipes = [Target("lowtown", "thug", "惡棍", true), Target("lowtown", "thug_chest", "上鎖的惡棍寶箱", chest)] }] },
+                new()
+                {
+                    Id = "mage_tower", Name = tower ? "法師塔" : "鎖定", IsLocked = !tower, UnlockConditions = tower ? [] : ["烈火巫師帽裝備在偷竊工具帶上", "烈火巫師長袍裝備在偷竊工具帶上"],
+                    RequiredGear = tower ? null : PlanGear("thieving", "mage_tower")?.Dto,
+                    Subcategories = tower ? [new() { Id = "default", Recipes = [Target("mage_tower", "apprentice", "學徒", true)] }] : []
+                }
+            ]
+        };
+    }
+
+    private SkillRecipeDto BuildGearRock(string id)
+    {
+        var (name, level, gear) = GearTargets[$"mining {id}"];
+        bool open = HasGearFor("mining", id);
+        var rock = new SkillRecipeDto
+        {
+            Id = id, CategoryId = "ore", Name = name, IconUrl = "/api/icon/ore_iron", CanStart = open, IsLocked = !open, IsActive = _activeSkill == "mining" && _activeRecipe == id,
+            ItemInfo = new RecipeCountInfoDto { Owned = 24 },
+            UnlockConditions = open ? [] : [.. level > 41 ? new[] { $"採礦等級達到 {level}" } : [], .. gear.Select(g => $"{SkillTools[g].Name}裝備在採礦工具帶上")],
+            Details = open ? new() { BreakChance = 0.25, Xp = 13, IntervalSeconds = 1.5, XpPerSecond = 2.2 } : null
+        };
+        if (!open) rock = LockedMask.Apply(rock, "鎖定", keepShape: true);
+        rock.RequiredGear = open ? null : PlanGear("mining", id)?.Dto;
+        return rock;
+    }
+
+    private SkillListEntryDto BuildMining()
+    {
+        static SkillRecipeDto Rock(string category, string id, string name, double chance, double xp, long price) => new()
+        {
+            Id = id, CategoryId = category, Name = name, IconUrl = "/api/icon/ore_iron", CanStart = true,
+            ItemInfo = new RecipeCountInfoDto { Owned = 860 },
+            Details = new() { SellPrice = price, SellIconUrl = "/api/icon/cur_gp", BreakChance = chance, Xp = xp, IntervalSeconds = 1.5, XpPerSecond = XpRate.PerSecond(xp, 1500 * XpRate.AverageRockHits(chance, 0)) }
+        };
+        static SkillCategoryDto Category(string id, string name, params SkillRecipeDto[] rocks) =>
+            new() { Id = id, Name = name, Subcategories = new() { new SkillSubcategoryDto { Id = "default", Recipes = rocks.ToList() } } };
+        return new SkillListEntryDto
+        {
+            Id = "mining", Name = "採礦", IconUrl = "/api/icon/ore_iron", Level = 41, LevelCap = 99, Progress = 0.62, ActiveCategoryId = "ore",
+            Categories = new()
+            {
+                Category("ore", "礦石", Rock("ore", "copper", "銅礦石", 0.3, 6, 4), Rock("ore", "iron", "鐵礦石", 0.24, 10, 8), Rock("ore", "coal", "煤", 0.33, 10, 9), BuildGearRock("fallen_star"), BuildGearRock("meteorite"), BuildGearRock("golden_star")),
+                Category("gem", "寶石", Rock("gem", "topaz", "黃玉", 0.08, 29, 225), Rock("gem", "sapphire", "藍寶石", 0.07, 46, 335))
+            }
+        };
+    }
+
+    /// <summary>Animals, trap types and bonuses as in the game data. Null means trapless hunting.</summary>
+    private readonly Dictionary<string, string?> _trap = new() { ["rabbit"] = "basic_snare", ["wild_chicken"] = null, ["wild_boar"] = "reinforced_snare" };
+
+    private SkillListEntryDto BuildHunting()
+    {
+        string[] snares = ["basic_snare", "reinforced_snare", "fortified_snare"];
+        string[] nets = ["basic_bird_net", "reinforced_bird_net"];
+        static SupplyOptionDto Option(string id, string name, int quantity, int keep) => new()
+        {
+            Id = id, Name = name, IconUrl = "/api/icon/item_" + id, Quantity = quantity,
+            Effects = [.. keep > 0 ? new[] { $"在狩獵中的陷阱留存機率+{keep}%" } : [], "每連續失敗一次誘捕：在狩獵中的誘捕成功機率+2%"]
+        };
+        var traps = new List<SupplyOptionDto>
+        {
+            Option("basic_snare", "基礎圈套陷阱", 30, 0), Option("reinforced_snare", "加固圈套陷阱", 0, 20), Option("fortified_snare", "強化圈套陷阱", 1250, 40),
+            Option("basic_bird_net", "基礎大型捕鳥網", 8, 0), Option("reinforced_bird_net", "加固大型捕鳥網", 0, 20)
+        };
+        SkillRecipeDto Animal(string id, string name, int owned, string[] options, bool? trapless = null)
+        {
+            bool chosen = _trap.TryGetValue(id, out var trap);
+            bool enabled = chosen && trap == null;
+            string? problem = !chosen ? "未選擇陷阱" : !enabled && traps.First(t => t.Id == trap).Quantity < 1 ? "陷阱不足" : null;
+            return new()
+            {
+                Id = id, CategoryId = "woods", Name = name, IconUrl = "/api/icon/rec_" + id, CanStart = problem == null, BlockedReason = problem,
+                IsActive = _activeSkill == "hunting" && _activeRecipe == id,
+                ItemInfo = new RecipeCountInfoDto { Owned = owned },
+                Details = new() { SuccessChance = enabled ? 0.55 : 0.4, Xp = 40 + owned / 4, MaxXp = 120 + owned, IntervalSeconds = 4, MaxIntervalSeconds = 6, TrapSeconds = 10, MaxTrapSeconds = 15, XpPerSecond = 1.2 + owned / 100.0 },
+                Trap = new HuntingTrapDto
+                {
+                    SelectedItemId = trap, OptionIds = [.. options],
+                    Trapless = trapless is not bool unlocked ? null : new TraplessHuntingDto
+                    {
+                        IsEnabled = enabled, IsUnlocked = unlocked,
+                        Effects = ["在狩獵中的誘捕成功機率+15%"], UnlockConditions = unlocked ? [] : ["狩獵等級達到 68", "力量等級達到 63"]
+                    }
+                }
+            };
+        }
+        return new SkillListEntryDto
+        {
+            Id = "hunting", Name = "狩獵", Level = 46, LevelCap = 99, Progress = 0.61, IsActive = _activeSkill == "hunting", ActiveCategoryId = "woods", Traps = traps,
+            Categories =
+            [
+                new SkillCategoryDto
+                {
+                    Id = "woods", Name = "林地",
+                    Subcategories =
+                    [
+                        new SkillSubcategoryDto
+                        {
+                            Id = "default",
+                            Recipes =
+                            [
+                                Animal("rabbit", "兔子", 214, snares), Animal("wild_chicken", "野雞", 96, snares, true),
+                                Animal("wild_boar", "野豬", 12, snares, false), Animal("crow", "烏鴉", 0, nets),
+                                LockedMask.Apply(new SkillRecipeDto { Id = "wolf", CategoryId = "woods", Name = "野狼", UnlockConditions = ["狩獵等級達到 76"] }, "鎖定", keepShape: false)
+                            ]
+                        }
+                    ]
+                }
+            ]
+        };
+    }
+
     private SkillListEntryDto BuildWoodcutting()
     {
         SkillRecipeDto Tree(string id, string name, int level) => new()
         {
-            Id = id, CategoryId = "trees", Name = name, IconUrl = "/api/icon/tree_" + id, CanStart = true, IntervalSeconds = 1,
+            Id = id, CategoryId = "trees", Name = name, IconUrl = "/api/icon/tree_" + id, CanStart = true,
+            Details = new() { SellPrice = 25, SellIconUrl = "/api/icon/cur_gp", TreeHealth = 14, Xp = 24, IntervalSeconds = 1, XpPerSecond = XpRate.PerSecond(24, 1000 * XpRate.AverageTreeHits(14, 4, 0.02, 0.05, 0.1)) },
             ItemInfo = new RecipeCountInfoDto { Owned = 1240 }, UnlockConditions = new() { $"伐木等級{level}" }
         };
         return new SkillListEntryDto
@@ -1295,9 +1503,14 @@ public sealed class MockGameBridge : IGameBridge
                 case "fishing_bait":
                     _bait = string.IsNullOrEmpty(req.ItemId) ? null : req.ItemId;
                     return CommandResult.Success("已更新魚餌");
+                case "hunting_trap":
+                    _trap[req.RecipeId ?? ""] = string.IsNullOrEmpty(req.ItemId) ? null : req.ItemId;
+                    return CommandResult.Success("已選擇陷阱");
                 case "select_food":
                     if (req.SkillId == "agility") _agilityFood = req.ItemId;
                     return CommandResult.Success("已選擇食物");
+                case "equip_required":
+                    return EquipRequired(req.SkillId ?? "", string.IsNullOrEmpty(req.RecipeId) ? req.CategoryId ?? "" : req.RecipeId, req.PlanId);
                 case "skill_equip":
                 {
                     var tool = Tools.FirstOrDefault(t => t.Id == req.ItemId && t.Slot == req.SlotId);

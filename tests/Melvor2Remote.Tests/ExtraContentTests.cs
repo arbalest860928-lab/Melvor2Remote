@@ -129,6 +129,8 @@ public class ExtraContentTests : IDisposable
             Assert.Equal(HttpStatusCode.OK, await Send(new { action = "extra_level", level }));
             Assert.Equal(HttpStatusCode.BadRequest, await Send(new { action = "farm_harvest_all" }));
             Assert.Equal(HttpStatusCode.BadRequest, await Send(new { action = "ranch_repair_critical" }));
+            Assert.Equal(HttpStatusCode.BadRequest, await Send(new { action = "equip_required", skillId = "mining", recipeId = "fallen_star" }));
+            Assert.DoesNotContain("requiredGear\":{", await http.GetStringAsync("/api/skills"));
             Assert.Equal(HttpStatusCode.BadRequest, await Send(new { action = "eat_mode", eatMode = "optimal" }));
             Assert.Equal(HttpStatusCode.OK, await Send(new { action = "eat_mode", eatMode = "default" }));
             Assert.Equal(HttpStatusCode.OK, await Send(new { action = "ranch_pet_all" }));
@@ -143,6 +145,34 @@ public class ExtraContentTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, await Send(new { action = "eat_mode", eatMode = "optimal" }));
         Assert.NotNull((await Snapshot()).RanchingSummary.CriticalRepair);
         Assert.Equal(HttpStatusCode.OK, await Send(new { action = "farm_harvest_all" }));
+        Assert.Contains("requiredGear\":{", await http.GetStringAsync("/api/skills"));
+    }
+
+    [Fact]
+    public void EquipRequired_OpensTheEntry_AndRefusesWhatThePlayerDidNotSee()
+    {
+        var config = new RemoteConfig(_dir);
+        config.Update(c => c.ExtraContentLevel = ExtraContent.Features);
+        var game = new MockGameBridge { Config = config };
+        SkillRecipeDto Rock(string id) => game.GetSkillsSnapshot().Skills.First(s => s.Id == "mining").Categories.SelectMany(c => c.Subcategories).SelectMany(s => s.Recipes).First(r => r.Id == id);
+        CommandResult Equip(string id, string? plan) => game.ExecuteCommand(new CommandRequest { Action = "equip_required", SkillId = "mining", RecipeId = id, PlanId = plan });
+
+        var star = Rock("fallen_star");
+        Assert.True(star.IsMasked);
+        Assert.Null(Rock("golden_star").RequiredGear); // The level is too low as well.
+        string meteoritePlan = Rock("meteorite").RequiredGear!.PlanId;
+        Assert.True(Equip("fallen_star", star.RequiredGear!.PlanId).Ok);
+        Assert.True(Rock("fallen_star").CanStart);
+
+        // The slot was empty when this plan was shown. Now it would take off the log in use.
+        game.ExecuteCommand(new CommandRequest { Action = "start_skill", SkillId = "mining", RecipeId = "fallen_star" });
+        Assert.False(Equip("meteorite", meteoritePlan).Ok);
+        var seen = Rock("meteorite").RequiredGear!;
+        Assert.True(seen.StopsAction);
+        Assert.Equal("星落開採紀錄", seen.Items.Single().ReplacedName);
+        Assert.True(Equip("meteorite", seen.PlanId).Ok);
+        Assert.False(Rock("fallen_star").CanStart);
+        Assert.NotNull(Rock("fallen_star").RequiredGear);
     }
 
     [Fact]

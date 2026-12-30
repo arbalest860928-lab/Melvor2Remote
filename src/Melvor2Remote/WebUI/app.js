@@ -25,6 +25,7 @@
     lockedQuestsOpen: false,
     completedQuestsOpen: false,
     expandedCompCats: {},
+    openDetails: new Set(), // Ids of the skill cards whose drawer is out. Leaving the page closes them.
     openNodes: {}, // Constellations whose bonuses are open: { [id]: { tab, data, version } }
     soundEnabled: localStorage.getItem(STORAGE_SOUND) === '1',
 
@@ -490,6 +491,7 @@
   }
 
   function switchTab(tab) {
+    if (tab !== state.tab) state.openDetails.clear();
     state.tab = tab;
     document.querySelectorAll('.nav-btn').forEach((btn) => {
       btn.classList.toggle('is-active', btn.dataset.tab === tab);
@@ -724,6 +726,37 @@
     }));
   }
 
+  // ---- Hunting: every animal keeps its own trap ----
+  const traplessOption = () => ({ id: '', name: T('無陷阱狩獵', 'Trapless Hunting') });
+
+  function renderTrapPicker(rec, traps) {
+    const trapless = rec.trap.trapless?.isEnabled;
+    const item = trapless ? traplessOption() : traps.find((t) => t.id === rec.trap.selectedItemId);
+    return renderPicker(`data-hunt-trap="${esc(rec.id)}"`, T('陷阱', 'Trap'), item, item?.quantity, false);
+  }
+
+  function openTrapMenu(anchor) {
+    const recipeId = anchor.dataset.huntTrap;
+    const trap = findRecipe(recipeId)?.trap;
+    if (!trap) return;
+    const traps = state.skills.skills.find((s) => s.traps?.length)?.traps || [];
+    const trapless = trap.trapless;
+    openDropdown(anchor, T('選擇陷阱', 'Select Trap'),
+      trap.optionIds.map((id) => traps.find((t) => t.id === id)).filter(Boolean).map((o) =>
+        fishingOption(o, !trapless?.isEnabled && o.id === trap.selectedItemId, (o.effects || []).join(' · '), `×${fmt(o.quantity)}`, o.quantity < 1)).join('') +
+      (trapless ? fishingOption(traplessOption(), trapless.isEnabled,
+        (trapless.isUnlocked ? trapless.effects : trapless.unlockConditions).join(' · '), trapless.isUnlocked ? '' : '🔒', !trapless.isUnlocked) : ''));
+    wireFishingOptions((itemId) => sendFishingChoice({ action: 'hunting_trap', recipeId, itemId }, () => {
+      const rec = findRecipe(recipeId);
+      if (!rec?.trap) return;
+      if (itemId) rec.trap.selectedItemId = itemId;
+      if (rec.trap.trapless) rec.trap.trapless.isEnabled = !itemId;
+      // Only traps in the bank can be chosen, so the hunt can start now.
+      rec.canStart = true;
+      rec.blockedReason = null;
+    }));
+  }
+
   // ---- Agility and Astrology: what a run gives, what holds it back, and how far the next unlock is ----
   const fmtSec = (sec) => (sec >= 60 ? fmtTime(sec) : `${sec >= 10 ? Math.round(sec * 10) / 10 : Math.round(sec * 100) / 100}${T(' 秒', 's')}`);
   const fmtXp = (xp) => (xp < 100 ? String(Math.round(xp * 10) / 10) : fmt(xp));
@@ -735,6 +768,35 @@
   function renderStatStrip(cells) {
     return `<div class="stat-strip">${cells.map(([label, value, cls = '']) =>
       `<div><span>${label}</span><strong class="${cls}">${value}</strong></div>`).join('')}</div>`;
+  }
+
+  // Courses and constellations always show these numbers, and a locked card has none.
+  const hasDetails = (rec) => !rec.isLocked && !!rec.details && !rec.agility && !rec.constellation;
+
+  // The drawer under a card. Icons, order and number formats follow the game's own skill screens. Where the game
+  // uses words instead of an icon, so does this. The last number is the mod's own average.
+  function renderDetails(rec) {
+    const d = rec.details;
+    const icons = state.skills?.statIcons || {};
+    const range = (min, max, f) => (max > min ? `${f(min)}–${f(max)}` : f(min));
+    const xp = (n) => fmt(Math.floor(n));
+    const seconds = (min, max) => `${range(min, max, (n) => n.toFixed(2))}s`;
+    const cells = [];
+    const add = (label, icon, value, showLabel = false, cls = '') => cells.push(`<span class="drawer-stat ${cls}" title="${label}">${
+      showLabel || !icon ? `<span class="drawer-label">${label}</span>` : ''}${icon ? imgTag(icon, 'game-icon xs') : ''}<strong>${value}</strong></span>`);
+    if (d.sellPrice != null) add(T('售價', 'Sells for'), d.sellIconUrl, fmt(d.sellPrice));
+    if (d.treeHealth != null) add(T('樹木生命值', 'Tree health'), icons.health, fmt(d.treeHealth));
+    if (d.breakChance != null) add(T('碎裂機率', 'Break chance'), icons.breakChance, fmtChance(d.breakChance));
+    if (d.successChance != null) add(T('成功機率', 'Success'), null, fmtSuccess(d.successChance));
+    if (d.stages != null) add(T('進度條', 'Stages'), null, fmt(d.stages));
+    add(T('經驗', 'XP'), icons.xp, `+${range(d.xp, d.maxXp, xp)}`);
+    if (d.steps != null) add(T('製作步驟', 'Steps'), icons.steps, fmt(d.steps));
+    const hunting = d.trapSeconds != null;
+    add(hunting ? T('追蹤', 'Tracking') : T('間隔', 'Interval'), icons.interval,
+      seconds(d.intervalSeconds, d.maxIntervalSeconds) + (d.batchSize > 1 ? ` ×${d.batchSize}` : ''), hunting);
+    if (hunting) add(T('誘捕', 'Trapping'), icons.interval, seconds(d.trapSeconds, d.maxTrapSeconds), true);
+    if (showsExtra(EXTRA_INFO) && d.xpPerSecond != null) add(T('XP/秒', 'XP/s'), null, `+${fmtRate(d.xpPerSecond)}`, true, 'is-extra');
+    return `<div class="card-drawer" data-key="drawer:${esc(rec.id)}">${cells.join('')}</div>`;
   }
 
   function renderAmountRows(label, items, right = () => '') {
@@ -1040,6 +1102,9 @@
   }
 
   const CARET_ICON = '<svg class="caret" viewBox="0 0 8 8" aria-hidden="true"><path d="M1 2.5h6L4 6Z" fill="currentColor"/></svg>';
+  const PLUS_ICON = '<svg viewBox="0 0 12 12" aria-hidden="true"><path stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M1.500 6h9M6 1.500v9"/></svg>';
+  const MINUS_ICON = '<svg viewBox="0 0 12 12" aria-hidden="true"><path stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M1.500 6h9"/></svg>';
+  const BEST_ICON = '<svg viewBox="0 0 12 12" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M2.500 6 6 2.500 9.500 6M2.500 10 6 6.500 9.500 10"/></svg>';
   const SWAP_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M2 5.5h11M10.5 3 13 5.5 10.5 8M14 10.5H3M5.5 8 3 10.5 5.5 13"/></svg>';
   const SLIDERS_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M2 5h5M11 5h3M2 11h2M8 11h6"/><circle cx="9" cy="5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="6" cy="11" r="1.8" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>';
 
@@ -1433,7 +1498,8 @@
         for (const sub of cat.subcategories || []) {
           for (const rec of sub.recipes || []) {
             rec.isActive = !!act && act.targetId === rec.id;
-            if (rec.isActive && act.itemInfo) rec.itemInfo = act.itemInfo;
+            // The trap menu on the card already names the trap and counts it.
+            if (rec.isActive && act.itemInfo) rec.itemInfo = rec.trap ? { ...act.itemInfo, equippedSupplyLabel: null } : act.itemInfo;
           }
         }
       }
@@ -1468,10 +1534,55 @@
     return entry.isSilhouette ? `<span class="silhouette">${imgTag(entry.iconUrl, cls)}</span>` : imgTag(entry.iconUrl, cls);
   }
 
-  function renderLockedCard(name, conditions) {
-    return `<div class="card is-locked"><div class="row"><span class="icon-tile md"><span class="game-icon lock-icon">🔒</span></span><div class="grow">
+  function renderLockedCard(name, conditions, button = '') {
+    return `<div class="card is-locked ${button ? 'can-equip' : ''}"><div class="recipe-row"><div class="row grow"><span class="icon-tile md"><span class="game-icon lock-icon">🔒</span></span><div class="grow">
       <div class="bold">${esc(name)}</div>${renderUnlockConditions(conditions)}
-    </div></div></div>`;
+    </div></div>${button}</div></div>`;
+  }
+
+  // Takes the place of the start button when the bank holds the gear that a locked entry or category still needs.
+  function renderEquipRequired(entry, isCategory = false) {
+    if (!entry.requiredGear || !showsExtra(EXTRA_FEATURES)) return '';
+    const target = `${isCategory ? 'category' : 'recipe'}:${entry.id}`;
+    return state.pendingSkill?.recId === target
+      ? `<button type="button" class="pill-btn sm pending" disabled>${T('裝備中…', 'Equipping…')}</button>`
+      : `<button type="button" class="pill-btn sm primary" data-equip-required="${esc(target)}">${T('裝備', 'Equip')}</button>`;
+  }
+
+  function onEquipRequired(skill, target) {
+    const cats = skill.categories || [];
+    const isCategory = target.startsWith('category:');
+    const id = target.slice(target.indexOf(':') + 1);
+    const entry = isCategory ? cats.find((c) => c.id === id)
+      : cats.flatMap((c) => c.subcategories || []).flatMap((s) => s.recipes || []).find((r) => r.id === id);
+    const gear = entry?.requiredGear;
+    if (!gear) return;
+    const equip = async () => {
+      const pending = { recId: target };
+      state.pendingSkill = pending;
+      renderCurrentTab(true);
+      try {
+        await sendCommand({ action: 'equip_required', skillId: skill.id, [isCategory ? 'categoryId' : 'recipeId']: id, planId: gear.planId });
+        // Wait for the list, so the button turns into the start button without showing the old one again.
+        await fetchTabData('skills');
+      } finally {
+        if (state.pendingSkill === pending) state.pendingSkill = null;
+        renderCurrentTab(true);
+      }
+    };
+    if (!gear.affectedAction) { equip(); return; }
+
+    const item = (icon, name) => `<div class="row">${imgTag(icon, 'game-icon sm')}<span>${esc(name)}</span></div>`;
+    const replaced = gear.items.filter((i) => i.replacedName);
+    openModal(T('更換裝備', 'Change gear'), `
+      <div class="section-label">${T('裝備', 'Equip')}</div>${gear.items.map((i) => item(i.iconUrl, i.name)).join('')}
+      <div class="section-label">${T('將取代（會放回倉庫）', 'Will replace (goes back to the bank)')}</div>${replaced.map((i) => item(i.replacedIconUrl, i.replacedName)).join('')}
+      <div class="small ${gear.stopsAction ? 'red' : 'gold'} equip-note">${gear.stopsAction
+        ? T(`會停止目前的動作：${esc(gear.affectedAction)}`, `This stops the current action: ${esc(gear.affectedAction)}`)
+        : T(`目前的動作會失去換下裝備的效果：${esc(gear.affectedAction)}`, `The current action loses the effects of the gear taken off: ${esc(gear.affectedAction)}`)}</div>`,
+    `<button type="button" class="pill-btn grow" id="equip-cancel">${T('取消', 'Cancel')}</button><button type="button" class="pill-btn primary grow" id="equip-ok">${T('裝備', 'Equip')}</button>`);
+    on(document.getElementById('equip-cancel'), 'click', closeModal);
+    on(document.getElementById('equip-ok'), 'click', () => { closeModal(); equip(); });
   }
 
   // Centres the chosen tab once per choice, so it never fights the user's own scrolling.
@@ -1526,19 +1637,23 @@
       if (cats.length > 1) {
         html += `<div class="h-tabs skill-cat-tabs">${cats.map((c) => `
           <button type="button" class="h-tab ${c.id === cat?.id ? 'is-active' : ''} ${c.isLocked ? 'is-locked' : ''}" data-cat-id="${esc(c.id)}">
-            ${esc(c.name)}${c.isLocked ? ' 🔒' : ''}
+            ${esc(c.name)}${c.isLocked ? ' 🔒' : ''}${c.hasBestXp && showsExtra(EXTRA_INFO) ? `<span class="best-xp-tab" role="img" aria-label="${T('經驗最快', 'Fastest XP')}">${BEST_ICON}</span>` : ''}
           </button>`).join('')}</div>`;
       }
       if (cat) {
         if (cat.isLocked) {
-          html += renderLockedCard(cat.name, cat.unlockConditions);
+          html += renderLockedCard(cat.name, cat.unlockConditions, renderEquipRequired(cat, true));
         }
         for (const sub of cat.subcategories || []) {
           if (sub.name) html += `<div class="section-label">${esc(sub.name)}</div>`;
           for (const rec of sub.recipes || []) {
             const locked = rec.isLocked;
             const cant = locked || !rec.canStart;
-            html += `<div class="card ${locked ? 'is-locked' : ''} ${rec.isActive ? 'is-active-border' : ''}" data-key="rec:${esc(rec.id)}">
+            const canOpen = hasDetails(rec);
+            const open = canOpen && state.openDetails.has(rec.id);
+            const equip = locked ? renderEquipRequired(rec) : '';
+            html += `<div class="card ${locked ? 'is-locked' : ''} ${equip ? 'can-equip' : ''} ${rec.isActive ? 'is-active-border' : ''} ${canOpen ? 'can-open' : ''} ${open ? 'is-open' : ''}" data-key="rec:${esc(rec.id)}">
+              ${rec.isBestXp && showsExtra(EXTRA_INFO) ? `<span class="best-xp" title="${T('目前能進行的項目中，平均每秒經驗最多', 'Most XP per second of what you can start now')}">${BEST_ICON}XP</span>` : ''}
               <div class="recipe-row">
                 <div class="row grow"><span class="icon-tile md">${renderEntryIcon(rec)}</span><div class="grow">
                   <div class="bold">${esc(rec.name)}</div>
@@ -1546,15 +1661,16 @@
                     : rec.agility ? (rec.itemInfo?.ingredients?.length ? renderRecipeCountLines({ ...rec.itemInfo, owned: null }, T('可跑', 'Runs')) : '')
                     : renderRecipeCountLines(rec.itemInfo)}
                 </div></div>
-                ${locked ? (rec.isMasked ? '' : `<span class="lock-badge">🔒</span>`)
+                ${equip ? equip : locked ? (rec.isMasked ? '' : `<span class="lock-badge">🔒</span>`)
                   : state.pendingSkill?.recId === rec.id ? `<button type="button" class="pill-btn sm pending" disabled>${state.pendingSkill.stopping ? T('停止中…', 'Stopping…') : T('啟動中…', 'Starting…')}</button>`
                   : rec.isActive ? `<button type="button" class="pill-btn sm danger" data-stop-rec="${esc(rec.id)}">${T('停止', 'Stop')}</button>`
                   : cant && rec.itemInfo?.ingredients?.some((i) => i.insufficient) ? '<span class="action-space"></span>'
                   : cant ? `<span class="tiny red blocked-note">${esc(rec.blockedReason || T('材料不足', 'Short'))}</span>`
                   : `<button type="button" class="pill-btn sm primary" data-start-skill="${esc(skill.id)}" data-start-cat="${esc(cat.id)}" data-start-rec="${esc(rec.id)}">${T('開始', 'Start')}</button>`}
               </div>
-              ${rec.fishing ? renderPriorityPicker(rec) : ''}${rec.agility ? renderCourse(rec) : ''}${rec.constellation ? renderConstellation(rec) : ''}
-            </div>`;
+              ${rec.fishing ? renderPriorityPicker(rec) : ''}${rec.trap ? renderTrapPicker(rec, skill.traps || []) : ''}${rec.agility ? renderCourse(rec) : ''}${rec.constellation ? renderConstellation(rec) : ''}
+              ${canOpen ? `<button type="button" class="drawer-btn" data-open-rec="${esc(rec.id)}" aria-expanded="${open}" aria-label="${T('詳細資訊', 'Details')}">${open ? MINUS_ICON : PLUS_ICON}</button>` : ''}
+            </div>${open ? renderDetails(rec) : ''}`;
           }
         }
       }
@@ -1570,6 +1686,7 @@
 
     el.querySelectorAll('[data-skill-id]').forEach((b) => {
       on(b, 'click', () => {
+        if (state.selectedSkillId !== b.dataset.skillId) state.openDetails.clear();
         state.selectedSkillId = b.dataset.skillId;
         state.selectedSkillCatId = '';
         renderSkills(true);
@@ -1587,7 +1704,14 @@
     el.querySelectorAll('[data-stop-rec]').forEach((b) => {
       on(b, 'click', () => sendSkillCommand(b.dataset.stopRec, { action: 'stop' }));
     });
+    el.querySelectorAll('[data-equip-required]').forEach((b) => on(b, 'click', () => onEquipRequired(skill, b.dataset.equipRequired)));
+    el.querySelectorAll('[data-open-rec]').forEach((b) => on(b, 'click', () => {
+      const id = b.dataset.openRec;
+      if (!state.openDetails.delete(id)) state.openDetails.add(id);
+      renderSkills(true);
+    }));
     el.querySelectorAll('[data-fish-priority]').forEach((b) => on(b, 'click', () => openPriorityMenu(b)));
+    el.querySelectorAll('[data-hunt-trap]').forEach((b) => on(b, 'click', () => openTrapMenu(b)));
     el.querySelectorAll('[data-skill-gear]').forEach((b) => on(b, 'click', () => openSkillGear(b.dataset.skillGear)));
     el.querySelectorAll('[data-fish-bait]').forEach((b) => on(b, 'click', () => openBaitMenu(b)));
     el.querySelectorAll('[data-agility-path]').forEach((b) => on(b, 'click', () => openPathMenu(b)));
@@ -2360,7 +2484,7 @@
       <div class="level-list" role="radiogroup" aria-label="${T('模組額外內容', 'Extra mod content')}">
         ${row(0, T('只有遊戲內容', 'Game only'), T('只顯示遊戲本身提供的內容', 'Only what the game itself provides'))}
         ${row(1, T('加上資訊', 'Add information'), T('食物與閒置提醒、可做數量、產能、倉庫分類', 'Food and idle alerts, how many you can make, gains, bank sorting'))}
-        ${row(2, `${T('加上功能', 'Add features')}${WARN_ICON}`, T('進食策略、全部收穫、修理危急圍欄；可能影響遊戲玩法', 'Eating strategy, harvest all, repair critical enclosures; can affect gameplay'))}
+        ${row(2, `${T('加上功能', 'Add features')}${WARN_ICON}`, T('進食策略、全部收穫、修理危急圍欄、裝備解鎖所需物品；可能影響遊戲玩法', 'Eating strategy, harvest all, repair critical enclosures, equip what an entry needs; can affect gameplay'))}
       </div>
     </div>`;
   }

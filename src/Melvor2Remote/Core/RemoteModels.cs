@@ -400,7 +400,18 @@ public sealed class CombatEnemyDto
 public sealed class SkillsSnapshotDto
 {
     public List<SkillListEntryDto> Skills { get; set; } = new();
+    public StatIconsDto StatIcons { get; set; } = new();
     public FarmingDetailDto Farming { get; set; } = new();
+}
+
+/// <summary>The icons the game puts in front of a number on its skill screens.</summary>
+public sealed class StatIconsDto
+{
+    public string? Xp { get; set; }
+    public string? Steps { get; set; }
+    public string? Interval { get; set; }
+    public string? Health { get; set; }
+    public string? BreakChance { get; set; }
 }
 
 public sealed class SkillListEntryDto
@@ -421,6 +432,8 @@ public sealed class SkillListEntryDto
     public List<SkillCategoryDto> Categories { get; set; } = new();
     /// <summary>Fishing only: one bait is used at every spot.</summary>
     public FishingBaitDto? Bait { get; set; }
+    /// <summary>Hunting only: the traps of the unlocked animals. Each animal names the ones that work on it.</summary>
+    public List<SupplyOptionDto> Traps { get; set; } = new();
     /// <summary>Astrology only: the bonus found while studying. Null while there is none.</summary>
     public AstrologyBonusDto? AstrologyBonus { get; set; }
     /// <summary>Skills that can hurt the player. Health is shared with combat, the chosen food is not. Null for the others.</summary>
@@ -560,15 +573,33 @@ public sealed class AstrologyNodeDto
 public sealed class FishingBaitDto
 {
     public string? SelectedItemId { get; set; }
-    public List<FishingBaitOptionDto> Options { get; set; } = new();
+    public List<SupplyOptionDto> Options { get; set; } = new();
 }
 
-public sealed class FishingBaitOptionDto
+/// <summary>An item a skill uses up while it runs, such as bait or a trap.</summary>
+public sealed class SupplyOptionDto
 {
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
     public string? IconUrl { get; set; }
     public int Quantity { get; set; }
+    public List<string> Effects { get; set; } = new();
+}
+
+/// <summary>The trap chosen for one unlocked animal. Every animal keeps its own choice.</summary>
+public sealed class HuntingTrapDto
+{
+    public string? SelectedItemId { get; set; }
+    public List<string> OptionIds { get; set; } = new();
+    /// <summary>Null for animals the game cannot hunt without a trap.</summary>
+    public TraplessHuntingDto? Trapless { get; set; }
+}
+
+public sealed class TraplessHuntingDto
+{
+    public bool IsEnabled { get; set; } // The chosen trap is kept, but not used.
+    public bool IsUnlocked { get; set; }
+    public List<string> UnlockConditions { get; set; } = new();
     public List<string> Effects { get; set; } = new();
 }
 
@@ -598,7 +629,9 @@ public sealed class SkillCategoryDto
     public string Name { get; set; } = "";
     public string? IconUrl { get; set; }
     public bool IsLocked { get; set; }
+    public bool HasBestXp { get; set; } // The entry marked IsBestXp is in here.
     public List<string> UnlockConditions { get; set; } = new();
+    public RequiredGearDto? RequiredGear { get; set; }
     public List<SkillSubcategoryDto> Subcategories { get; set; } = new();
 }
 
@@ -625,8 +658,59 @@ public sealed class SkillRecipeDto
     public double IntervalSeconds { get; set; }
     public RecipeCountInfoDto ItemInfo { get; set; } = new();
     public FishingSpotDto? Fishing { get; set; }
+    public HuntingTrapDto? Trap { get; set; }
     public AgilityCourseDto? Agility { get; set; }
     public ConstellationDto? Constellation { get; set; }
+    /// <summary>Shown when the player opens the card. Null while locked.</summary>
+    public RecipeDetailsDto? Details { get; set; }
+    public bool IsBestXp { get; set; } // The mod's own: most experience per second of what can be started now in this skill.
+
+    /// <summary>Never sent. The game's own check, for what CanStart leaves out: no room in the bank, no trap.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Func<bool>? GameCanStart { get; init; }
+
+    public RequiredGearDto? RequiredGear { get; set; }
+}
+
+/// <summary>
+/// The mod's own feature: the bank holds everything a locked entry still needs, so one tap can put it on. Null when
+/// something else is missing too. Only names the player's own items, never the locked entry.
+/// </summary>
+public sealed class RequiredGearDto
+{
+    public string PlanId { get; set; } = "";
+    public List<RequiredGearItemDto> Items { get; set; } = new();
+    /// <summary>What this skill is doing right now. Only set when gear comes off while it is running.</summary>
+    public string? AffectedAction { get; set; }
+    public bool StopsAction { get; set; } // It needs the gear that comes off.
+}
+
+public sealed class RequiredGearItemDto
+{
+    public string Name { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public string? ReplacedName { get; set; } // Goes back to the bank.
+    public string? ReplacedIconUrl { get; set; }
+}
+
+/// <summary>What the game shows about an entry besides its materials. Null where the game shows no such number for the skill.</summary>
+public sealed class RecipeDetailsDto
+{
+    public long? SellPrice { get; set; }
+    public string? SellIconUrl { get; set; } // Of the currency.
+    public int? Steps { get; set; }
+    public int? TreeHealth { get; set; }
+    public double? BreakChance { get; set; } // 0..1, per hit.
+    public double? SuccessChance { get; set; } // 0..1
+    public int? Stages { get; set; } // Of a heist.
+    public double Xp { get; set; }
+    public double? MaxXp { get; set; } // Hunting: bigger animals give more, from Xp to MaxXp.
+    public double IntervalSeconds { get; set; }
+    public double? MaxIntervalSeconds { get; set; } // For skills that roll the time of every action.
+    public int BatchSize { get; set; } = 1; // Herblore: how many the interval makes.
+    public double? TrapSeconds { get; set; }
+    public double? MaxTrapSeconds { get; set; }
+    public double? XpPerSecond { get; set; } // The mod's own average. Only filled in with the mod's information on.
 }
 
 /// <summary>What the Overview shows for a skill that runs by itself, without being the active action.</summary>
