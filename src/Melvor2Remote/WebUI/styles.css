@@ -995,14 +995,35 @@ html, body {
   align-items: center;
   gap: 3px;
   height: 18px;
-  padding: 0 10px 0 8px;
-  border: 1px solid var(--gold-btn-border);
-  border-radius: 0 var(--radius) 0 10px;
-  background: var(--gold-soft);
+  padding: 0 11px 0 8px;
+  clip-path: inset(0 round 0 0 0 10px);
+  isolation: isolate;
   color: var(--gold);
   font-size: 10px;
   font-weight: 700;
   line-height: 1;
+}
+/* The label is lower than the card's corner is round, and a browser shrinks a radius that does not fit. So the
+   corner is drawn on a taller box, cut off by the label, to run exactly along the card. Opaque, to hide the card's line. */
+.best-xp::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  z-index: -1;
+  height: calc(var(--radius) * 2);
+  border: 1px solid var(--gold-btn-border);
+  border-width: 1px 1px 0 0;
+  border-radius: 0 var(--radius) 0 0;
+  background: linear-gradient(var(--gold-soft), var(--gold-soft)) border-box, var(--surface);
+}
+/* The other two sides, up to but not over the lines above. */
+.best-xp::after {
+  content: '';
+  position: absolute;
+  inset: 1px 1px 0 0;
+  border: 1px solid var(--gold-btn-border);
+  border-width: 0 0 1px 1px;
+  border-radius: 0 0 0 10px;
 }
 .best-xp svg { width: 9px; height: 9px; }
 .best-xp-tab { display: inline-flex; color: var(--gold); }
