@@ -19,6 +19,8 @@ public sealed class RemoteConfigData
     public string AutoEatMode { get; set; } = "default";
     public int CustomAutoEatPercent { get; set; } = 25;
     public int GainsWindowMinutes { get; set; } = 60;
+    /// <summary>See <see cref="ExtraContent"/>. Null only while loading a file from before levels existed.</summary>
+    public int? ExtraContentLevel { get; set; }
     public bool DiscordEnabled { get; set; } = false;
     public string DiscordWebhookUrl { get; set; } = "";
     public bool DiscordNotifyCombat { get; set; } = true;
@@ -66,6 +68,8 @@ public sealed class RemoteConfig
                     if (loaded.AutoEatMode is not ("optimal" or "custom")) loaded.AutoEatMode = "default";
                     loaded.GainsWindowMinutes = Math.Clamp(loaded.GainsWindowMinutes, 1, 1440);
                     loaded.DiscordWebhookUrl ??= "";
+                    loaded.ExtraContentLevel = Math.Clamp(loaded.ExtraContentLevel ?? ExtraContent.LevelBeforeLevelsExisted, ExtraContent.GameOnly, ExtraContent.Features);
+                    ApplyExtraContentLevel(loaded);
                     return loaded;
                 }
             }
@@ -74,7 +78,13 @@ public sealed class RemoteConfig
         {
             // Fall back to safe defaults if file is missing or malformed.
         }
-        return new RemoteConfigData();
+        return new RemoteConfigData { ExtraContentLevel = ExtraContent.DefaultLevel };
+    }
+
+    /// <summary>The mod's own eating strategies only exist on the level that has features.</summary>
+    private static void ApplyExtraContentLevel(RemoteConfigData data)
+    {
+        if (ExtraContent.StopsEatingStrategy(data, data.ExtraContentLevel ?? ExtraContent.DefaultLevel)) data.AutoEatMode = "default";
     }
 
     public RemoteConfigData Snapshot()
@@ -91,6 +101,7 @@ public sealed class RemoteConfig
                 AutoEatMode = _data.AutoEatMode,
                 CustomAutoEatPercent = _data.CustomAutoEatPercent,
                 GainsWindowMinutes = _data.GainsWindowMinutes,
+                ExtraContentLevel = _data.ExtraContentLevel,
                 DiscordEnabled = _data.DiscordEnabled,
                 DiscordWebhookUrl = _data.DiscordWebhookUrl,
                 DiscordNotifyCombat = _data.DiscordNotifyCombat,
@@ -115,6 +126,7 @@ public sealed class RemoteConfig
             _data.CustomAutoEatPercent = Math.Clamp(_data.CustomAutoEatPercent, 5, 95);
             _data.GainsWindowMinutes = Math.Clamp(_data.GainsWindowMinutes, 1, 1440);
             _data.DiscordWebhookUrl ??= "";
+            ApplyExtraContentLevel(_data);
             SaveInternal();
         }
     }
@@ -131,6 +143,7 @@ public sealed class RemoteConfig
             AutoEatMode = _data.AutoEatMode,
             CustomAutoEatPercent = _data.CustomAutoEatPercent,
             GainsWindowMinutes = _data.GainsWindowMinutes,
+            ExtraContentLevel = _data.ExtraContentLevel,
             DiscordEnabled = _data.DiscordEnabled,
             DiscordWebhookUrl = _data.DiscordWebhookUrl,
             DiscordNotifyCombat = _data.DiscordNotifyCombat,

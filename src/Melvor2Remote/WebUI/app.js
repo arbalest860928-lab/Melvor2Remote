@@ -569,6 +569,7 @@
     // (A large step back is the PC clock being corrected, not an old answer.)
     const age = (state.snapshot?.serverTimeMs || 0) - (snap.serverTimeMs || 0);
     if (age > 0 && age < 30000) return;
+    if (state.snapshot && state.snapshot.extraContentLevel !== snap.extraContentLevel) state.bank = null; // Sorted differently per level.
     state.snapshot = snap;
     if (snap.locale) state.locale = snap.locale;
     state.gainsWindow = snap.gains?.windowMinutes || state.gainsWindow;
@@ -588,6 +589,10 @@
     }
   }
 
+  // How much of this mod's own content is wanted on top of the game's: 0 none, 1 information, 2 features too.
+  const EXTRA_INFO = 1, EXTRA_FEATURES = 2;
+  const showsExtra = (level) => (state.snapshot?.extraContentLevel ?? 0) >= level;
+
   // ---- Helper HTML fragments ----
   // Shown under the item name: one line per material, then how many are owned.
   // Materials show icon and name together, so they can be told apart with or without reading the language.
@@ -600,7 +605,7 @@
       let right = '';
       if (short) {
         right = `<span class="need-right ${i.insufficient ? 'short' : ''}">${T('剩', 'Left')} ${fmt(i.available)}</span>`;
-      } else if (n === ings.length - 1 && info.craftableItems != null) {
+      } else if (n === ings.length - 1 && info.craftableItems != null && showsExtra(EXTRA_INFO)) {
         right = `<span class="need-right">${canLabel} <strong>${fmt(info.craftableItems)}</strong></span>`;
       }
       return `<span class="need-label">${n === 0 ? T('需要', 'Needs') : ''}</span>${imgTag(i.iconUrl, 'game-icon xs')}
@@ -621,11 +626,15 @@
 
   function renderFishingSpot(rec) {
     const spot = rec.fishing;
+    // The game lists how likely it is to catch any fish, and then how the fish share that chance.
+    const anyFish = spot.fish.reduce((sum, f) => sum + f.chance, 0);
+    const ownChances = showsExtra(EXTRA_INFO);
+    const fish = ownChances || !anyFish ? spot.fish : spot.fish.map((f) => ({ ...f, chance: f.chance / anyFish }));
     const rows = (label, items, cls = '') => items.map((i, n) =>
       `<span class="need-label">${n === 0 ? label : ''}</span>${imgTag(i.iconUrl, 'game-icon xs')}
         <span class="need-body ${cls}"><span>${esc(i.name)}</span><strong class="need-right">${fmtChance(i.chance)}</strong></span>`).join('');
     return `<div class="recipe-info">
-      <div class="need-grid">${rows(T('漁獲', 'Fish'), spot.fish)}${rows(T('雜物', 'Junk'), spot.junk ? [spot.junk] : [])}${rows(T('特殊', 'Special'), spot.specials, 'special')}</div>
+      <div class="need-grid">${ownChances ? '' : `<span class="need-label"></span><span></span><span class="need-body"><span>${T('釣到魚的機率', 'Chance to catch fish')}</span><strong class="need-right">${fmtChance(anyFish)}</strong></span>`}${rows(T('漁獲', 'Fish'), fish)}${rows(T('雜物', 'Junk'), spot.junk ? [spot.junk] : [])}${rows(T('特殊', 'Special'), spot.specials, 'special')}</div>
       <div>${T('持有', 'Owned')} ${fmt(rec.itemInfo?.owned)}</div>
     </div>`;
   }
@@ -690,7 +699,7 @@
     }
     openDropdown(anchor, T('優先魚類：每次多一次機會釣到它', 'Priority fish: one extra chance to catch it'),
       fishingOption(null, !spot.priorityItemId) +
-      spot.fish.map((f) => fishingOption(f, f.id === spot.priorityItemId, '', fmtChance(f.chance))).join(''));
+      spot.fish.map((f) => fishingOption(f, f.id === spot.priorityItemId, '', showsExtra(EXTRA_INFO) ? fmtChance(f.chance) : '')).join(''));
     wireFishingOptions((itemId) => sendFishingChoice({ action: 'fishing_priority', recipeId, itemId }, () => {
       const rec = findRecipe(recipeId);
       if (rec?.fishing) rec.fishing.priorityItemId = itemId || null;
@@ -750,7 +759,7 @@
       [T('經驗', 'XP'), fmtXp(path.xp)],
       [T('最多扣血', 'Max hit'), path.maxDamage > 0 && path.successChance < 1 ? `${fmt(path.maxDamage)} HP` : '0', path.successChance < 1 && path.maxDamage >= course.playerHp ? 'red' : ''],
     ])
-      + (path.successChance < 1 && path.maxDamage >= course.playerHp ? `<div class="tiny red course-note">${T(`目前 HP ${fmt(course.playerHp)}，失敗一次就可能死亡`, `HP is ${fmt(course.playerHp)}: one fail can kill you`)}</div>` : '')
+      + (showsExtra(EXTRA_INFO) && path.successChance < 1 && path.maxDamage >= course.playerHp ? `<div class="tiny red course-note">${T(`目前 HP ${fmt(course.playerHp)}，失敗一次就可能死亡`, `HP is ${fmt(course.playerHp)}: one fail can kill you`)}</div>` : '')
       + (rows ? `<div class="recipe-info"><div class="need-grid">${rows}</div></div>` : '')
       + (running && running !== path ? `<div class="tiny gold course-note">${T(`正在跑「${esc(running.name)}」，停止後再開始才會換路線`, `Running "${esc(running.name)}". Stop and start again to switch.`)}</div>` : '')
       + picker;
@@ -821,8 +830,8 @@
   function renderHpMarkers(c) {
     const max = Math.max(1, c.playerMaxHp);
     const marks = [
-      { cls: 'kill', hp: c.enemyMaxHitInclCrit, icon: SKULL_ICON, name: T('斬殺線', 'Kill line') },
-      { cls: 'eat', hp: c.autoEatThresholdHp, icon: FOOD_ICON, name: T('進食線', 'Auto-eat line') },
+      { cls: 'kill', hp: c.enemyMaxHitInclCrit, icon: SKULL_ICON, name: showsExtra(EXTRA_INFO) ? T('敵人傷害上限（含爆擊）', 'Enemy max hit (with crits)') : T('敵人傷害上限', 'Enemy max hit') },
+      { cls: 'eat', hp: c.autoEatThresholdHp, icon: FOOD_ICON, name: T('自動進食門檻', 'Auto-eat threshold') },
     ].filter((m) => m.hp > 0).sort((x, y) => x.hp - y.hp); // Stable sort keeps kill first on a tie.
     if (marks.length === 0) return { labels: '', lines: '' };
 
@@ -973,7 +982,7 @@
     const strategyLabel = T('進食策略', 'Eating strategy') + (modMode ? T(`：${modMode}（非遊戲原有功能）`, `: ${modMode} (not a game feature)`) : '');
     return `
       <div class="combat-actions">
-        ${renderEatGroup(c.selectedFood, '', `<button type="button" class="eat-side ${modMode ? 'is-modded' : ''}" data-action="open-eat-menu" aria-haspopup="true" aria-label="${strategyLabel}">${SLIDERS_ICON}${CARET_ICON}</button>`)}
+        ${renderEatGroup(c.selectedFood, '', showsExtra(EXTRA_FEATURES) ? `<button type="button" class="eat-side ${modMode ? 'is-modded' : ''}" data-action="open-eat-menu" aria-haspopup="true" aria-label="${strategyLabel}">${SLIDERS_ICON}${CARET_ICON}</button>` : '')}
         <button type="button" class="pill-btn sm danger" data-action="stop">${T('停止戰鬥', 'Stop Fight')}</button>
       </div>`;
   }
@@ -1025,12 +1034,10 @@
           </div>
           <div class="small muted" style="margin-top:2px">${esc(a.detail)}</div>
         </div>`).join('');
-    } else if (!s.farmingSummary?.readyCount && !s.ranchingSummary?.requiresAttention && !s.ranchingSummary?.isFeedShort) {
-      html += `<div class="overview-status">${T('目前無待處理事項。', 'No issues detected.')}</div>`;
     }
 
     if (s.activeActivities.length === 0) {
-      html += `<div class="card muted">${T('目前沒有進行中的活動', 'No active action running.')}</div>`;
+      html += `<div class="card muted">${T('等待動作開始……', 'Waiting for action...')}</div>`;
     } else {
       for (const act of s.activeActivities) {
         if (act.kind === 'combat' && s.combat) {
@@ -1088,28 +1095,12 @@
 
     html += renderPassiveSkills(s.farmingSummary, s.ranchingSummary);
 
-    const g = s.gains || { windowMinutes: 60, effectiveMinutes: 0, items: [] };
-    let bankSub = `${s.bankSummary.usedSlots} / ${s.bankSummary.maxSlots} ${T('倉庫空間', 'bank slots')}`;
-    if (g.items && g.items.length > 0) {
-      bankSub += ` · ${T(`近期獲得 ${g.items.length} 項物品`, `${g.items.length} items gained lately`)}`;
-    }
     html += `<div class="card">
         <div class="summary-gold-main">${fmt(s.bankSummary.gold)} GP</div>
-        <div class="small muted" style="margin-top:3px">${bankSub}</div>
+        <div class="small muted" style="margin-top:3px">${s.bankSummary.usedSlots} / ${s.bankSummary.maxSlots} ${T('倉庫空間', 'bank slots')}</div>
     </div>`;
 
-    html += `<div class="card">
-      <div class="row-between" style="margin-bottom:${g.items.length ? '10px' : '6px'}">
-        <strong class="card-title-gold">${T('產能', 'Gains')}</strong>
-        <button type="button" class="pill-btn sm" id="gains-win-btn">${esc(formatGainsWindowLabel(g.windowMinutes))} ▾</button>
-      </div>
-      ${g.items.length === 0 ? `<div class="muted" style="margin-top:4px">${T('統計中...', 'Tracking...')}</div>`
-        : g.items.map((it, idx) => `
-          <div class="row-between" data-key="gain:${esc(it.itemId || it.name)}" style="padding:6px 0;${idx < g.items.length - 1 ? 'border-bottom:1px solid var(--border)' : ''}">
-            <div class="row grow">${imgTag(it.iconUrl, 'game-icon sm')}<span class="grow">${esc(it.name)}</span></div>
-            <div class="small" style="text-align:right"><span class="bold">+${fmt(it.gained)}</span> <span class="muted">(${fmt(it.perHour)}/hr)</span></div>
-          </div>`).join('')}
-    </div>`;
+    html += showsExtra(EXTRA_INFO) ? renderGains(s) : renderTracker(s.tracker);
 
     patchHtml(el, html);
     wireCommonButtons(el);
@@ -1127,6 +1118,41 @@
     const winBtn = document.getElementById('gains-win-btn');
     if (winBtn) on(winBtn, 'click', openGainsWindowModal);
   }
+
+  // This mod's own count of what went into the bank.
+  function renderGains(s) {
+    const g = s.gains || { windowMinutes: 60, effectiveMinutes: 0, items: [] };
+    return `<div class="card">
+      <div class="row-between" style="margin-bottom:${g.items.length ? '10px' : '6px'}">
+        <strong class="card-title-gold">${T('產能', 'Gains')}</strong>
+        <button type="button" class="pill-btn sm" id="gains-win-btn">${esc(formatGainsWindowLabel(g.windowMinutes))} ▾</button>
+      </div>
+      ${g.items.length === 0 ? `<div class="muted" style="margin-top:4px">${T('統計中...', 'Tracking...')}</div>`
+        : g.items.map((it, idx) => `
+          <div class="row-between" data-key="gain:${esc(it.itemId || it.name)}" style="padding:6px 0;${idx < g.items.length - 1 ? 'border-bottom:1px solid var(--border)' : ''}">
+            <div class="row grow">${imgTag(it.iconUrl, 'game-icon sm')}<span class="grow">${esc(it.name)}</span></div>
+            <div class="small" style="text-align:right"><span class="bold">+${fmt(it.gained)}</span> <span class="muted">(${fmt(it.perHour)}/hr)</span></div>
+          </div>`).join('')}
+    </div>`;
+  }
+
+  // The rates the game itself shows in its footer, for the period chosen there.
+  function renderTracker(t) {
+    if (!t) return '';
+    const period = t.periodMinutes >= 60 ? T(`${t.periodMinutes / 60} 小時`, `${t.periodMinutes / 60}h`) : T(`${t.periodMinutes} 分鐘`, `${t.periodMinutes}m`);
+    return `<div class="card">
+      <div class="row-between" style="margin-bottom:${t.rates.length ? '10px' : '0'}">
+        <strong class="card-title-gold">${T('獲得的物品', 'Items gained')}</strong>
+        <span class="small muted">${period}</span>
+      </div>
+      ${t.rates.map((it, idx) => `
+        <div class="row-between" data-key="rate:${esc(it.id)}" style="padding:6px 0;${idx < t.rates.length - 1 ? 'border-bottom:1px solid var(--border)' : ''}">
+          <div class="row grow">${imgTag(it.iconUrl, 'game-icon sm')}<span class="grow">${esc(it.name)}</span></div>
+          <span class="small bold ${it.perHour < 0 ? 'red' : ''}">${it.perHour < 0 ? '−' : '+'}${fmtRate(Math.abs(it.perHour))}${T('/小時', '/hr')}</span>
+        </div>`).join('')}
+    </div>`;
+  }
+  const fmtRate = (n) => (n < 100 ? String(Math.round(n * 100) / 100) : fmt(n));
 
   // Farming and Ranching run by themselves next to the active action, so they share one card.
   function renderPassiveSkills(farm, ranch) {
@@ -1224,7 +1250,7 @@
       <div class="prog-track thin"><div class="prog-fill green" style="width:${Math.round(f.nextCropProgress * 100)}%"></div></div>
     </div>`;
     const notes = f.waterableCount > 0 ? [['', T(`${f.waterableCount} 塊農地可以澆水`, `${f.waterableCount} plots can be watered`)]] : [];
-    const actions = f.readyCount > 0 ? [passiveButton('farm_harvest_all', 'good', SPROUT_ICON, T('全部收成', 'Harvest all'))] : [];
+    const actions = f.readyCount > 0 && showsExtra(EXTRA_FEATURES) ? [passiveButton('farm_harvest_all', 'good', SPROUT_ICON, T('全部收成', 'Harvest all'))] : [];
     return { chip, body: passiveStats(stats) + next + passiveNotes(notes) + passiveActions(actions) };
   }
 
@@ -1251,9 +1277,9 @@
     return {
       chip,
       body: passiveStats([
-        [T('心情', 'Happiness'), pct(r.happiness), r.happiness <= 0.75 ? 'gold' : ''],
+        [T('最低幸福度', 'Lowest happiness'), pct(r.happiness), r.happiness <= 0.75 ? 'gold' : ''],
         [T('下次產出', 'Next produce'), fmtTime(r.nextProductSeconds)],
-        [T('飼料可撐', 'Feed lasts'), r.feedSeconds == null ? T('不需飼料', 'Not needed') : fmtLongTime(r.feedSeconds), r.isFeedShort ? 'red' : ''],
+        ...(showsExtra(EXTRA_INFO) ? [[T('食物可撐', 'Food lasts'), r.feedSeconds == null ? T('無', 'None') : fmtLongTime(r.feedSeconds), r.isFeedShort ? 'red' : '']] : []),
       ]) + passiveNotes(notes) + passiveActions([
         ...(r.animalsWantingPets > 0 ? [passiveButton('ranch_pet_all', 'primary', HEART_ICON, T('全部撫摸', 'Pet all'))] : []),
         ...(r.criticalRepair ? [passiveButton('ranch_repair_critical', 'danger', WRENCH_ICON, T('修理危急圍欄', 'Repair critical'))] : []),
@@ -1501,7 +1527,7 @@
     const cat = cats.find((c) => c.id === state.selectedFarmCatId) || cats[0];
     let html = `<div class="row-between" style="margin-bottom:8px">
       <strong>${T('農業', 'Farming')} Lv.${farm.level}</strong>
-      <button type="button" class="pill-btn sm good" data-cmd="farm_harvest_all">${T('全部收成', 'Harvest All')}</button>
+      ${showsExtra(EXTRA_FEATURES) ? `<button type="button" class="pill-btn sm good" data-cmd="farm_harvest_all">${T('全部收成', 'Harvest All')}</button>` : ''}
     </div>`;
     if (cats.length > 1) {
       html += `<div class="h-tabs skill-cat-tabs">${cats.map((c) =>
@@ -1919,7 +1945,7 @@
 
     html += `<div class="h-tabs hub-h-tabs">
       <button type="button" class="h-tab ${state.selectedBankTab === 'all' ? 'is-active' : ''}" data-btab="all">${T('全部', 'All')}</button>
-      ${tabs.map((t) => `<button type="button" class="h-tab ${t.id === state.selectedBankTab ? 'is-active' : ''}" data-btab="${esc(t.id)}">${imgTag(t.iconUrl, 'game-icon xs')}${esc(t.name)}</button>`).join('')}
+      ${tabs.map((t) => `<button type="button" class="h-tab ${t.id === state.selectedBankTab ? 'is-active' : ''}" data-btab="${esc(t.id)}">${imgTag(t.iconUrl, `game-icon ${t.name ? 'xs' : 'sm'}`)}${esc(t.name)}</button>`).join('')}
     </div>`;
 
     if (state.selectedBankTab === 'all') {
@@ -1927,7 +1953,7 @@
     } else {
       const tab = tabs.find((t) => t.id === state.selectedBankTab);
       for (const sg of tab?.subgroups || []) {
-        html += `<div class="section-label">${esc(sg.name)}</div><div class="item-grid">${sg.items.map(renderBankTile).join('')}</div>`;
+        html += `${sg.name ? `<div class="section-label">${esc(sg.name)}</div>` : ''}<div class="item-grid">${sg.items.map(renderBankTile).join('')}</div>`;
       }
     }
     return html;
@@ -2156,6 +2182,7 @@
         <div class="small muted" style="margin:6px 0 10px">${T('產生專屬綁定票證後，透過 Safari「分享 → 加入主畫面」即可全螢幕開啟，不需重新掃 QR Code。', 'Generates a one-time install ticket so your Home Screen app pairs automatically.')}</div>
         <button type="button" class="pill-btn primary full" id="pwa-install-btn">${T('產生安裝票證與教學', 'Install as App')}</button>
       </div>
+      ${s?.hasActiveCharacter ? renderExtraLevels(s) : ''}
       <div class="card" id="discord-card">
         <div class="row-between">
           <strong>${T('Discord 背景通知', 'Discord Alerts')}</strong>
@@ -2176,7 +2203,7 @@
       <div class="card row-between">
         <div>
           <strong>${T('危險提醒震動', 'Alert Vibration')}</strong>
-          <div class="tiny muted">${T('食物耗盡或單擊致死風險時提醒', 'Vibrate on danger alerts')}</div>
+          <div class="tiny muted">${showsExtra(EXTRA_INFO) ? T('食物耗盡、單擊致死風險或倉庫已滿時提醒', 'Vibrate when food runs out, one hit could kill, or the bank is full') : T('倉庫已滿時提醒', 'Vibrate when the bank is full')}</div>
         </div>
         <button type="button" class="pill-btn sm ${state.soundEnabled ? 'good' : ''}" id="sound-toggle">${state.soundEnabled ? 'ON' : 'OFF'}</button>
       </div>
@@ -2188,6 +2215,7 @@
         <button type="button" class="pill-btn sm" id="reload-btn">${T('重新載入', 'Reload')}</button>
       </div>`);
 
+    el.querySelectorAll('[data-extra-level]').forEach((b) => on(b, 'click', () => chooseExtraLevel(Number(b.dataset.extraLevel))));
     on(document.getElementById('pwa-install-btn'), 'click', async () => {
       try {
         const res = await apiFetch('/api/auth/pwa-ticket', { method: 'POST', body: '{}' });
@@ -2225,6 +2253,40 @@
       renderMore();
     });
     on(document.getElementById('reload-btn'), 'click', () => location.reload());
+  }
+
+  function renderExtraLevels(s) {
+    const row = (level, title, note) => {
+      const selected = s.extraContentLevel === level;
+      return `<button type="button" class="level-row ${selected ? 'is-selected' : ''}" role="radio" aria-checked="${selected}" data-extra-level="${level}">
+        <span class="level-tag">Lv.${level}</span>
+        <span class="grow"><span class="bold">${title}</span><span class="tiny muted level-note">${note}</span></span>
+      </button>`;
+    };
+    return `<div class="card">
+      <strong>${T('模組額外內容', 'Extra mod content')}</strong>
+      <div class="level-list" role="radiogroup" aria-label="${T('模組額外內容', 'Extra mod content')}">
+        ${row(0, T('只有遊戲內容', 'Game only'), T('只顯示遊戲本身提供的內容', 'Only what the game itself provides'))}
+        ${row(1, T('加上資訊', 'Add information'), T('食物與閒置提醒、可做數量、產能、倉庫分類', 'Food and idle alerts, how many you can make, gains, bank sorting'))}
+        ${row(2, `${T('加上功能', 'Add features')}${WARN_ICON}`, T('進食策略、全部收成、修理危急圍欄；可能影響遊戲玩法', 'Eating strategy, harvest all, repair critical enclosures; can affect gameplay'))}
+      </div>
+    </div>`;
+  }
+
+  async function chooseExtraLevel(level) {
+    const s = state.snapshot;
+    if (!s || level === s.extraContentLevel) return;
+    const strategy = level < EXTRA_FEATURES && s.combat ? modEatModeName(s.combat) : '';
+    if (!strategy) { await sendCommand({ action: 'extra_level', level }); return; }
+    // The character may be relying on it right now, so say what stops before stopping it.
+    openModal(T('停用進食策略？', 'Turn off the eating strategy?'),
+      `<p>${T(`目前使用「${strategy}」。切換到 Lv.${level} 後會停用，並立即改回遊戲預設的自動進食。`, `"${strategy}" is in use. Lv.${level} turns it off and returns to the game's own auto-eat at once.`)}</p>`,
+      `<button type="button" class="pill-btn grow" id="level-cancel">${T('取消', 'Cancel')}</button><button type="button" class="pill-btn danger grow" id="level-ok">${T('停用並切換', 'Turn off and switch')}</button>`);
+    on(document.getElementById('level-cancel'), 'click', closeModal);
+    on(document.getElementById('level-ok'), 'click', () => {
+      closeModal();
+      sendCommand({ action: 'extra_level', level, flag: true });
+    });
   }
 
   function openDiscordModal() {

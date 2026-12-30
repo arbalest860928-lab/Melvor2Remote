@@ -454,6 +454,7 @@ public sealed class MelvorGameBridge : IGameBridge
             BuildActiveActivities(game, snap.ActiveActivities);
             snap.Combat = BuildCombatSnapshot(game, zh);
             BuildAlerts(snap, zh);
+            if (_config.Snapshot().ExtraContentLevel is not >= ExtraContent.Information) snap.Tracker = BuildTracker(game);
             return snap;
         }, label: "GetSnapshot");
     }
@@ -493,9 +494,6 @@ public sealed class MelvorGameBridge : IGameBridge
             if (_bank == null || _isComputingOffline()) return result;
             string locale = GetLocale();
             bool zh = IsChinese(locale);
-
-            EnsureRecipeClassIndex(locale, zh);
-
             string gpName = zh ? "金幣" : "GP";
             var owned = new List<BankItemDto>();
             foreach (var stack in _bank.Inventory.Stacks)
@@ -520,6 +518,14 @@ public sealed class MelvorGameBridge : IGameBridge
             }
 
             result.AllItems = owned;
+            // Sorting by skill is the mod's own. Without it, show the tabs the player made in the game.
+            if (_config.Snapshot().ExtraContentLevel is not >= ExtraContent.Information)
+            {
+                result.Tabs = BuildGameBankTabs(owned);
+                return result;
+            }
+
+            EnsureRecipeClassIndex(locale, zh);
             var tabIcons = new Dictionary<string, string?>(StringComparer.Ordinal);
             foreach (var s in _skillEntities)
                 tabIcons[s.Id] = _icons.Register("entity_" + s.Id, s.Icon);
@@ -529,6 +535,26 @@ public sealed class MelvorGameBridge : IGameBridge
             result.Tabs = RecipeClassifier.BuildDynamicTabs(owned, _itemClassIndex!, tabIcons, zh);
             return result;
         }, label: "GetBankSnapshot");
+    }
+
+    private List<BankTabGroupDto> BuildGameBankTabs(List<BankItemDto> owned)
+    {
+        var byId = new Dictionary<string, BankItemDto>(StringComparer.Ordinal);
+        foreach (var item in owned) byId.TryAdd(item.ItemId, item);
+        var tabs = new List<BankTabGroupDto>();
+        foreach (var tab in _bank!.Inventory.InventoryTabs)
+        {
+            var items = tab.Stacks.Select(s => byId.GetValueOrDefault(s.Item.Id)).OfType<BankItemDto>().ToList();
+            if (items.Count == 0) continue;
+            tabs.Add(new BankTabGroupDto
+            {
+                Id = "game_" + tabs.Count,
+                Name = tab.Label ?? "",
+                IconUrl = tab.DisplayIconItem is { } icon ? _icons.Register("item_" + icon.Id, icon.Icon) : null,
+                Subgroups = { new BankSubgroupDto { Items = items } }
+            });
+        }
+        return tabs;
     }
 
     public ShopSnapshotDto GetShopSnapshot()
@@ -1010,6 +1036,7 @@ public sealed class MelvorGameBridge : IGameBridge
                     "quest_confirm" => CmdQuestConfirm(req.QuestId, req.TaskId),
                     "gains_window" => CmdGainsWindow(req.WindowMinutes),
                     "gains_reset" => CmdGainsReset(),
+                    "extra_level" => CmdExtraLevel(req.Level, req.Flag),
                     _ => CommandResult.Fail($"Unknown action: {req.Action}")
                 };
             }
@@ -1702,7 +1729,46 @@ public sealed class MelvorGameBridge : IGameBridge
         return CommandResult.Success("Gains tracker reset.");
     }
 
+    private CommandResult CmdExtraLevel(int level, bool confirmed)
+    {
+        var result = ExtraContent.SetLevel(_config, level, confirmed, IsChinese(GetLocale()));
+        // Do not wait for the next tick: from here on the game alone decides when to eat.
+        if (result.Ok && level < ExtraContent.Features && _boundGame != null) _autoEat.Restore(_boundGame);
+        return result;
+    }
+
     // ---- Snapshot helpers ----
+
+    /// <summary>
+    /// The rates in the game's footer: everything recorded in the period chosen there, as an hourly rate.
+    /// </summary>
+    private TrackerDto? BuildTracker(Game game)
+    {
+        if (game.ActionManager.ActiveActions.Select(a => a.Entity).OfType<ITrackedEntity>().FirstOrDefault()?.Tracker is not { } tracker) return null;
+        var period = tracker.Periods[Math.Clamp(tracker.SelectedPeriodIndex, 0, tracker.Periods.Count - 1)];
+        var dto = new TrackerDto { PeriodMinutes = (int)Math.Round(period.CycleDuration / 60_000) };
+        double hours = period.Items.RecordedCount * period.SamplePeriod / 3_600_000;
+        if (hours <= 0) return dto;
+
+        foreach (var (item, samples) in period.Items)
+            dto.Rates.Add(new TrackerRateDto
+            {
+                Id = item.Id,
+                Name = SafePlural(item.DisplayName, 1),
+                IconUrl = _icons.Register("item_" + item.Id, item.Icon),
+                PerHour = samples.Total / hours
+            });
+        foreach (var (currency, samples) in period.Currencies)
+            dto.Rates.Add(new TrackerRateDto
+            {
+                Id = currency.Id,
+                Name = currency.DisplayName?.Text ?? currency.LocalId,
+                IconUrl = _icons.Register("currency_" + currency.Id, currency.Icon),
+                PerHour = samples.Total / hours
+            });
+        dto.Rates = dto.Rates.Where(r => r.PerHour != 0).OrderByDescending(r => r.PerHour > 0).ToList();
+        return dto;
+    }
 
     private void BuildAlerts(RemoteSnapshot snap, bool zh)
     {
@@ -2721,7 +2787,7 @@ public sealed class MelvorGameBridge : IGameBridge
         s.RequiresAttention = ranch.RequiresAttention;
         s.AnimalsWantingPets = ranch.GetAnimalsRequiringPets();
 
-        double happiness = 0;
+        double happiness = 1;
         var feed = new Dictionary<Item, long>();
         foreach (var land in ranch.ActiveLand.Values)
         {
@@ -2731,11 +2797,11 @@ public sealed class MelvorGameBridge : IGameBridge
             foreach (var animal in enclosure.ActiveAnimals)
             {
                 s.AnimalCount++;
-                happiness += animal.Happiness;
                 foreach (var food in animal.Recipe.Eats)
                     feed[food.Item] = feed.GetValueOrDefault(food.Item) + food.Quantity;
             }
 
+            happiness = Math.Min(happiness, enclosure.AvgHappiness);
             string name = enclosure.CurrentEnclosure.DisplayName?.Text ?? "";
             bool worn = enclosure.Maintenance <= AttentionLevel, hungry = enclosure.AvgHunger <= AttentionLevel;
             if (worn) s.Issues.Add(new EnclosureIssueDto { Name = name, Kind = RepairPlanner.IsCritical(enclosure.Maintenance) ? "critical" : "repair", Value = enclosure.Maintenance });
@@ -2746,7 +2812,7 @@ public sealed class MelvorGameBridge : IGameBridge
         }
         if (s.AnimalCount == 0) return s;
 
-        s.Happiness = Math.Clamp(happiness / s.AnimalCount, 0, 1);
+        s.Happiness = Math.Clamp(happiness, 0, 1);
         s.NextProductSeconds = TicksToSeconds(ranch.ProductTimer.TicksLeft);
         var supply = FeedSupply.Compute(
             feed.Select(f => ((long)GetItemQty(f.Key), f.Value)),

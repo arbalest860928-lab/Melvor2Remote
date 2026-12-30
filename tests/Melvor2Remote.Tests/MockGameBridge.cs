@@ -83,6 +83,10 @@ public sealed class MockGameBridge : IGameBridge
     private readonly byte[] _placeholderSvg = System.Text.Encoding.UTF8.GetBytes(
         """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="6" fill="#2a2d36"/><circle cx="16" cy="16" r="9" fill="#e5b84b"/></svg>""");
 
+    /// <summary>The mod's settings, for the parts of the bridge that read or change them.</summary>
+    public RemoteConfig? Config { get; set; }
+    private bool ShowsGameOnly => Config?.Snapshot().ExtraContentLevel == ExtraContent.GameOnly;
+
     public RemoteSnapshot GetSnapshot(int gainsWindowMinutes)
     {
         lock (_lock)
@@ -211,6 +215,16 @@ public sealed class MockGameBridge : IGameBridge
                     AnimalsWantingPets = 3,
                     Issues = new() { new EnclosureIssueDto { Name = "雞舍", Kind = "critical", Value = 0.42 } },
                     CriticalRepair = CriticalPlan()
+                },
+                Tracker = !ShowsGameOnly ? null : new TrackerDto
+                {
+                    PeriodMinutes = 10,
+                    Rates = new()
+                    {
+                        new TrackerRateDto { Id = "gp", Name = "金幣", IconUrl = "/api/icon/gp", PerHour = 12840 },
+                        new TrackerRateDto { Id = "loot_wolf_fang", Name = "霜狼牙", IconUrl = "/api/icon/loot_wolf_fang", PerHour = 32.4 },
+                        new TrackerRateDto { Id = "shrimp_cooked", Name = "烤蝦", IconUrl = "/api/icon/shrimp_cooked", PerHour = -18 }
+                    }
                 },
                 Gains = new GainsSnapshotDto
                 {
@@ -910,7 +924,13 @@ public sealed class MockGameBridge : IGameBridge
                 }).ToList();
 
             var index = RecipeClassifier.IndexFromMetadata(_classInputs, isChinese: true);
-            var tabs = RecipeClassifier.BuildDynamicTabs(items, index, new Dictionary<string, string?>(), isChinese: true);
+            var tabs = !ShowsGameOnly
+                ? RecipeClassifier.BuildDynamicTabs(items, index, new Dictionary<string, string?>(), isChinese: true)
+                : new List<BankTabGroupDto>
+                {
+                    new() { Id = "game_0", IconUrl = "/api/icon/ore_iron", Subgroups = { new BankSubgroupDto { Items = items.Take(4).ToList() } } },
+                    new() { Id = "game_1", Name = "戰利品", IconUrl = "/api/icon/loot_wolf_fang", Subgroups = { new BankSubgroupDto { Items = items.Skip(4).ToList() } } }
+                };
 
             return new BankSnapshotDto
             {
@@ -1191,7 +1211,12 @@ public sealed class MockGameBridge : IGameBridge
                 case "set_auto_eat":
                     _eatMode = (req.EatMode ?? "default").ToLowerInvariant();
                     _customEatPct = Math.Clamp(req.CustomPercent, 5, 95);
+                    Config?.Update(c => c.AutoEatMode = _eatMode);
                     return CommandResult.Success($"自動進食已切換為 {_eatMode}");
+                case "extra_level":
+                    var changed = ExtraContent.SetLevel(Config!, req.Level, req.Flag, true);
+                    _eatMode = Config!.Snapshot().AutoEatMode;
+                    return changed;
                 case "eat_once":
                     if (req.SkillId == "agility" && _agilityFood == null) return CommandResult.Fail("還沒選擇食物。");
                     _playerHp = Math.Min(PlayerMaxHp, _playerHp + 60);

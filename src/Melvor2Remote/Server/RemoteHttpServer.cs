@@ -391,6 +391,12 @@ public sealed class RemoteHttpServer : IDisposable
                 }
             }
 
+            if (ExtraContent.IsFeatureCommand(cmd) && _config.Snapshot().ExtraContentLevel is not ExtraContent.Features)
+            {
+                await WriteJsonAsync(stream, 400, CommandResult.Fail("請先在「更多」將模組額外內容設為 Lv.2 (Set Extra mod content to Lv.2 under More first)"), ct).ConfigureAwait(false);
+                return;
+            }
+
             if (cmd.Action == "save_discord_settings")
             {
                 string? newUrl = null;
@@ -467,6 +473,7 @@ public sealed class RemoteHttpServer : IDisposable
         var snap = _bridge.GetSnapshot(win);
         snap.AllowControls = cfgSnap.AllowControls;
         snap.Discord = DiscordAlertNotifier.BuildSettingsDto(cfgSnap);
+        ExtraContent.Apply(snap, cfgSnap.ExtraContentLevel ?? ExtraContent.DefaultLevel);
         return snap;
     }
 

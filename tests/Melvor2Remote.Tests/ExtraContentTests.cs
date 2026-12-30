@@ -1,0 +1,140 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using Melvor2Remote.Core;
+using Melvor2Remote.Server;
+using Xunit;
+
+namespace Melvor2Remote.Tests;
+
+public class ExtraContentTests : IDisposable
+{
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "melvor2remote_test_" + Guid.NewGuid().ToString("N"));
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_dir, true); } catch { }
+    }
+
+    private RemoteConfig Saved(string json)
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(Path.Combine(_dir, "remote-config.json"), json);
+        return new RemoteConfig(_dir);
+    }
+
+    [Fact]
+    public void NewInstallation_StartsWithTheGameOnly()
+    {
+        Assert.Equal(ExtraContent.GameOnly, new RemoteConfig(_dir).Snapshot().ExtraContentLevel);
+    }
+
+    [Theory]
+    [InlineData("optimal")]
+    [InlineData("custom")]
+    [InlineData("default")]
+    public void UpdateFromAVersionWithoutLevels_KeepsEverythingOn(string mode)
+    {
+        var config = Saved($$"""{ "autoEatMode": "{{mode}}" }""");
+        Assert.Equal(ExtraContent.Features, config.Snapshot().ExtraContentLevel);
+        Assert.Equal(mode, config.Snapshot().AutoEatMode);
+
+        // Still true after a save and a restart.
+        config.Update(c => c.GainsWindowMinutes = 30);
+        var again = new RemoteConfig(_dir).Snapshot();
+        Assert.Equal((ExtraContent.Features, mode), (again.ExtraContentLevel, again.AutoEatMode));
+    }
+
+    [Fact]
+    public void BelowFeatures_TheGameDecidesWhenToEat_AlsoAfterARestart()
+    {
+        Assert.Equal("default", Saved("""{ "autoEatMode": "optimal", "extraContentLevel": 1 }""").Snapshot().AutoEatMode);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void GoingDown_NeedsConfirmationWhileAStrategyIsInUse_ThenSwitchesItOff(int level)
+    {
+        var config = Saved("""{ "autoEatMode": "optimal" }""");
+
+        Assert.False(ExtraContent.SetLevel(config, level, confirmed: false, zh: true).Ok);
+        Assert.Equal((ExtraContent.Features, "optimal"), (config.Snapshot().ExtraContentLevel, config.Snapshot().AutoEatMode));
+
+        Assert.True(ExtraContent.SetLevel(config, level, confirmed: true, zh: true).Ok);
+        Assert.Equal((level, "default"), (config.Snapshot().ExtraContentLevel, config.Snapshot().AutoEatMode));
+
+        // Going back up does not silently start it again.
+        Assert.True(ExtraContent.SetLevel(config, ExtraContent.Features, confirmed: false, zh: true).Ok);
+        Assert.Equal("default", config.Snapshot().AutoEatMode);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(3)]
+    public void UnknownLevel_IsRefused(int level)
+    {
+        Assert.False(ExtraContent.SetLevel(new RemoteConfig(_dir), level, confirmed: true, zh: false).Ok);
+    }
+
+    [Fact]
+    public async Task Server_SendsAndAcceptsOnlyWhatTheLevelAllows()
+    {
+        var config = new RemoteConfig(_dir);
+        config.Update(c => c.AllowControls = true);
+        var auth = new AuthManager(config);
+        using var server = new RemoteHttpServer(new MockGameBridge { Config = config }, auth, config);
+        server.Start("127.0.0.1", 0);
+        using var http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{server.Port}") };
+        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.ExchangePairingCode(auth.CurrentPairingCode));
+
+        async Task<HttpStatusCode> Send(object command) => (await http.PostAsJsonAsync("/api/command", command)).StatusCode;
+        async Task<RemoteSnapshot> Snapshot() => (await http.GetFromJsonAsync<RemoteSnapshot>("/api/snapshot", RemoteJson.Options))!;
+
+        var gameOnly = await Snapshot();
+        Assert.Equal(gameOnly.Combat!.EnemyMaxHit, gameOnly.Combat.EnemyMaxHitInclCrit);
+        Assert.False(gameOnly.Combat.CanBeOneShot);
+        Assert.Null(gameOnly.RanchingSummary.FeedSeconds);
+        Assert.Null(gameOnly.RanchingSummary.CriticalRepair);
+        Assert.Empty(gameOnly.Gains.Items);
+        Assert.NotNull(gameOnly.Tracker);
+        Assert.All(gameOnly.ActiveActivities, a => Assert.Null(a.ItemInfo?.CraftableTimes));
+        Assert.DoesNotContain(gameOnly.Alerts, a => a.ActionCommand != "");
+
+        foreach (int level in new[] { 0, 1 })
+        {
+            Assert.Equal(HttpStatusCode.OK, await Send(new { action = "extra_level", level }));
+            Assert.Equal(HttpStatusCode.BadRequest, await Send(new { action = "farm_harvest_all" }));
+            Assert.Equal(HttpStatusCode.BadRequest, await Send(new { action = "ranch_repair_critical" }));
+            Assert.Equal(HttpStatusCode.BadRequest, await Send(new { action = "eat_mode", eatMode = "optimal" }));
+            Assert.Equal(HttpStatusCode.OK, await Send(new { action = "eat_mode", eatMode = "default" }));
+            Assert.Equal(HttpStatusCode.OK, await Send(new { action = "ranch_pet_all" }));
+        }
+        var information = await Snapshot();
+        Assert.True(information.Combat!.EnemyMaxHitInclCrit > information.Combat.EnemyMaxHit);
+        Assert.NotNull(information.RanchingSummary.FeedSeconds);
+        Assert.NotEmpty(information.Gains.Items);
+        Assert.Null(information.RanchingSummary.CriticalRepair);
+
+        Assert.Equal(HttpStatusCode.OK, await Send(new { action = "extra_level", level = 2 }));
+        Assert.Equal(HttpStatusCode.OK, await Send(new { action = "eat_mode", eatMode = "optimal" }));
+        Assert.NotNull((await Snapshot()).RanchingSummary.CriticalRepair);
+        Assert.Equal(HttpStatusCode.OK, await Send(new { action = "farm_harvest_all" }));
+    }
+
+    [Fact]
+    public void InformationAlerts_AreTheModsOwn_AndTheRestStay()
+    {
+        RemoteSnapshot Snap() => new()
+        {
+            Alerts = new[] { "no_food", "low_food", "oneshot", "idle", "bank_full" }.Select(id => new AlertDto { Id = id }).ToList()
+        };
+        var snap = Snap();
+        ExtraContent.Apply(snap, ExtraContent.GameOnly);
+        Assert.Equal("bank_full", Assert.Single(snap.Alerts).Id);
+
+        snap = Snap();
+        ExtraContent.Apply(snap, ExtraContent.Information);
+        Assert.Equal(5, snap.Alerts.Count);
+    }
+}

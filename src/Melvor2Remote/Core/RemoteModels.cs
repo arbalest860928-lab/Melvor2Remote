@@ -73,6 +73,7 @@ public sealed class CommandRequest
     public string? EatMode { get; set; }
     public int CustomPercent { get; set; } = 25;
     public int WindowMinutes { get; set; } = 60;
+    public int Level { get; set; } = -1; // For "extra_level".
     public string? WebhookUrl { get; set; }
     public bool ClearWebhook { get; set; }
     public bool NotifyCombat { get; set; } = true;
@@ -108,6 +109,9 @@ public sealed class RemoteSnapshot
     public FarmingSummaryDto FarmingSummary { get; set; } = new();
     public RanchingSummaryDto RanchingSummary { get; set; } = new();
     public GainsSnapshotDto Gains { get; set; } = new();
+    /// <summary>The game's own tracker of what the active action brings in. Only sent when the mod's gains are off.</summary>
+    public TrackerDto? Tracker { get; set; }
+    public int ExtraContentLevel { get; set; }
     public DiscordSettingsDto Discord { get; set; } = new();
 }
 
@@ -635,7 +639,7 @@ public sealed class RanchingSummaryDto : PassiveSkillSummaryDto
 {
     public int EnclosureCount { get; set; }
     public int AnimalCount { get; set; }
-    public double Happiness { get; set; } // 0..1, average of all animals. Scales what they produce.
+    public double Happiness { get; set; } // 0..1, of the least happy enclosure.
     public double NextProductSeconds { get; set; }
     public double? FeedSeconds { get; set; } // Null when no animal needs feed.
     public bool IsFeedShort { get; set; } // The next meal cannot be served in full.
@@ -866,6 +870,20 @@ public sealed class GainsSnapshotDto
     public double EffectiveMinutes { get; set; }
     public long SessionStartedAtMs { get; set; }
     public List<GainsItemDto> Items { get; set; } = new();
+}
+
+public sealed class TrackerDto
+{
+    public int PeriodMinutes { get; set; }
+    public List<TrackerRateDto> Rates { get; set; } = new();
+}
+
+public sealed class TrackerRateDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public double PerHour { get; set; } // Negative when more is used than gained.
 }
 
 public sealed class GainsItemDto
