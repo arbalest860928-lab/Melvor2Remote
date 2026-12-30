@@ -549,18 +549,19 @@ public sealed class MelvorGameBridge : IGameBridge
                 var catDto = new ShopCategoryDto
                 {
                     Id = cat.Id,
-                    Name = cat.DisplayName?.Text ?? cat.LocalId,
-                    IconUrl = _icons.Register("shopcat_" + cat.Id, cat.Icon),
+                    Name = catUnlocked ? cat.DisplayName?.Text ?? cat.LocalId : LockedMask.Name(IsChinese(GetLocale())),
+                    IconUrl = catUnlocked ? _icons.Register("shopcat_" + cat.Id, cat.Icon) : null,
                     IsLocked = !catUnlocked,
                     UnlockConditions = catUnlocked ? new() : ExtractConditions(cat.Requirements)
                 };
 
-                if (shop.PurchasesByCategory.TryGetValue(cat, out var purchases))
+                // The game does not let the player open a locked category.
+                if (catUnlocked && shop.PurchasesByCategory.TryGetValue(cat, out var purchases))
                 {
                     foreach (var p in purchases)
                     {
                         if (!AreConditionsMet(p.DisplayRequirements)) continue;
-                        bool pUnlocked = catUnlocked && AreConditionsMet(p.Requirements);
+                        bool pUnlocked = AreConditionsMet(p.Requirements);
                         int bought = shop.GetUpgradesPurchased(p);
                         bool isPurchased = shop.IsPurchased(p);
                         var unitCosts = ExtractCosts(p.Costs);
@@ -578,7 +579,7 @@ public sealed class MelvorGameBridge : IGameBridge
                             PurchasedCount = bought,
                             MaxAffordable = Math.Max(0, maxAff),
                             IsLocked = !pUnlocked,
-                            UnlockConditions = pUnlocked ? new() : (!catUnlocked ? catDto.UnlockConditions : ExtractConditions(p.Requirements)),
+                            UnlockConditions = pUnlocked ? new() : ExtractConditions(p.Requirements),
                             UnitCosts = unitCosts
                         };
                         catDto.Purchases.Add(pDto);
@@ -713,6 +714,9 @@ public sealed class MelvorGameBridge : IGameBridge
                 else
                 {
                     dto.State = "locked";
+                    dto.Name = LockedMask.Name(IsChinese(GetLocale()));
+                    dto.Description = "";
+                    dto.RewardTexts = new();
                     dto.UnlockConditions = ExtractConditions(q.Requirements);
                     result.Locked.Add(dto);
                 }
@@ -1610,6 +1614,7 @@ public sealed class MelvorGameBridge : IGameBridge
                 EntityName = entity.DisplayName?.Text ?? entity.LocalId,
                 TargetId = desc?.Id ?? "",
                 TargetName = desc?.DisplayName?.Text ?? "",
+                IsSilhouette = act is HuntingActionComponent { CurrentAnimal: { } hunted } && !IsAnimalDiscovered(hunted),
                 IconUrl = _icons.Register("act_" + entity.Id + "_" + (desc?.Id ?? ""), desc?.Icon, ActiveSkillStandIns(act, entity)),
                 Level = level,
                 LevelCap = levelCap,
@@ -1837,7 +1842,7 @@ public sealed class MelvorGameBridge : IGameBridge
             dto.Loadouts.Add(new LoadoutDto
             {
                 Id = lo.Data.Id,
-                Name = string.IsNullOrEmpty(lo.Name) ? (lo.Data.DisplayName?.Text ?? lo.Data.LocalId) : lo.Name,
+                Name = !unlocked ? LockedMask.Name(zh) : string.IsNullOrEmpty(lo.Name) ? (lo.Data.DisplayName?.Text ?? lo.Data.LocalId) : lo.Name,
                 IsSelected = lo == _combat.Loadouts.CurrentLoadout,
                 IsUnlocked = unlocked,
                 UnlockConditions = unlocked ? new() : ExtractConditions(lo.Data.UnlockRequirements)
@@ -1864,7 +1869,7 @@ public sealed class MelvorGameBridge : IGameBridge
         foreach (var ap in _combat.Prayer.ActivePrayers.Values)
         {
             bool unlocked = AreConditionsMet(ap.UnlockRequirements);
-            prayers.Entries.Add(new BuffEntryDto
+            var prayer = new BuffEntryDto
             {
                 Id = ap.Data.Id,
                 Name = ap.DisplayName?.Text ?? ap.Data.LocalId,
@@ -1873,38 +1878,43 @@ public sealed class MelvorGameBridge : IGameBridge
                 IsLocked = !unlocked,
                 UnlockConditions = unlocked ? new() : ExtractConditions(ap.UnlockRequirements),
                 Effects = ExtractModifierValues(ap.Bonuses)
-            });
+            };
+            prayers.Entries.Add(unlocked ? prayer : LockedMask.Apply(prayer, zh));
         }
         if (prayers.Entries.Count > 0) dto.BuffGroups.Add(prayers);
 
         var spells = new BuffGroupDto { Type = "spell", Title = zh ? "攻擊法術" : "Attack Spells" };
         foreach (var sp in _combat.MagicSpells.ActiveSpells.Values)
         {
-            spells.Entries.Add(new BuffEntryDto
+            bool unlocked = AreConditionsMet(sp.UnlockRequirements);
+            var spell = new BuffEntryDto
             {
                 Id = sp.Data.Id,
                 Name = sp.Data.DisplayName?.Text ?? sp.Data.LocalId,
                 IconUrl = _icons.Register("spell_" + sp.Data.Id, sp.Data.Icon, sp.Data.Element?.Icon),
                 IsActive = sp.IsSelected,
-                IsLocked = !sp.IsAvailable,
-                UnlockConditions = sp.IsAvailable ? new() : new List<string> { zh ? "條件尚未滿足" : "Requirements not met" }
-            });
+                IsLocked = !unlocked || !sp.IsAvailable,
+                UnlockConditions = !unlocked ? ExtractConditions(sp.UnlockRequirements) : sp.IsAvailable ? new() : new List<string> { zh ? "條件尚未滿足" : "Requirements not met" }
+            };
+            spells.Entries.Add(unlocked ? spell : LockedMask.Apply(spell, zh));
         }
         if (spells.Entries.Count > 0) dto.BuffGroups.Add(spells);
 
         var imbuements = new BuffGroupDto { Type = "imbuement", Title = zh ? "附魔" : "Imbuements" };
         foreach (var im in _combat.MagicSpells.ActiveImbuements.Values)
         {
-            imbuements.Entries.Add(new BuffEntryDto
+            bool unlocked = AreConditionsMet(im.UnlockRequirements);
+            var imbuement = new BuffEntryDto
             {
                 Id = im.Data.Id,
                 Name = im.Data.DisplayName?.Text ?? im.Data.LocalId,
                 IconUrl = _icons.Register("imb_" + im.Data.Id, im.Data.Icon, im.Data.Element?.Icon),
                 IsActive = im.IsSelected,
-                IsLocked = !im.IsAvailable,
-                UnlockConditions = im.IsAvailable ? new() : new List<string> { zh ? "條件尚未滿足" : "Requirements not met" },
+                IsLocked = !unlocked || !im.IsAvailable,
+                UnlockConditions = !unlocked ? ExtractConditions(im.UnlockRequirements) : im.IsAvailable ? new() : new List<string> { zh ? "條件尚未滿足" : "Requirements not met" },
                 Effects = ExtractModifierValues(im.Bonuses)
-            });
+            };
+            imbuements.Entries.Add(unlocked ? imbuement : LockedMask.Apply(imbuement, zh));
         }
         if (imbuements.Entries.Count > 0) dto.BuffGroups.Add(imbuements);
 
@@ -1922,8 +1932,8 @@ public sealed class MelvorGameBridge : IGameBridge
                 dto.SlayerMasters.Add(new SlayerMasterDto
                 {
                     Id = sm.Data.Id,
-                    Name = sm.Data.DisplayName?.Text ?? sm.Data.LocalId,
-                    IconUrl = _icons.Register("slayer_" + sm.Data.Id, sm.Data.Icon),
+                    Name = unlocked ? sm.Data.DisplayName?.Text ?? sm.Data.LocalId : LockedMask.Name(zh),
+                    IconUrl = unlocked ? _icons.Register("slayer_" + sm.Data.Id, sm.Data.Icon) : null,
                     IsLocked = !unlocked,
                     UnlockConditions = unlocked ? new() : ExtractConditions(sm.Data.UnlockRequirements),
                     AutoSlayerEnabled = sm.AutoSlayerEnabled,
@@ -1966,13 +1976,14 @@ public sealed class MelvorGameBridge : IGameBridge
                     UnlockConditions = areaUnlocked ? new() : ExtractConditions(area.UnlockRequirements)
                 };
 
-                if (area.Area is CombatArea ca)
+                // The game names a locked area but does not open it, so its monsters stay unknown.
+                if (areaUnlocked && area.Area is CombatArea ca)
                 {
                     foreach (var en in ca.Enemies)
                     {
                         if (!AreConditionsMet(en.DisplayRequirements)) continue;
-                        bool enUnlocked = areaUnlocked && AreConditionsMet(en.Requirements);
-                        areaDto.Enemies.Add(new CombatEnemyDto
+                        bool enUnlocked = AreConditionsMet(en.Requirements);
+                        var enemyDto = new CombatEnemyDto
                         {
                             Id = en.Id,
                             Name = en.DisplayName?.Text ?? en.LocalId,
@@ -1981,8 +1992,9 @@ public sealed class MelvorGameBridge : IGameBridge
                             MaxHp = en.BaseMaxHitpoints,
                             IsFighting = fighting && _combat.Areas.CurrentArea?.Area == ca && _combat.Areas.SelectedEnemy == en,
                             IsLocked = !enUnlocked,
-                            UnlockConditions = enUnlocked ? new() : (!areaUnlocked ? areaDto.UnlockConditions : ExtractConditions(en.Requirements))
-                        });
+                            UnlockConditions = enUnlocked ? new() : ExtractConditions(en.Requirements)
+                        };
+                        areaDto.Enemies.Add(enUnlocked ? enemyDto : LockedMask.Apply(enemyDto, zh));
                     }
                 }
                 catDto.Areas.Add(areaDto);
@@ -2054,7 +2066,8 @@ public sealed class MelvorGameBridge : IGameBridge
                             IntervalSeconds = Math.Round(t.Stats.Interval.Value / 1000.0, 2),
                             ItemInfo = new RecipeCountInfoDto { Owned = GetItemQty(t.Recipe.Product?.Item) }
                         },
-                        wc.CuttingTree?.Category?.Id);
+                        wc.CuttingTree?.Category?.Id,
+                        keepShape: true);
                     return entry;
 
                 case MiningActionComponent mn:
@@ -2075,7 +2088,8 @@ public sealed class MelvorGameBridge : IGameBridge
                             IntervalSeconds = Math.Round(r.Stats.Interval.Value / 1000.0, 2),
                             ItemInfo = new RecipeCountInfoDto { Owned = GetItemQty(r.Recipe.Product?.Item) }
                         },
-                        mn.CurrentRock?.Category?.Id);
+                        mn.CurrentRock?.Category?.Id,
+                        keepShape: true);
                     return entry;
 
                 case FishingActionComponent fi:
@@ -2162,7 +2176,10 @@ public sealed class MelvorGameBridge : IGameBridge
                                 UnlockConditions = conds
                             };
                         },
-                        th.CurrentRecipe?.Recipe.Category?.Id);
+                        th.CurrentRecipe?.Recipe.Category?.Id,
+                        keepShape: true,
+                        maskName: LockedMask.Unknown,
+                        isMasked: r => !AreConditionsMet(r.Recipe.Requirements));
                     return entry;
 
                 case AgilityActionComponent ag:
@@ -2181,7 +2198,8 @@ public sealed class MelvorGameBridge : IGameBridge
                             CanStart = AreConditionsMet(c.Course.Requirements),
                             UnlockConditions = ExtractConditions(c.Course.Requirements)
                         },
-                        ag.CurrentCourse?.Course.Location?.Id);
+                        ag.CurrentCourse?.Course.Location?.Id,
+                        maskName: LockedMask.Unknown);
                     return entry;
 
                 case AstrologyActionComponent ast:
@@ -2201,7 +2219,7 @@ public sealed class MelvorGameBridge : IGameBridge
                                 IsActive = ast.IsStarted && ast.StudiedConstellation == c,
                                 IsLocked = !ok,
                                 CanStart = ok,
-                                UnlockConditions = ExtractConditions(c.Constellation.Requirements)
+                                UnlockConditions = [.. ExtractConditions(c.Constellation.Requirements), .. ExtractConditions(c.Constellation.SecondaryRequirements)]
                             };
                         },
                         ast.StudiedConstellation?.Constellation.Category?.Id);
@@ -2221,6 +2239,7 @@ public sealed class MelvorGameBridge : IGameBridge
                                 CategoryId = a.Animal.Location?.Id ?? "hunting",
                                 Name = a.Animal.DisplayName?.Text ?? a.Animal.LocalId,
                                 IconUrl = _icons.Register("rec_" + a.Animal.Id, a.Animal.Icon, a.Animal.Location?.Icon, entity.Icon),
+                                IsSilhouette = !IsAnimalDiscovered(a),
                                 IsActive = hu.IsStarted && hu.CurrentAnimal == a,
                                 IsLocked = !ok,
                                 CanStart = ok,
@@ -2249,6 +2268,7 @@ public sealed class MelvorGameBridge : IGameBridge
         where TActCat : ActiveRecipeCategory<TCat, TActRec>
         where TActRec : class, IActiveCategorizedRecipe
     {
+        bool zh = IsChinese(GetLocale());
         foreach (var cat in categories)
         {
             if (!AreConditionsMet(cat.Data.DisplayRequirements)) continue;
@@ -2256,8 +2276,8 @@ public sealed class MelvorGameBridge : IGameBridge
             var catDto = new SkillCategoryDto
             {
                 Id = cat.Data.Id,
-                Name = cat.Data.DisplayName?.Text ?? cat.Data.LocalId,
-                IconUrl = _icons.Register("cat_" + cat.Data.Id, cat.Data.Icon),
+                Name = catUnlocked ? cat.Data.DisplayName?.Text ?? cat.Data.LocalId : LockedMask.Name(zh),
+                IconUrl = catUnlocked ? _icons.Register("cat_" + cat.Data.Id, cat.Data.Icon) : null,
                 IsLocked = !catUnlocked,
                 UnlockConditions = catUnlocked ? new() : ExtractConditions(cat.Data.Requirements)
             };
@@ -2265,8 +2285,9 @@ public sealed class MelvorGameBridge : IGameBridge
             var subMap = new Dictionary<string, SkillSubcategoryDto>(StringComparer.Ordinal);
             foreach (var rec in cat.Recipes)
             {
+                if (!catUnlocked) break; // The game does not let the player open a locked category.
                 if (!AreConditionsMet(rec.Recipe.DisplayRequirements)) continue;
-                bool recUnlocked = catUnlocked && AreConditionsMet(rec.Recipe.Requirements);
+                bool recUnlocked = AreConditionsMet(rec.Recipe.Requirements);
                 string subId = rec.Recipe.Subcategory?.Id ?? "default";
                 string subName = rec.Recipe.Subcategory?.DisplayName?.Text ?? "";
                 if (!subMap.TryGetValue(subId, out var subDto))
@@ -2279,12 +2300,12 @@ public sealed class MelvorGameBridge : IGameBridge
                 var info = BuildRecipeCountInfo(getProductItem(rec), getOutputQty(rec), getItemCosts(rec), getCurrCosts(rec));
                 bool hasMaterials = info.Ingredients.All(i => !i.Insufficient);
                 string? blockedReason = null;
-                var conds = recUnlocked ? new List<string>() : (!catUnlocked ? catDto.UnlockConditions : ExtractConditions(rec.Recipe.Requirements));
+                var conds = recUnlocked ? new List<string>() : ExtractConditions(rec.Recipe.Requirements);
                 if (!recUnlocked) blockedReason = string.Join(" · ", conds);
                 else if (!hasMaterials) blockedReason = IsChinese(GetLocale()) ? "材料不足" : "Insufficient materials";
 
                 string recId = (rec.Recipe as INamespacedObject)?.Id ?? "";
-                subDto.Recipes.Add(new SkillRecipeDto
+                var recipe = new SkillRecipeDto
                 {
                     Id = recId,
                     CategoryId = catDto.Id,
@@ -2297,7 +2318,8 @@ public sealed class MelvorGameBridge : IGameBridge
                     BlockedReason = blockedReason,
                     IntervalSeconds = Math.Round(getIntervalSec(rec), 2),
                     ItemInfo = info
-                });
+                };
+                subDto.Recipes.Add(recUnlocked ? recipe : LockedMask.Apply(recipe, LockedMask.Name(zh), keepShape: false));
             }
 
             if (catDto.Subcategories.Count > 0 || catDto.IsLocked)
@@ -2314,6 +2336,8 @@ public sealed class MelvorGameBridge : IGameBridge
     /// Every caller must pass the game's display requirements. Quest recipes only meet them during their quest
     /// step, so skipping them shows finished and upcoming quest content. IsHidden on trees and rocks is not a
     /// substitute: it is only the player's own eye toggle.
+    /// Locked items are masked with <paramref name="maskName"/>. <paramref name="isMasked"/> is for skills where
+    /// an item can be locked while the game already shows what it is.
     /// </summary>
     private static void BuildSimpleSkillCategories<T>(
         SkillListEntryDto entry,
@@ -2321,8 +2345,12 @@ public sealed class MelvorGameBridge : IGameBridge
         Func<T, (RecipeCategory? Category, ConditionGroup? DisplayRequirements)> visibility,
         Func<T, (string CatId, string CatName, string SubId, string SubName)> keys,
         Func<T, SkillRecipeDto> map,
-        string? activeCatId)
+        string? activeCatId,
+        bool keepShape = false,
+        string? maskName = null,
+        Func<T, bool>? isMasked = null)
     {
+        bool zh = IsChinese(GetLocale());
         var catMap = new Dictionary<string, (SkillCategoryDto Dto, Dictionary<string, SkillSubcategoryDto> Subs)>(StringComparer.Ordinal);
         foreach (var item in items)
         {
@@ -2331,17 +2359,26 @@ public sealed class MelvorGameBridge : IGameBridge
             var (catId, catName, subId, subName) = keys(item);
             if (!catMap.TryGetValue(catId, out var c))
             {
-                c = (new SkillCategoryDto { Id = catId, Name = catName }, new());
+                bool catUnlocked = AreConditionsMet(category?.Requirements);
+                c = (new SkillCategoryDto
+                {
+                    Id = catId,
+                    Name = catUnlocked ? catName : LockedMask.Name(zh),
+                    IsLocked = !catUnlocked,
+                    UnlockConditions = catUnlocked ? new() : ExtractConditions(category?.Requirements)
+                }, new());
                 catMap[catId] = c;
                 entry.Categories.Add(c.Dto);
             }
+            if (c.Dto.IsLocked) continue; // The game does not let the player open a locked category.
             if (!c.Subs.TryGetValue(subId, out var s))
             {
                 s = new SkillSubcategoryDto { Id = subId, Name = subName };
                 c.Subs[subId] = s;
                 c.Dto.Subcategories.Add(s);
             }
-            s.Recipes.Add(map(item));
+            var recipe = map(item);
+            s.Recipes.Add((isMasked?.Invoke(item) ?? recipe.IsLocked) ? LockedMask.Apply(recipe, maskName ?? LockedMask.Name(zh), keepShape) : recipe);
         }
 
         entry.ActiveCategoryId = !string.IsNullOrEmpty(activeCatId)
@@ -2529,11 +2566,19 @@ public sealed class MelvorGameBridge : IGameBridge
 
         foreach (var cat in _farming.Passive.ActiveCategories.Values)
         {
+            bool catUnlocked = AreConditionsMet(cat.Data.Requirements);
             var catDto = new FarmingCategoryDto
             {
                 Id = cat.Data.Id,
-                Name = cat.Data.DisplayName?.Text ?? cat.Data.LocalId
+                Name = catUnlocked ? cat.Data.DisplayName?.Text ?? cat.Data.LocalId : LockedMask.Name(zh),
+                IsLocked = !catUnlocked,
+                UnlockConditions = catUnlocked ? new() : ExtractConditions(cat.Data.Requirements)
             };
+            if (!catUnlocked)
+            {
+                dto.Categories.Add(catDto);
+                continue;
+            }
 
             foreach (var p in cat.Plots)
             {
@@ -3025,6 +3070,10 @@ public sealed class MelvorGameBridge : IGameBridge
         }
         return info;
     }
+
+    /// <summary>The game names an unlocked animal but blackens its picture until the first one is trapped.</summary>
+    private static bool IsAnimalDiscovered(ActiveHuntingAnimal animal) =>
+        animal.JournalEntry.JournalComponent.AnimalTrapped?.GetValue(animal.Animal) > 0;
 
     private RecipeCountInfoDto BuildHuntingItemInfo(HuntingActionComponent hu, ActiveHuntingAnimal animal, bool zh)
     {

@@ -884,7 +884,7 @@
             : T(`還差 ${fmt(act.xpToNext)} XP 升至 ${act.level + 1}`, `${fmt(act.xpToNext)} XP to ${act.level + 1}`);
           html += `<div class="card is-active-border">
             <div class="row" style="gap:12px">
-              <span class="icon-tile">${imgTag(act.iconUrl)}</span>
+              <span class="icon-tile">${renderEntryIcon(act)}</span>
               <div class="grow">
                 <div class="hero-skill-title">${esc(act.entityName)}</div>
                 <div class="hero-target-sub">${esc(act.targetName || act.entityName)}</div>
@@ -1163,6 +1163,23 @@
       </button>`;
   }
 
+  // Same wording as the game's locked cards, one requirement per line.
+  function renderUnlockConditions(conditions) {
+    return `<div class="tiny muted">${T('解鎖要求：', 'Unlock requirements:')}</div>${conditions.map((c) => `<div class="lock-conditions">${esc(c)}</div>`).join('')}`;
+  }
+
+  // What the game hides keeps only a black shape, or a padlock where the game shows no picture at all.
+  function renderEntryIcon(entry, cls = 'game-icon') {
+    if (entry.isMasked && !entry.iconUrl) return `<span class="${cls} lock-icon">🔒</span>`;
+    return entry.isSilhouette ? `<span class="silhouette">${imgTag(entry.iconUrl, cls)}</span>` : imgTag(entry.iconUrl, cls);
+  }
+
+  function renderLockedCard(name, conditions) {
+    return `<div class="card is-locked"><div class="row"><span class="icon-tile md"><span class="game-icon lock-icon">🔒</span></span><div class="grow">
+      <div class="bold">${esc(name)}</div>${renderUnlockConditions(conditions)}
+    </div></div></div>`;
+  }
+
   // Centres the chosen tab once per choice, so it never fights the user's own scrolling.
   function centerSkillTab(bar, skillId) {
     if (!bar || !bar.clientWidth || state.centeredSkillId === skillId) return;
@@ -1216,10 +1233,7 @@
       }
       if (cat) {
         if (cat.isLocked) {
-          html += `<div class="card is-locked">
-            <div class="row-between"><strong>${esc(cat.name)}</strong><span class="lock-badge">🔒 ${T('未解鎖', 'Locked')}</span></div>
-            <div class="lock-conditions">${esc(cat.unlockConditions.join(' · '))}</div>
-          </div>`;
+          html += renderLockedCard(cat.name, cat.unlockConditions);
         }
         for (const sub of cat.subcategories || []) {
           if (sub.name) html += `<div class="section-label">${esc(sub.name)}</div>`;
@@ -1228,11 +1242,11 @@
             const cant = locked || !rec.canStart;
             html += `<div class="card ${locked ? 'is-locked' : ''} ${rec.isActive ? 'is-active-border' : ''}" data-key="rec:${esc(rec.id)}">
               <div class="recipe-row">
-                <div class="row grow"><span class="icon-tile md">${imgTag(rec.iconUrl)}</span><div class="grow">
-                  <div class="bold">${esc(rec.name)} ${locked ? '🔒' : ''}</div>
-                  ${locked ? `<div class="lock-conditions">${esc(rec.unlockConditions.join(' · '))}</div>` : rec.fishing ? renderFishingSpot(rec) : renderRecipeCountLines(rec.itemInfo)}
+                <div class="row grow"><span class="icon-tile md">${renderEntryIcon(rec)}</span><div class="grow">
+                  <div class="bold">${esc(rec.name)}</div>
+                  ${locked ? renderUnlockConditions(rec.unlockConditions) : rec.fishing ? renderFishingSpot(rec) : renderRecipeCountLines(rec.itemInfo)}
                 </div></div>
-                ${locked ? `<span class="lock-badge">🔒</span>`
+                ${locked ? (rec.isMasked ? '' : `<span class="lock-badge">🔒</span>`)
                   : state.pendingSkill?.recId === rec.id ? `<button type="button" class="pill-btn sm pending" disabled>${state.pendingSkill.stopping ? T('停止中…', 'Stopping…') : T('啟動中…', 'Starting…')}</button>`
                   : rec.isActive ? `<button type="button" class="pill-btn sm danger" data-stop-rec="${esc(rec.id)}">${T('停止', 'Stop')}</button>`
                   : cant && rec.itemInfo?.ingredients?.some((i) => i.insufficient) ? '<span class="action-space"></span>'
@@ -1303,10 +1317,11 @@
     </div>`;
     if (cats.length > 1) {
       html += `<div class="h-tabs skill-cat-tabs">${cats.map((c) =>
-        `<button type="button" class="h-tab ${c.id === cat?.id ? 'is-active' : ''}" data-farm-cat="${esc(c.id)}">${esc(c.name)}</button>`
+        `<button type="button" class="h-tab ${c.id === cat?.id ? 'is-active' : ''}" data-farm-cat="${esc(c.id)}">${esc(c.name)}${c.isLocked ? ' 🔒' : ''}</button>`
       ).join('')}</div>`;
     }
     if (cat) {
+      if (cat.isLocked) html += renderLockedCard(cat.name, cat.unlockConditions);
       for (const p of cat.plots || []) {
         html += `<div class="card ${p.isLocked ? 'is-locked' : ''}">
           <div class="row-between">
@@ -1427,14 +1442,14 @@
               <strong>${esc(area.name)} ${area.isLocked ? '🔒' : ''}</strong>
               ${area.isDungeon && !area.isLocked ? `<button type="button" class="pill-btn sm primary" data-dungeon="${esc(area.id)}">${T('進入地城', 'Enter')}</button>` : ''}
             </div>
-            ${area.isLocked ? `<div class="lock-conditions">${esc(area.unlockConditions.join(' · '))}</div>` : ''}
+            ${area.isLocked ? renderUnlockConditions(area.unlockConditions) : ''}
             ${(area.enemies || []).map((en) => `
               <div class="row-between" style="padding:6px 0;border-top:1px solid var(--border);opacity:${en.isLocked ? 0.6 : 1}">
-                <div class="row grow">${imgTag(en.iconUrl, 'game-icon sm')}<div class="grow">
-                  <div>${esc(en.name)} <span class="tiny muted">Lv.${en.combatLevel} · HP ${fmt(en.maxHp)}</span></div>
-                  ${en.isLocked ? `<div class="tiny" style="color:var(--amber)">${esc(en.unlockConditions.join(' · '))}</div>` : ''}
+                <div class="row grow">${renderEntryIcon(en, 'game-icon sm')}<div class="grow">
+                  <div>${esc(en.name)}${en.isMasked ? '' : ` <span class="tiny muted">Lv.${en.combatLevel} · HP ${fmt(en.maxHp)}</span>`}</div>
+                  ${en.isLocked ? renderUnlockConditions(en.unlockConditions) : ''}
                 </div></div>
-                ${en.isLocked ? `<span class="lock-badge">🔒</span>`
+                ${en.isLocked ? ''
                   : en.isFighting ? `<span class="tiny green bold">${T('戰鬥中', 'Fighting')}</span>`
                   : `<button type="button" class="pill-btn sm primary" data-fight-area="${esc(area.id)}" data-fight-enemy="${esc(en.id)}">${T('戰鬥', 'Fight')}</button>`}
               </div>`).join('')}
@@ -1457,12 +1472,13 @@
         for (const be of bg.entries || []) {
           html += `<div class="card ${be.isLocked ? 'is-locked' : ''} ${be.isActive ? 'is-active-border' : ''}">
             <div class="row-between">
-              <div class="row grow">${imgTag(be.iconUrl, 'game-icon sm')}<div class="grow">
+              <div class="row grow">${renderEntryIcon(be, 'game-icon sm')}<div class="grow">
                 <div class="bold">${esc(be.name)}</div>
-                ${be.isLocked ? `<div class="lock-conditions">${esc(be.unlockConditions.join(' · '))}</div>`
+                ${be.isMasked ? renderUnlockConditions(be.unlockConditions)
+                  : be.isLocked ? `<div class="lock-conditions">${esc(be.unlockConditions.join(' · '))}</div>`
                   : be.effects?.length ? `<div class="tiny muted">${esc(be.effects.join(' · '))}</div>` : ''}
               </div></div>
-              ${be.isLocked ? `<span class="lock-badge">🔒</span>`
+              ${be.isMasked ? '' : be.isLocked ? `<span class="lock-badge">🔒</span>`
                 : `<button type="button" class="pill-btn sm ${be.isActive ? 'primary' : ''}" data-buff-type="${esc(bg.type)}" data-buff-id="${esc(be.id)}">${be.isActive ? T('啟用中', 'ON') : T('啟用', 'Use')}</button>`}
             </div>
           </div>`;
@@ -1470,14 +1486,13 @@
       }
     } else if (state.combatSub === 'slayer') {
       for (const sm of c.slayerMasters || []) {
-        html += `<div class="card ${sm.isLocked ? 'is-locked' : ''}">
+        if (sm.isLocked) { html += renderLockedCard(sm.name, sm.unlockConditions); continue; }
+        html += `<div class="card">
           <div class="row-between">
             <div class="row">${imgTag(sm.iconUrl, 'game-icon sm')}<strong>${esc(sm.name)}</strong></div>
-            ${sm.isLocked ? `<span class="lock-badge">🔒</span>`
-              : `<button type="button" class="pill-btn sm ${sm.autoSlayerEnabled ? 'good' : ''}" data-slayer-id="${esc(sm.id)}" data-slayer-op="toggle_auto">Auto ${sm.autoSlayerEnabled ? 'ON' : 'OFF'}</button>`}
+            <button type="button" class="pill-btn sm ${sm.autoSlayerEnabled ? 'good' : ''}" data-slayer-id="${esc(sm.id)}" data-slayer-op="toggle_auto">Auto ${sm.autoSlayerEnabled ? 'ON' : 'OFF'}</button>
           </div>
-          ${sm.isLocked ? `<div class="lock-conditions">${esc(sm.unlockConditions.join(' · '))}</div>`
-            : sm.taskEnemyName ? `<div class="row-between" style="margin-top:8px">
+          ${sm.taskEnemyName ? `<div class="row-between" style="margin-top:8px">
                 <div class="row">${imgTag(sm.taskEnemyIconUrl, 'game-icon sm')}<span>${esc(sm.taskEnemyName)} (${sm.killsRemaining}/${sm.taskLength})</span></div>
                 <button type="button" class="pill-btn sm primary" data-slayer-id="${esc(sm.id)}" data-slayer-op="fight">${T('前往', 'Fight')}</button>
               </div>
@@ -1749,7 +1764,7 @@
     ).join('')}</div>`;
 
     if (cat?.isLocked) {
-      html += `<div class="card is-locked"><div class="lock-conditions">🔒 ${esc(cat.unlockConditions.join(' · '))}</div></div>`;
+      html += renderLockedCard(cat.name, cat.unlockConditions);
     }
     for (const p of cat?.purchases || []) {
       const locked = p.isLocked;
@@ -1773,16 +1788,15 @@
   function renderQuestsBody() {
     const q = state.quests;
     if (!q) return `<div class="card muted">${T('載入任務中...', 'Loading quests...')}</div>`;
-    const renderQuest = (entry) => `
-      <div class="card ${entry.state === 'locked' ? 'is-locked' : ''} ${entry.state === 'claimable' ? 'is-active-border' : ''}">
+    const renderQuest = (entry) => entry.state === 'locked' ? renderLockedCard(entry.name, entry.unlockConditions) : `
+      <div class="card ${entry.state === 'claimable' ? 'is-active-border' : ''}">
         <div class="row-between">
           <strong>${esc(entry.name)}</strong>
           ${entry.state === 'claimable' ? `<button type="button" class="pill-btn sm primary" data-q-claim="${esc(entry.id)}">${T('領取獎勵', 'Claim')}</button>`
             : entry.state === 'available' ? `<button type="button" class="pill-btn sm primary" data-q-accept="${esc(entry.id)}">${T('接取', 'Accept')}</button>`
-            : entry.state === 'locked' ? `<span class="lock-badge">🔒</span>`
             : `<span class="tiny muted">${entry.progressPercent}%</span>`}
         </div>
-        ${entry.state === 'locked' ? `<div class="lock-conditions">${esc(entry.unlockConditions.join(' · '))}</div>` : `<div class="small muted">${esc(entry.description)}</div>`}
+        <div class="small muted">${esc(entry.description)}</div>
         ${entry.rewardTexts?.length ? `<div class="tiny gold" style="margin-top:4px">${T('獎勵', 'Rewards')}: ${esc(entry.rewardTexts.join(' · '))}</div>` : ''}
         ${(entry.activeTasks || []).map((tk) => `
           <div class="row-between" style="margin-top:6px;padding-top:6px;border-top:1px solid var(--border)">
