@@ -64,8 +64,31 @@ public class ExtraContentTests : IDisposable
         Assert.True(ExtraContent.SetLevel(config, level, confirmed: true, zh: true).Ok);
         Assert.Equal((level, "default"), (config.Snapshot().ExtraContentLevel, config.Snapshot().AutoEatMode));
 
-        // Going back up does not silently start it again.
-        Assert.True(ExtraContent.SetLevel(config, ExtraContent.Features, confirmed: false, zh: true).Ok);
+        // Kept aside over a restart and over the other levels, and back with the features. The player is told.
+        config = new RemoteConfig(_dir);
+        Assert.True(ExtraContent.SetLevel(config, 1 - level, confirmed: false, zh: true).Ok);
+        Assert.Equal("default", config.Snapshot().AutoEatMode);
+        var back = ExtraContent.SetLevel(config, ExtraContent.Features, confirmed: false, zh: true);
+        Assert.Contains("已恢復進食策略：最佳化", back.Message);
+        Assert.Equal("optimal", new RemoteConfig(_dir).Snapshot().AutoEatMode);
+    }
+
+    [Fact]
+    public void GoingBackUp_RestoresTheCustomPercentage()
+    {
+        var config = Saved("""{ "autoEatMode": "custom", "customAutoEatPercent": 40 }""");
+        ExtraContent.SetLevel(config, ExtraContent.GameOnly, confirmed: true, zh: true);
+        Assert.Contains("40%", ExtraContent.SetLevel(config, ExtraContent.Features, confirmed: false, zh: true).Message);
+        Assert.Equal(("custom", 40), (config.Snapshot().AutoEatMode, config.Snapshot().CustomAutoEatPercent));
+    }
+
+    [Fact]
+    public void GoingBackUp_StartsNothingWhenNoStrategyWasInUse()
+    {
+        var config = Saved("""{ "autoEatMode": "optimal" }""");
+        config.Update(c => c.AutoEatMode = "default"); // The player's own choice, made before going down.
+        ExtraContent.SetLevel(config, ExtraContent.GameOnly, confirmed: false, zh: true);
+        Assert.DoesNotContain("恢復", ExtraContent.SetLevel(config, ExtraContent.Features, confirmed: false, zh: true).Message);
         Assert.Equal("default", config.Snapshot().AutoEatMode);
     }
 

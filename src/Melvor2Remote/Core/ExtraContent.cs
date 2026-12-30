@@ -36,7 +36,8 @@ public static class ExtraContent
         level < Features && config.AutoEatMode != "default";
 
     /// <summary>
-    /// Changes the level. Below <see cref="Features"/> the config itself puts eating back to the game's rules.
+    /// Changes the level. Below <see cref="Features"/> the config itself puts eating back to the game's rules, and
+    /// brings the strategy back on return. That changes how the character eats, so the message says so.
     /// Refuses when that would switch off a strategy in use and the player has not confirmed it.
     /// </summary>
     public static CommandResult SetLevel(RemoteConfig config, int level, bool confirmed, bool zh)
@@ -44,8 +45,13 @@ public static class ExtraContent
         if (!IsValid(level)) return CommandResult.Fail("Invalid level.");
         if (!confirmed && StopsEatingStrategy(config.Snapshot(), level))
             return CommandResult.Fail(zh ? "進食策略使用中，請確認後再切換" : "An eating strategy is in use. Please confirm first.");
+        string before = config.Snapshot().AutoEatMode;
         config.Update(c => c.ExtraContentLevel = level);
-        return CommandResult.Success(zh ? $"模組額外內容：Lv.{level}" : $"Extra mod content: Lv.{level}");
+        var now = config.Snapshot();
+        string restored = level < Features || now.AutoEatMode == before ? "" : now.AutoEatMode == "custom"
+            ? (zh ? $"，已恢復進食策略：自訂百分比 {now.CustomAutoEatPercent}%" : $". Eating strategy restored: Custom {now.CustomAutoEatPercent}%")
+            : (zh ? "，已恢復進食策略：最佳化" : ". Eating strategy restored: Optimal");
+        return CommandResult.Success((zh ? $"模組額外內容：Lv.{level}" : $"Extra mod content: Lv.{level}") + restored);
     }
 
     /// <summary>Takes out what the level leaves out, so no page has to know which part is the mod's own.</summary>

@@ -1131,6 +1131,7 @@ public sealed class MelvorGameBridge : IGameBridge
         _config.Update(c =>
         {
             c.AutoEatMode = mode;
+            c.PausedAutoEatMode = ""; // A choice made now replaces one that was kept aside.
             if (req.CustomPercent is >= 5 and <= 95) c.CustomAutoEatPercent = req.CustomPercent;
         });
         if (mode == "default" && _boundGame != null) _autoEat.Restore(_boundGame);

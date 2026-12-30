@@ -1241,7 +1241,12 @@ public sealed class MockGameBridge : IGameBridge
                 case "set_auto_eat":
                     _eatMode = (req.EatMode ?? "default").ToLowerInvariant();
                     _customEatPct = Math.Clamp(req.CustomPercent, 5, 95);
-                    Config?.Update(c => c.AutoEatMode = _eatMode);
+                    Config?.Update(c =>
+                    {
+                        c.AutoEatMode = _eatMode;
+                        c.PausedAutoEatMode = "";
+                        if (req.CustomPercent is >= 5 and <= 95) c.CustomAutoEatPercent = req.CustomPercent;
+                    });
                     return CommandResult.Success($"自動進食已切換為 {_eatMode}");
                 case "extra_level":
                     var changed = ExtraContent.SetLevel(Config!, req.Level, req.Flag, true);

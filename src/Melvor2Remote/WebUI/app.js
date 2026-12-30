@@ -267,7 +267,8 @@
         showToast(data.error || T('操作失敗', 'Action failed'), true);
         return false;
       }
-      if (!silentToast && data.message) showToast(data.message, false);
+      // A longer notice needs longer to read.
+      if (!silentToast && data.message) showToast(data.message, false, data.message.length > 20 ? 5000 : undefined);
       if (!data.snapshot) await refreshAll(true);
       // The open tab's lists are not in the snapshot. Not awaited: the result is already on screen.
       if (state.tab === 'skills' || state.tab === 'hub') fetchTabData(state.tab);
@@ -598,15 +599,18 @@
   // Shown under the item name: one line per material, then how many are owned.
   // Materials show icon and name together, so they can be told apart with or without reading the language.
   // On the right: how many items the materials make or, when they are not enough for one go, what is left of each.
+  // Without the mod's own information it is how many of each material are owned, in the game's green or red.
   function renderRecipeCountLines(info, canLabel = T('可做', 'Can make')) {
     if (!info) return '';
     const ings = info.ingredients || [];
     const short = ings.some((i) => i.insufficient);
     const rows = ings.map((i, n) => {
       let right = '';
-      if (short) {
+      if (!showsExtra(EXTRA_INFO)) {
+        right = `<span class="need-right ${i.insufficient ? 'short' : 'enough'}">${T('持有', 'Owned')} ${fmt(i.available)}</span>`;
+      } else if (short) {
         right = `<span class="need-right ${i.insufficient ? 'short' : ''}">${T('剩', 'Left')} ${fmt(i.available)}</span>`;
-      } else if (n === ings.length - 1 && info.craftableItems != null && showsExtra(EXTRA_INFO)) {
+      } else if (n === ings.length - 1 && info.craftableItems != null) {
         right = `<span class="need-right">${canLabel} <strong>${fmt(info.craftableItems)}</strong></span>`;
       }
       return `<span class="need-label">${n === 0 ? T('需要', 'Needs') : ''}</span>${imgTag(i.iconUrl, 'game-icon xs')}
@@ -771,10 +775,6 @@
 
   function renderConstellation(rec) {
     const c = rec.constellation;
-    const node = (label, n) => `<span class="need-label">${label}</span><span class="node-count"><strong>${n.unlocked}</strong> / ${n.total}</span>
-      <span class="node-note ${n.canUnlock ? 'green' : 'muted'}">${n.unlocked >= n.total ? T('已解鎖全部節點', 'All Nodes Unlocked')
-        : n.available > 0 ? unlocksAvailable(n.available)
-        : n === c.majorNodes && c.minorNodesUntilMajor ? T(`解鎖以下數量的次要節點後，可再次解鎖：${c.minorNodesUntilMajor}`, `Next unlock after ${c.minorNodesUntilMajor} Minor Node Unlock${c.minorNodesUntilMajor === 1 ? '' : 's'}`) : ''}</span>`;
     let next = '';
     if (c.nextNodeKnowledge != null) {
       const span = c.nextNodeKnowledge - c.previousNodeKnowledge;
@@ -791,32 +791,32 @@
       [T('經驗', 'XP'), fmtXp(c.xp)],
       [T('知識', 'Knowledge'), `+${fmtXp(c.knowledgePerStudy)}`],
     ]) + `<div class="recipe-info">${next}
-      <div class="node-grid">${node(T('主要節點', 'Major nodes'), c.majorNodes)}${node(T('次要節點', 'Minor nodes'), c.minorNodes)}</div>
       ${c.skills.length ? `<div class="ing-line"><span>${T('增益', 'Buffs')}</span>${c.skills.map((s) => `<span class="ing-chip">${imgTag(s.iconUrl, 'game-icon xs')}${esc(s.name)}</span>`).join('')}</div>` : ''}
     </div>${renderNodes(rec)}`;
   }
 
-  // The bonuses of a constellation, closed at first. They are read when opened, and again when a node was unlocked.
+  // The two buttons always show the progress, and open the bonuses. The bonuses are read when opened, and again
+  // when a node was unlocked.
   function renderNodes(rec) {
     const c = rec.constellation;
     const open = state.openNodes[rec.id];
-    const toggle = (label, cls = '') => `<button type="button" class="node-toggle ${cls}" data-node-toggle="${esc(rec.id)}" aria-expanded="${!!open}">${label}${CARET_ICON}</button>`;
-    if (!open) return toggle(T('查看增益', 'Show bonuses'));
+    if (open) loadNodes(rec);
+    const tab = (id, label, n) => `<button type="button" class="seg-btn ${open?.tab === id ? 'is-active' : ''}" data-node-tab="${id}" data-node-rec="${esc(rec.id)}" aria-expanded="${open?.tab === id}">
+        <span>${label} ${n.unlocked}/${n.total}</span>${n.available > 0 ? `<span class="node-available ${n.canUnlock ? 'green' : 'muted'}">${unlocksAvailable(n.available)}</span>` : ''}</button>`;
+    const waiting = !(c.majorNodes.available > 0) && c.majorNodes.unlocked < c.majorNodes.total && c.minorNodesUntilMajor
+      ? `<div class="node-waiting">${T(`解鎖以下數量的次要節點後，可再次解鎖：${c.minorNodesUntilMajor}`, `Next unlock after ${c.minorNodesUntilMajor} Minor Node Unlock${c.minorNodesUntilMajor === 1 ? '' : 's'}`)}</div>` : '';
+    const tabs = `<div class="seg-bar">${tab('major', T('主要節點', 'Major nodes'), c.majorNodes)}${tab('minor', T('次要節點', 'Minor nodes'), c.minorNodes)}</div>`;
+    const toggle = `<button type="button" class="node-toggle ${open ? 'is-open' : ''}" data-node-toggle="${esc(rec.id)}" aria-expanded="${!!open}">${open ? T('收合', 'Collapse') : T('查看增益', 'Show bonuses')}${CARET_ICON}</button>`;
+    // Only major nodes wait for minor ones, so the line belongs to that list once a list is open.
+    if (!open) return `<div class="node-panel">${tabs}${waiting}</div>${toggle}`;
 
-    loadNodes(rec);
-    const tab = (id, label, n) => `<button type="button" class="seg-btn ${open.tab === id ? 'is-active' : ''}" data-node-tab="${id}" data-node-rec="${esc(rec.id)}" aria-pressed="${open.tab === id}">${label} ${n.unlocked}/${n.total}</button>`;
+    const minor = open.tab === 'minor';
     const data = open.data;
-    let list = `<div class="muted tiny">${T('載入中...', 'Loading...')}</div>`;
-    if (data) {
-      const minor = open.tab === 'minor';
-      list = (minor && data.perMinorNodeEffects.length
+    const list = !data ? `<div class="muted tiny">${T('載入中...', 'Loading...')}</div>`
+      : (minor && data.perMinorNodeEffects.length
         ? `<div class="node-extra tiny"><span class="muted">${T('每解鎖一個次要節點獲得的額外加成：', 'Additional bonuses per Minor Node unlocked:')}</span> <span class="gold">${esc(data.perMinorNodeEffects.join(' · '))}</span></div>` : '')
         + groupNodes(minor ? data.minorNodes : data.majorNodes).map((g) => renderNodeGroup(rec, g)).join('');
-    }
-    return `<div class="node-panel">
-      <div class="seg-bar">${tab('major', T('主要節點', 'Major nodes'), c.majorNodes)}${tab('minor', T('次要節點', 'Minor nodes'), c.minorNodes)}</div>
-      ${list}
-    </div>${toggle(T('收合', 'Collapse'), 'is-open')}`;
+    return `<div class="node-panel">${tabs}${minor ? '' : waiting}${list}</div>${toggle}`;
   }
 
   // Minor nodes come in runs with the same bonus, so each bonus is written once.
@@ -834,15 +834,14 @@
     const [first] = nodes;
     const unlocked = nodes.filter((n) => n.isUnlocked).length;
     const single = nodes.length === 1;
-    const status = single
-      ? (unlocked ? `<span class="green">✓ ${T('已解鎖', 'Unlocked')}</span>` : '')
-      : `<span class="${unlocked === nodes.length ? 'green' : 'muted'}">${unlocked === nodes.length ? '✓ ' : ''}${T('已解鎖', 'Unlocked')} ${unlocked}/${nodes.length}</span>`;
+    const unlockButton = (n) => `<button type="button" class="pill-btn sm primary" data-node-unlock="${esc(n.id)}" data-node-rec="${esc(rec.id)}" aria-label="${T('解鎖', 'Unlock')} ${esc(n.name)}">${T('解鎖', 'Unlock')}</button>`;
+    const status = !single ? `<span class="${unlocked === nodes.length ? 'green' : 'muted'}">${unlocked === nodes.length ? '✓ ' : ''}${T('已解鎖', 'Unlocked')} ${unlocked}/${nodes.length}</span>`
+      : unlocked ? `<span class="green">✓ ${T('已解鎖', 'Unlocked')}</span>`
+      : first.canUnlock ? unlockButton(first) : '';
+    // A node on its own is already named, and has its button, in the heading.
     const notes = nodes.filter((n) => !n.isUnlocked).map((n) => {
-      if (n.canUnlock) {
-        return `<div class="node-unlock"><strong class="grow">${esc(n.name)}</strong>
-          <button type="button" class="pill-btn sm primary" data-node-unlock="${esc(n.id)}" data-node-rec="${esc(rec.id)}">${T('解鎖', 'Unlock')}</button></div>`;
-      }
-      if (n.unlockConditions.length) return `<div class="tiny muted"><strong>${esc(n.name)}</strong> ${T('其他要求：', 'Other Requirements:')} ${esc(n.unlockConditions.join(' · '))}</div>`;
+      if (n.canUnlock) return single ? '' : `<div class="node-unlock"><strong class="grow">${esc(n.name)}</strong>${unlockButton(n)}</div>`;
+      if (n.unlockConditions.length) return `<div class="tiny muted">${single ? '' : `<strong>${esc(n.name)}</strong> `}${T('其他要求：', 'Other Requirements:')} ${esc(n.unlockConditions.join(' · '))}</div>`;
       return '';
     }).join('');
     return `<div class="node-item ${unlocked ? 'has-unlocked' : ''}">
@@ -867,7 +866,7 @@
     }
   }
 
-  // The game unlocks at once, but a phone is easy to tap by mistake. Only the game's own information is shown.
+  // The game unlocks at once, but a phone is easy to tap by mistake. 
   function openNodeUnlock(recId, nodeId) {
     const rec = findRecipe(recId);
     const data = state.openNodes[recId]?.data;
@@ -876,14 +875,9 @@
     const node = (minor ? data.minorNodes : data.majorNodes).find((n) => n.id === nodeId);
     if (!node) return;
     const left = (minor ? rec.constellation.minorNodes : rec.constellation.majorNodes).available;
-    const extra = minor && data.perMinorNodeEffects.length;
+    // The bonuses are on the card right behind this window, so it only names the node.
     openModal(minor ? T('解鎖次要節點', 'Unlock minor node') : T('解鎖主要節點', 'Unlock major node'), `
-      <div class="repair-line"><strong class="grow">${esc(node.name)}</strong><span class="small muted">${esc(rec.name)}</span></div>
-      ${node.effects.map((e) => `<div class="node-gain">${esc(e)}</div>`).join('')}
-      ${node.description ? `<div class="tiny node-desc">${esc(node.description)}</div>` : ''}
-      ${extra ? `<div class="passive-note">${T('每解鎖一個次要節點獲得的額外加成：', 'Additional bonuses per Minor Node unlocked:')}</div>
-      ${data.perMinorNodeEffects.map((e) => `<div class="node-gain">${esc(e)}</div>`).join('')}` : ''}
-      <div class="passive-note">${unlocksAvailable(left)}</div>`,
+      <div class="row-between"><strong class="grow">${esc(node.name)}</strong><span class="small muted">${esc(rec.name)}</span></div>`,
     `<button type="button" class="pill-btn grow" id="node-cancel">${T('取消', 'Cancel')}</button><button type="button" class="pill-btn primary grow" id="node-ok" ${left > 0 ? '' : 'disabled'}>${T('解鎖', 'Unlock')}</button>`);
     on(document.getElementById('node-cancel'), 'click', closeModal);
     on(document.getElementById('node-ok'), 'click', async () => {
@@ -1076,7 +1070,7 @@
   // Combat's food has no skill id. A skill has its own food, and only the game's own automatic eating.
   function renderEatGroup(food, skillId = '', extra = '') {
     const canEat = !!food && food.quantity > 0;
-    const stats = food ? `+${fmt(food.healAmount)} HP · ×${fmt(food.quantity)}` : '';
+    const stats = food ? `×${fmt(food.quantity)} · +${fmt(food.healAmount)} HP` : '';
     const main = food
       ? `<span class="eat-name">${esc(food.name)}</span><span class="eat-stats">${stats}</span>`
       : `<span class="eat-name">${T('選擇食物', 'Select Food')}</span>`;
@@ -1613,7 +1607,11 @@
     el.querySelectorAll('[data-fish-bait]').forEach((b) => on(b, 'click', () => openBaitMenu(b)));
     el.querySelectorAll('[data-agility-path]').forEach((b) => on(b, 'click', () => openPathMenu(b)));
     el.querySelectorAll('[data-node-toggle]').forEach((b) => on(b, 'click', () => toggleNodes(b)));
-    el.querySelectorAll('[data-node-tab]').forEach((b) => on(b, 'click', () => { state.openNodes[b.dataset.nodeRec].tab = b.dataset.nodeTab; renderSkills(true); }));
+    el.querySelectorAll('[data-node-tab]').forEach((b) => on(b, 'click', () => {
+      const id = b.dataset.nodeRec;
+      state.openNodes[id] = { data: null, version: '', ...state.openNodes[id], tab: b.dataset.nodeTab };
+      renderSkills(true);
+    }));
     el.querySelectorAll('[data-node-unlock]').forEach((b) => on(b, 'click', () => openNodeUnlock(b.dataset.nodeRec, b.dataset.nodeUnlock)));
     el.querySelectorAll('[data-astro-activate]').forEach((b) => {
       on(b, 'click', () => { b.disabled = true; sendCommand({ action: 'astrology_activate', itemId: b.dataset.astroActivate }).finally(() => { b.disabled = false; }); });
@@ -1904,7 +1902,7 @@
         return `<button type="button" class="dropdown-item ${selected ? 'is-selected' : ''}" data-pick-food="${esc(f.itemId)}">
           ${imgTag(f.iconUrl)}
           <span class="grow"><span class="bold">${esc(f.name)}</span>${notes ? `<span class="tiny muted dropdown-note">${esc(notes)}</span>` : ''}</span>
-          <span class="eat-stats green">+${fmt(f.healAmount)} HP · ×${fmt(f.quantity)}</span>
+          <span class="eat-stats green">×${fmt(f.quantity)} · +${fmt(f.healAmount)} HP</span>
         </button>`;
       }).join('');
     openDropdown(anchor, T('選擇食物', 'Select Food'), html);
@@ -2054,19 +2052,18 @@
     }
 
     const tabs = b.tabs || [];
-    if (state.selectedBankTab !== 'all' && !tabs.some((t) => t.id === state.selectedBankTab)) {
-      state.selectedBankTab = 'all'; // Automatically fall back if tab became empty after selling!
-    }
+    // The choice is kept while its tab is away: sold empty, or another level of extra content with other tabs.
+    const selected = tabs.some((t) => t.id === state.selectedBankTab) ? state.selectedBankTab : 'all';
 
     html += `<div class="h-tabs hub-h-tabs">
-      <button type="button" class="h-tab ${state.selectedBankTab === 'all' ? 'is-active' : ''}" data-btab="all">${T('全部', 'All')}</button>
-      ${tabs.map((t) => `<button type="button" class="h-tab ${t.id === state.selectedBankTab ? 'is-active' : ''}" data-btab="${esc(t.id)}">${imgTag(t.iconUrl, `game-icon ${t.name ? 'xs' : 'sm'}`)}${esc(t.name)}</button>`).join('')}
+      <button type="button" class="h-tab ${selected === 'all' ? 'is-active' : ''}" data-btab="all">${T('全部', 'All')}</button>
+      ${tabs.map((t) => `<button type="button" class="h-tab ${t.id === selected ? 'is-active' : ''}" data-btab="${esc(t.id)}">${imgTag(t.iconUrl, `game-icon ${t.name ? 'xs' : 'sm'}`)}${esc(t.name)}</button>`).join('')}
     </div>`;
 
-    if (state.selectedBankTab === 'all') {
+    if (selected === 'all') {
       html += `<div class="item-grid">${(b.allItems || []).map(renderBankTile).join('')}</div>`;
     } else {
-      const tab = tabs.find((t) => t.id === state.selectedBankTab);
+      const tab = tabs.find((t) => t.id === selected);
       for (const sg of tab?.subgroups || []) {
         html += `${sg.name ? `<div class="section-label">${esc(sg.name)}</div>` : ''}<div class="item-grid">${sg.items.map(renderBankTile).join('')}</div>`;
       }
@@ -2395,7 +2392,7 @@
     if (!strategy) { await sendCommand({ action: 'extra_level', level }); return; }
     // The character may be relying on it right now, so say what stops before stopping it.
     openModal(T('停用進食策略？', 'Turn off the eating strategy?'),
-      `<p>${T(`目前使用「${strategy}」。切換到 Lv.${level} 後會停用，並立即改回遊戲預設的自動進食。`, `"${strategy}" is in use. Lv.${level} turns it off and returns to the game's own auto-eat at once.`)}</p>`,
+      `<p>${T(`目前使用「${strategy}」。切換到 Lv.${level} 後會停用，並立即改回遊戲預設的自動進食。回到 Lv.2 時會自動恢復。`, `"${strategy}" is in use. Lv.${level} turns it off and returns to the game's own auto-eat at once. Going back to Lv.2 restores it.`)}</p>`,
       `<button type="button" class="pill-btn grow" id="level-cancel">${T('取消', 'Cancel')}</button><button type="button" class="pill-btn danger grow" id="level-ok">${T('停用並切換', 'Turn off and switch')}</button>`);
     on(document.getElementById('level-cancel'), 'click', closeModal);
     on(document.getElementById('level-ok'), 'click', () => {
