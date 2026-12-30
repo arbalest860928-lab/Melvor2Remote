@@ -51,6 +51,7 @@ using GamesByMalcs.Melvor2.Entities.Woodcutting;
 using GamesByMalcs.Melvor2.GameMenus.Pages;
 using GamesByMalcs.Melvor2.ItemCapabilities;
 using GamesByMalcs.Melvor2.Modifiers;
+using GamesByMalcs.Melvor2.ScalingFactors;
 using GamesByMalcs.Melvor2.Settings;
 using Godot;
 using Melvor2Remote.Core;
@@ -940,6 +941,36 @@ public sealed class MelvorGameBridge : IGameBridge
         }, label: "GetGearSlotDetail");
     }
 
+    public ConstellationNodesDto GetConstellationNodes(string constellationId)
+    {
+        return _dispatcher.Invoke(() =>
+        {
+            var dto = new ConstellationNodesDto();
+            var entity = _skillEntities.OfType<AstrologyEntity>().FirstOrDefault();
+            if (entity == null || _isComputingOffline() || !IsSkillUnlocked(entity)) return dto;
+            var active = entity.Action.ActiveConstellations.Values.FirstOrDefault(c => c.Constellation.Id == constellationId);
+            // The game lists every node of an open constellation in full, and nothing of a locked one.
+            if (active == null || !AstrologyActionComponent.AreConstellationRequirementsMet(active)) return dto;
+
+            var data = active.Constellation;
+            dto.PerMinorNodeEffects = ExtractModifierValues(data.PerMinorNodeBonuses);
+            dto.MajorNodes = data.MajorNodes.Select(n => BuildAstrologyNode(n, active.IsMajorNodeUnlocked(n), active.UnlockableMajorNodeCount)).ToList();
+            dto.MinorNodes = data.MinorNodes.Select(n => BuildAstrologyNode(n, active.IsMinorNodeUnlocked(n), active.UnlockableMinorNodeCount)).ToList();
+            return dto;
+        }, label: "GetConstellationNodes");
+    }
+
+    private static AstrologyNodeDto BuildAstrologyNode(AstrologyNode node, bool unlocked, int unlocksLeft) => new()
+    {
+        Id = node.Id,
+        Name = node.DisplayName?.Text ?? node.LocalId,
+        Description = StripBbCode(node.Description?.Text ?? ""),
+        Effects = ExtractModifierValues(node.Bonuses),
+        IsUnlocked = unlocked,
+        CanUnlock = !unlocked && unlocksLeft > 0 && node.UnlockRequirements.AreMet,
+        UnlockConditions = unlocked ? new() : ExtractConditions(node.UnlockRequirements)
+    };
+
     public SkillGearDetailDto GetSkillGear(string skillId)
     {
         return _dispatcher.Invoke(() =>
@@ -1014,6 +1045,7 @@ public sealed class MelvorGameBridge : IGameBridge
                     "fishing_bait" => CmdFishingBait(req.ItemId),
                     "agility_path" => CmdAgilityPath(req.RecipeId, req.ItemId),
                     "astrology_activate" => CmdAstrologyActivate(req.ItemId),
+                    "astrology_unlock" => CmdAstrologyUnlock(req.RecipeId, req.ItemId),
                     "equip_item" => CmdEquipItem(game, req.SlotId, req.ItemId),
                     "unequip_item" => CmdUnequipItem(game, req.ItemId),
                     "skill_equip" => CmdSkillEquip(game, req.SkillId, req.SlotId, req.ItemId),
@@ -1215,6 +1247,41 @@ public sealed class MelvorGameBridge : IGameBridge
         if (bonus == null || bonus.Event.Id != eventId) return CommandResult.Fail("This bonus is gone.");
         bonus.Activate();
         return CommandResult.Success($"Activated {SafePlural(bonus.Event.DisplayName, 1)}.");
+    }
+
+    /// <summary>
+    /// Unlocks a node through the same method as the game's own button. It uses one earned unlock, takes no knowledge
+    /// or items, and cannot be undone. The method checks the conditions itself, so the state is compared afterwards.
+    /// </summary>
+    private CommandResult CmdAstrologyUnlock(string? constellationId, string? nodeId)
+    {
+        bool zh = IsChinese(GetLocale());
+        var entity = _skillEntities.OfType<AstrologyEntity>().FirstOrDefault();
+        if (entity == null) return CommandResult.Fail("Skill not found.");
+        if (!IsSkillUnlocked(entity)) return CommandResult.Fail(zh ? "技能尚未解鎖" : "Skill is locked.");
+        var active = entity.Action.ActiveConstellations.Values.FirstOrDefault(c => c.Constellation.Id == constellationId);
+        if (active == null || !AstrologyActionComponent.AreConstellationRequirementsMet(active))
+            return CommandResult.Fail(zh ? "星座尚未解鎖" : "Constellation is locked.");
+
+        var node = active.Constellation.MajorNodes.FirstOrDefault(n => n.Id == nodeId);
+        bool major = node != null;
+        node ??= active.Constellation.MinorNodes.FirstOrDefault(n => n.Id == nodeId);
+        if (node == null) return CommandResult.Fail(zh ? "找不到節點" : "Node not found.");
+
+        bool IsUnlocked() => major ? active.IsMajorNodeUnlocked(node) : active.IsMinorNodeUnlocked(node);
+        int Count() => major ? active.MajorNodeUnlockCount : active.MinorNodeUnlockCount;
+        if (IsUnlocked()) return CommandResult.Fail(zh ? "節點已經解鎖" : "Node is already unlocked.");
+        if ((major ? active.UnlockableMajorNodeCount : active.UnlockableMinorNodeCount) <= 0)
+            return CommandResult.Fail(zh ? "沒有可用的解鎖次數" : "No unlocks left to use.");
+        if (!node.UnlockRequirements.AreMet)
+            return CommandResult.Fail(zh ? "尚未達成解鎖條件" : "Requirements are not met.");
+
+        int before = Count();
+        bool accepted = major ? active.UnlockMajorNode(node) : active.UnlockMinorNode(node);
+        if (!accepted || !IsUnlocked() || Count() != before + 1)
+            return CommandResult.Fail(zh ? "遊戲沒有解鎖這個節點" : "The game did not unlock this node.");
+        string name = node.DisplayName?.Text ?? node.LocalId;
+        return CommandResult.Success(zh ? $"已解鎖：{name}" : $"Unlocked: {name}");
     }
 
     private CommandResult CmdStartSkill(string? skillId, string? categoryId, string? recipeId)
@@ -3181,17 +3248,38 @@ public sealed class MelvorGameBridge : IGameBridge
         return list;
     }
 
+    /// <summary>
+    /// The game writes when a bonus applies, and what it grows with, on lines of their own. Without them a small
+    /// bonus per level reads as the whole bonus, and a conditional one as permanent.
+    /// </summary>
+    private static string DescribeModifier(string text, Condition? condition, ScalingFactor? scaling)
+    {
+        var notes = new List<string>();
+        if (condition != null) notes.Add(condition.GetDescription(false, false));
+        if (scaling != null) notes.Add(scaling.PerDescription);
+        return StripBbCode(notes.Count == 0 ? text : $"{text} ({string.Join(" · ", notes)})");
+    }
+
     private static List<string> ExtractModifierValues(ModifierValues? mv)
     {
         var list = new List<string>();
         if (mv == null) return list;
         foreach (var cm in mv.Component)
         {
-            try { list.Add(StripBbCode(cm.GetDescription(1.0))); } catch { }
+            try { list.Add(DescribeModifier(cm.GetDescription(1.0), cm.Condition, cm.Scaling)); } catch { }
         }
         foreach (var gm in mv.Global)
         {
-            try { list.Add(StripBbCode(gm.GetDescription(1.0))); } catch { }
+            try { list.Add(DescribeModifier(gm.GetDescription(1.0), gm.Condition, gm.Scaling)); } catch { }
+        }
+        foreach (var ce in mv.CombatEffect)
+        {
+            try
+            {
+                string effect = ce.Modifier.Effect.GetDescription(ce.Modifier.AppliesTo, ce.Chance).Replace("[effectIcon/]", "");
+                list.Add(DescribeModifier($"{ce.Modifier.Trigger.Description} {effect}", ce.Condition, ce.Scaling));
+            }
+            catch { }
         }
         return list.Where(s => !string.IsNullOrWhiteSpace(s)).ToList();
     }

@@ -14,6 +14,7 @@ public interface IGameBridge
     CompletionSnapshotDto GetCompletionSnapshot();
     GearSlotDetailDto GetGearSlotDetail(string slotId);
     SkillGearDetailDto GetSkillGear(string skillId);
+    ConstellationNodesDto GetConstellationNodes(string constellationId);
     CommandResult ExecuteCommand(CommandRequest request);
     (byte[] Bytes, string ContentType, string ETag)? GetIcon(string iconKey);
 }
