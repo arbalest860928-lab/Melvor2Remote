@@ -468,14 +468,16 @@ public sealed class MelvorGameBridge : IGameBridge
             Game? game = _getGame();
             if (game is not { IsSaveLoaded: true } || _isComputingOffline()) return result;
             bool zh = IsChinese(GetLocale());
+            bool rate = _config.Snapshot().ExtraContentLevel is >= ExtraContent.Information;
 
             foreach (var entity in _skillEntities)
             {
                 if (!IsSkillDisplayed(entity)) continue;
-                var entry = entity is FarmingEntity ? BuildFarmingSkillEntry(entity, zh) : BuildSkillListEntry(game, entity, zh);
+                var entry = entity is FarmingEntity ? BuildFarmingSkillEntry(entity, zh) : BuildSkillListEntry(game, entity, zh, rate);
                 if (entry == null) continue;
                 if (!entry.IsLocked)
                 {
+                    if (rate) XpRate.MarkBest(entry);
                     entry.Food = BuildSkillFood(entity);
                     entry.Gear = BuildSkillGear(entity, zh);
                 }
@@ -2363,7 +2365,7 @@ public sealed class MelvorGameBridge : IGameBridge
         };
     }
 
-    private SkillListEntryDto? BuildSkillListEntry(Game game, GameEntity entity, bool zh)
+    private SkillListEntryDto? BuildSkillListEntry(Game game, GameEntity entity, bool zh, bool rate)
     {
         var xp = (entity as ILeveledEntity<ExperienceComponent>)?.Experience;
         bool skillUnlocked = IsSkillUnlocked(entity);
@@ -2400,8 +2402,8 @@ public sealed class MelvorGameBridge : IGameBridge
                             IsLocked = !AreConditionsMet(t.Recipe.Requirements),
                             CanStart = AreConditionsMet(t.Recipe.Requirements),
                             UnlockConditions = ExtractConditions(t.Recipe.Requirements),
-                            IntervalSeconds = Math.Round(t.Stats.Interval.Value / 1000.0, 2),
-                            ItemInfo = new RecipeCountInfoDto { Owned = GetItemQty(t.Recipe.Product?.Item) }
+                            ItemInfo = new RecipeCountInfoDto { Owned = GetItemQty(t.Recipe.Product?.Item) },
+                            Details = RecipeDetailsReader.Read(t, rate)
                         },
                         wc.CuttingTree?.Category?.Id,
                         keepShape: true);
@@ -2422,8 +2424,8 @@ public sealed class MelvorGameBridge : IGameBridge
                             IsLocked = !AreConditionsMet(r.Recipe.Requirements),
                             CanStart = AreConditionsMet(r.Recipe.Requirements),
                             UnlockConditions = ExtractConditions(r.Recipe.Requirements),
-                            IntervalSeconds = Math.Round(r.Stats.Interval.Value / 1000.0, 2),
-                            ItemInfo = new RecipeCountInfoDto { Owned = GetItemQty(r.Recipe.Product?.Item) }
+                            ItemInfo = new RecipeCountInfoDto { Owned = GetItemQty(r.Recipe.Product?.Item) },
+                            Details = RecipeDetailsReader.Read(r, rate)
                         },
                         mn.CurrentRock?.Category?.Id,
                         keepShape: true);
@@ -2446,7 +2448,8 @@ public sealed class MelvorGameBridge : IGameBridge
                             CanStart = AreConditionsMet(r.Recipe.Requirements),
                             UnlockConditions = ExtractConditions(r.Recipe.Requirements),
                             ItemInfo = BuildFishingItemInfo(entity, r, zh),
-                            Fishing = BuildFishingSpot(r)
+                            Fishing = BuildFishingSpot(r),
+                            Details = RecipeDetailsReader.Read(r, rate)
                         },
                         fi.CurrentRecipe?.Location.Id);
                     return entry;
@@ -2458,7 +2461,7 @@ public sealed class MelvorGameBridge : IGameBridge
                         r => r.Recipe.Products.FirstOrDefault()?.Quantity ?? 1,
                         r => r.Stats.ItemCost.Values.Select(n => n.Value),
                         r => r.Stats.CurrencyCost.Values.Select(n => n.Value),
-                        r => r.Stats.Interval.Value / 1000.0);
+                        r => RecipeDetailsReader.Read(r, rate));
                     return entry;
 
                 case CookingActionComponent ck:
@@ -2468,7 +2471,7 @@ public sealed class MelvorGameBridge : IGameBridge
                         r => r.Recipe.Products.FirstOrDefault()?.Quantity ?? 1,
                         r => r.Stats.ItemCost.Values.Select(n => n.Value),
                         r => r.Stats.CurrencyCost.Values.Select(n => n.Value),
-                        r => r.Stats.Interval.Value / 1000.0);
+                        r => RecipeDetailsReader.Read(r, rate));
                     return entry;
 
                 case FiremakingActionComponent fm:
@@ -2478,7 +2481,7 @@ public sealed class MelvorGameBridge : IGameBridge
                         _ => 1,
                         r => r.Stats.ItemCost.Values.Select(n => n.Value),
                         r => r.Stats.CurrencyCost.Values.Select(n => n.Value),
-                        r => r.Stats.Interval.Value / 1000.0);
+                        r => RecipeDetailsReader.Read(r, rate));
                     return entry;
 
                 case HerbloreActionComponent hb:
@@ -2488,7 +2491,7 @@ public sealed class MelvorGameBridge : IGameBridge
                         r => r.Recipe.Products.FirstOrDefault()?.Quantity ?? 1,
                         r => r.Stats.ItemCost.Values.Select(n => n.Value),
                         r => r.Stats.CurrencyCost.Values.Select(n => n.Value),
-                        r => r.Stats.Interval.Value / 1000.0);
+                        r => RecipeDetailsReader.Read(r, rate));
                     return entry;
 
                 case ThievingActionComponent th:
@@ -2510,7 +2513,8 @@ public sealed class MelvorGameBridge : IGameBridge
                                 IsActive = th.IsStarted && th.CurrentRecipe == r,
                                 IsLocked = !ok,
                                 CanStart = ok,
-                                UnlockConditions = conds
+                                UnlockConditions = conds,
+                                Details = ok ? RecipeDetailsReader.Read(r, rate) : null
                             };
                         },
                         th.CurrentRecipe?.Recipe.Category?.Id,
@@ -2542,7 +2546,8 @@ public sealed class MelvorGameBridge : IGameBridge
                                 UnlockConditions = ExtractConditions(c.Course.Requirements),
                                 BlockedReason = ok && c.SelectedPath == null ? (zh ? "先選路徑" : "Choose a path") : null,
                                 ItemInfo = cost,
-                                Agility = ok ? BuildAgilityCourse(ag, c, zh) : null
+                                Agility = ok ? BuildAgilityCourse(ag, c, zh) : null,
+                                Details = ok ? RecipeDetailsReader.Read(c, rate) : null
                             };
                         },
                         ag.CurrentCourse?.Course.Location?.Id,
@@ -2569,7 +2574,8 @@ public sealed class MelvorGameBridge : IGameBridge
                                 CanStart = ok,
                                 UnlockConditions = [.. ExtractConditions(c.Constellation.Requirements), .. ExtractConditions(c.Constellation.SecondaryRequirements)],
                                 IntervalSeconds = Math.Round(c.Stats.Interval.Value / 1000.0, 2),
-                                Constellation = ok ? BuildConstellation(c) : null
+                                Constellation = ok ? BuildConstellation(c) : null,
+                                Details = ok ? RecipeDetailsReader.Read(c, rate) : null
                             };
                         },
                         ast.StudiedConstellation?.Constellation.Category?.Id);
@@ -2594,7 +2600,8 @@ public sealed class MelvorGameBridge : IGameBridge
                                 IsLocked = !ok,
                                 CanStart = ok,
                                 UnlockConditions = ExtractConditions(a.Animal.Requirements),
-                                ItemInfo = BuildHuntingItemInfo(hu, a, zh)
+                                ItemInfo = BuildHuntingItemInfo(hu, a, zh),
+                                Details = ok ? RecipeDetailsReader.Read(a, rate) : null
                             };
                         },
                         hu.CurrentAnimal?.Animal.Location?.Id);
@@ -2613,7 +2620,7 @@ public sealed class MelvorGameBridge : IGameBridge
         Func<TActRec, int> getOutputQty,
         Func<TActRec, IEnumerable<ItemQuantity>> getItemCosts,
         Func<TActRec, IEnumerable<CurrencyQuantity>> getCurrCosts,
-        Func<TActRec, double> getIntervalSec)
+        Func<TActRec, RecipeDetailsDto> getDetails)
         where TCat : RecipeCategory, INamespacedDataClass<TCat>
         where TActCat : ActiveRecipeCategory<TCat, TActRec>
         where TActRec : class, IActiveCategorizedRecipe
@@ -2666,8 +2673,8 @@ public sealed class MelvorGameBridge : IGameBridge
                     CanStart = recUnlocked && hasMaterials,
                     UnlockConditions = conds,
                     BlockedReason = blockedReason,
-                    IntervalSeconds = Math.Round(getIntervalSec(rec), 2),
-                    ItemInfo = info
+                    ItemInfo = info,
+                    Details = recUnlocked ? getDetails(rec) : null
                 };
                 subDto.Recipes.Add(recUnlocked ? recipe : LockedMask.Apply(recipe, LockedMask.Name(zh), keepShape: false));
             }

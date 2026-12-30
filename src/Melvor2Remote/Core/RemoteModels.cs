@@ -598,6 +598,7 @@ public sealed class SkillCategoryDto
     public string Name { get; set; } = "";
     public string? IconUrl { get; set; }
     public bool IsLocked { get; set; }
+    public bool HasBestXp { get; set; } // The entry marked IsBestXp is in here.
     public List<string> UnlockConditions { get; set; } = new();
     public List<SkillSubcategoryDto> Subcategories { get; set; } = new();
 }
@@ -627,6 +628,28 @@ public sealed class SkillRecipeDto
     public FishingSpotDto? Fishing { get; set; }
     public AgilityCourseDto? Agility { get; set; }
     public ConstellationDto? Constellation { get; set; }
+    /// <summary>Shown when the player opens the card. Null while locked.</summary>
+    public RecipeDetailsDto? Details { get; set; }
+    public bool IsBestXp { get; set; } // The mod's own: most experience per second of what is unlocked in this skill.
+}
+
+/// <summary>What the game shows about an entry besides its materials. Null where the game shows no such number for the skill.</summary>
+public sealed class RecipeDetailsDto
+{
+    public long? SellPrice { get; set; }
+    public int? Steps { get; set; }
+    public int? TreeHealth { get; set; }
+    public double? BreakChance { get; set; } // 0..1, per hit.
+    public double? SuccessChance { get; set; } // 0..1
+    public int? Stages { get; set; } // Of a heist.
+    public double Xp { get; set; }
+    public double? MaxXp { get; set; } // Hunting: bigger animals give more, from Xp to MaxXp.
+    public double IntervalSeconds { get; set; }
+    public double? MaxIntervalSeconds { get; set; } // For skills that roll the time of every action.
+    public int BatchSize { get; set; } = 1; // Herblore: how many the interval makes.
+    public double? TrapSeconds { get; set; }
+    public double? MaxTrapSeconds { get; set; }
+    public double? XpPerSecond { get; set; } // The mod's own average. Only filled in with the mod's information on.
 }
 
 /// <summary>What the Overview shows for a skill that runs by itself, without being the active action.</summary>
