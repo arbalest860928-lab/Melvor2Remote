@@ -6,10 +6,10 @@ Clean-room, MIT-licensed mobile browser remote control mod for **Melvor Idle 2**
 
 ## Features
 
-- **In-game Control Panel (`F4` or `Mods` menu)** — Network selector (Tailscale prioritized over LAN), `Start`/`Stop`, crisp pure-C# QR code, one-time 6-char pairing code, `Allow phone controls`, `Auto-start`, `Keep controls & paired devices on restart`, and `Sign out all devices`.
+- **In-game Control Panel (`F4` or `Mods` menu)** — Network selector (Tailscale prioritized over LAN), `Start`/`Stop`, crisp pure-C# QR code, one-time 6-char pairing code, `Allow phone controls`, `Auto-start`, `Keep controls & paired phones on restart`, and `Sign out all phones`.
 - **Zero-Admin HTTP/1.1 Server** — Built directly on `TcpListener` (no Windows Administrator rights or `netsh urlacl` needed) with strict remote IP filtering (loopback + Tailscale CGNAT / matching private LAN subnet).
 - **Standalone iPhone Home Screen App (PWA)** — One-time install ticket bridges Safari and standalone Home Screen storage; dedicated 6-char pairing code entry if a token expires.
-- **Several computers in one app** — With [Tailscale](https://tailscale.com/), run `tailscale serve --bg 17842` once on each computer, open the `https://….ts.net` address it prints, and add the others under More. The app then asks which computer to use, and still opens when the one it was installed from is off. HTTPS puts each computer's Tailscale name in the public certificate log.
+- **Several devices in one app** — With [Tailscale](https://tailscale.com/), run `tailscale serve --bg 17842` once on each device that runs the game, open the `https://….ts.net` address it prints, and add the others under More. The app then asks which device to use, and still opens when the one it was installed from is off. HTTPS puts each device's Tailscale name in the public certificate log.
 - **Claude-inspired Dark & Gold UI** — Bottom bar stays at the bottom edge on every phone size, including iOS Home Screen mode; dynamic header titles (`總覽`/`Overview`, `技能`/`Skills`, `戰鬥`/`Combat`, dynamic Hub titles `倉庫`/`商店`/`任務`/`完成度`, `更多`/`More`); top non-blocking toast (`pointer-events: none`).
 - **Locked State Parity** — Locked skills, subcategories, recipes, areas, enemies, slayer masters, shop items, and quests are dimmed/blocked with exact localized unlock conditions and zero Start/Fight buttons. Names and details the game hides until you unlock them are hidden on the phone too.
 - **Game Default / Optimal / Custom Auto-Eat** — Follows the game's own eating rules by default. `Optimal` and `Custom` are extra modes added by this mod, marked with a warning sign. `Optimal` dynamically adjusts threshold to `max(enemyMaxHitInclCrit, 5% max HP)` during combat and eats only enough food to clear the threshold without wasting food; restores vanilla threshold cleanly on stop.
@@ -35,7 +35,7 @@ Clean-room, MIT-licensed mobile browser remote control mod for **Melvor Idle 2**
    ```
 3. Launch the game from Steam and press **F4** (or open **Mods** `F1`).
 
-**Updating:** close the game and extract the new zip over the old files. Your settings are stored separately in `remote-config.json` and are kept. Paired phones are also kept if `Keep controls & paired devices on restart` is on.
+**Updating:** close the game and extract the new zip over the old files. Your settings are stored separately in `remote-config.json` and are kept. Paired phones are also kept if `Keep controls & paired phones on restart` is on.
 
 ## Building from Source
 

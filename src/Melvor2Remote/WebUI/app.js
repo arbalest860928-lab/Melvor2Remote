@@ -275,8 +275,8 @@
       state.token = '';
       saveComputer(state.computerUrl, { token: '' });
       showPairScreen(isStandalone()
-        ? T('配對已失效，請輸入電腦視窗中的 6 碼配對碼', 'Pairing expired. Enter the 6-character code from PC.')
-        : T('請輸入電腦視窗中的 6 碼配對碼', 'Enter the 6-character pairing code from PC.'));
+        ? T('配對已失效，請輸入遊戲 F4 視窗中的 6 碼配對碼', 'Pairing expired. Enter the 6-character code from the F4 window in the game.')
+        : T('請輸入遊戲 F4 視窗中的 6 碼配對碼', 'Enter the 6-character pairing code from the F4 window in the game.'));
       throw new Error('Unauthorized');
     }
     state.lastConnectedOk = true;
@@ -345,7 +345,7 @@
     const several = otherComputers().length > 0;
     const back = document.getElementById('pair-back');
     back.classList.toggle('hidden', !several);
-    back.textContent = T('選擇其他電腦', 'Choose another computer');
+    back.textContent = T('選擇其他設備', 'Choose another device');
     const which = document.getElementById('pair-computer');
     which.classList.toggle('hidden', !several);
     which.textContent = computerLabel(allComputers().find((c) => c.url === state.computerUrl) || { url: '' });
@@ -398,8 +398,8 @@
     }
 
     showPairScreen(isStandalone()
-      ? T('此主畫面 App 尚未配對，請輸入電腦視窗中的 6 碼配對碼', 'Enter the 6-character code from PC to pair this app.')
-      : T('請輸入電腦遊戲視窗中顯示的 6 碼配對碼', 'Enter the 6-character pairing code shown on PC.'));
+      ? T('此主畫面 App 尚未配對，請輸入遊戲 F4 視窗中的 6 碼配對碼', 'Enter the 6-character code from the F4 window in the game to pair this app.')
+      : T('請輸入遊戲 F4 視窗中的 6 碼配對碼', 'Enter the 6-character pairing code from the F4 window in the game.'));
     return false;
   }
 
@@ -437,7 +437,7 @@
 
   // ---- Choosing and adding computers ----
   const COMPUTER_ICON = '<svg viewBox="0 0 24 24" class="nav-svg" aria-hidden="true"><path d="M4 4.500h16v11H4zM9 19.500h6M12 15.500v4"/></svg>';
-  const computerLabel = (c) => c.name || (c.url ? new URL(c.url).hostname.split('.')[0] : T('這台電腦', 'This computer'));
+  const computerLabel = (c) => c.name || (c.url ? new URL(c.url).hostname.split('.')[0] : T('目前的設備', 'This device'));
   // Another computer can be reached only between Tailscale HTTPS addresses (see CrossComputerOrigin on the server).
   const tailnet = () => {
     const parts = location.hostname.split('.');
@@ -475,7 +475,7 @@
     const screen = document.getElementById('computer-screen');
     const list = document.getElementById('computer-list');
     const status = computers.map(() => 'checking');
-    document.getElementById('computer-title').textContent = T('選擇電腦', 'Choose a computer');
+    document.getElementById('computer-title').textContent = T('選擇設備', 'Choose a device');
     const LABELS = {
       checking: ['warn', T('檢查中', 'Checking')],
       on: ['ok', T('可連線', 'Online')],
@@ -522,12 +522,12 @@
   }
 
   function computersCardHtml() {
-    const title = `<div class="row" style="gap:8px">${COMPUTER_ICON}<strong>${T('我的電腦', 'My Computers')}</strong></div>`;
+    const title = `<div class="row" style="gap:8px">${COMPUTER_ICON}<strong>${T('我的設備', 'My Devices')}</strong></div>`;
     if (!tailnet()) {
       return `
         <div class="card">
           ${title}
-          <div class="small muted" style="margin:6px 0 10px">${T('把桌機和筆電放進同一個主畫面 App，開啟時選擇要連哪一台。', 'Keep several computers in one Home Screen app and choose one when it opens.')}</div>
+          <div class="small muted" style="margin:6px 0 10px">${T('把所有執行遊戲的設備放進同一個主畫面 App，開啟時選擇要連線的設備。', 'Keep every device that runs the game in one Home Screen app and choose one when it opens.')}</div>
           <button type="button" class="pill-btn full" id="computers-setup-btn">${T('查看設定方式', 'How to Set Up')}</button>
         </div>`;
     }
@@ -543,8 +543,8 @@
           </div>`).join('')}
         </div>
         <div class="row" style="gap:8px">
-          ${several ? `<button type="button" class="pill-btn primary grow" id="computer-switch-btn">${T('切換電腦', 'Switch')}</button>` : ''}
-          <button type="button" class="pill-btn grow" id="computer-add-btn">${T('加入電腦', 'Add Computer')}</button>
+          ${several ? `<button type="button" class="pill-btn primary grow" id="computer-switch-btn">${T('切換設備', 'Switch Device')}</button>` : ''}
+          <button type="button" class="pill-btn grow" id="computer-add-btn">${T('加入設備', 'Add Device')}</button>
         </div>
       </div>`;
   }
@@ -562,23 +562,23 @@
   }
 
   function openComputersSetup() {
-    openModal(T('多台電腦共用一個 App', 'Several Computers in One App'), `
+    openModal(T('所有設備共用一個 App', 'All Devices in One App'), `
       <ol style="margin:0;padding-left:18px;line-height:1.8">
-        <li>${T('每台電腦都安裝 Tailscale 與這一版模組。', 'Install Tailscale and this version of the mod on every computer.')}</li>
-        <li>${T('在每台電腦的命令提示字元執行一次：', 'Run this once in Command Prompt on every computer:')}
+        <li>${T('所有執行遊戲的設備都安裝 Tailscale 與這一版模組，手機也要安裝 Tailscale。', 'Install Tailscale and this version of the mod on every device that runs the game, and Tailscale on this phone.')}</li>
+        <li>${T('在這些設備的命令提示字元分別執行一次：', 'Run this once in Command Prompt on each of those devices:')}
           <div><code class="command">tailscale serve --bg ${esc(location.port || '17842')}</code></div>
-          ${T('第一次會給一個網址，請打開它同意啟用 HTTPS。電腦的 Tailscale 名稱會列入公開的憑證紀錄。', 'The first time it gives a link where you allow HTTPS. The computer\'s Tailscale name then appears in the public certificate log.')}</li>
+          ${T('第一次會給一個網址，請打開它同意啟用 HTTPS。設備的 Tailscale 名稱會列入公開的憑證紀錄。', 'The first time it gives a link where you allow HTTPS. The device\'s Tailscale name then appears in the public certificate log.')}</li>
         <li>${T('用 Safari 開啟它顯示的 https://….ts.net 網址，配對後從「更多」加入主畫面。', 'Open the https://….ts.net address it shows in Safari, pair, then add it to the Home Screen from More.')}</li>
-        <li>${T('從新的主畫面 App 進入「更多」→「加入電腦」。', 'In the new Home Screen app, open More, then Add Computer.')}</li>
+        <li>${T('從新的主畫面 App 進入「更多」→「加入設備」。', 'In the new Home Screen app, open More, then Add Device.')}</li>
       </ol>`);
   }
 
   function openAddComputer() {
-    openModal(T('加入電腦', 'Add Computer'), `
-      <label class="field">${T('電腦的 Tailscale 名稱', 'Tailscale name of the computer')}
+    openModal(T('加入設備', 'Add Device'), `
+      <label class="field">${T('設備的 Tailscale 名稱', 'Tailscale name of the device')}
         <input id="computer-host" class="field-input" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="laptop" />
       </label>
-      <label class="field">${T('配對碼（電腦按 F4 查看）', 'Pairing code (press F4 on the computer)')}
+      <label class="field">${T('配對碼（在遊戲中按 F4 查看）', 'Pairing code (press F4 in the game)')}
         <input id="computer-code" class="field-input" type="text" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXXXX" />
       </label>
       <p id="computer-error" class="pair-error" style="text-align:left"></p>`,
@@ -589,9 +589,9 @@
       const typed = document.getElementById('computer-host').value.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/[/:].*$/, '');
       const host = typed.includes('.') ? typed : `${typed}.${tailnet()}`;
       if (!/^[a-z0-9-]+$/.test(host.split('.')[0]) || !host.endsWith('.' + tailnet())) {
-        return showError(T('請輸入同一個 Tailscale 網路中的電腦名稱。', 'Enter the name of a computer in the same Tailscale network.'));
+        return showError(T('請輸入同一個 Tailscale 網路中的設備名稱。', 'Enter the name of a device in the same Tailscale network.'));
       }
-      if (host === location.hostname) return showError(T('這就是目前這台電腦。', 'That is this computer.'));
+      if (host === location.hostname) return showError(T('這就是目前的設備。', 'That is this device.'));
       button.disabled = true;
       showError('');
       const url = 'https://' + host;
@@ -608,9 +608,9 @@
         saveComputer(url, { token: data.token, name: known?.name || data.computerName || '' });
         closeModal();
         renderMore();
-        showToast(T('已加入電腦', 'Computer added'), false);
+        showToast(T('已加入設備', 'Device added'), false);
       } catch {
-        showError(T('連不到這台電腦。請確認遊戲已開啟、模組是同一版，且已執行過 tailscale serve 指令。', 'Cannot reach it. Check that the game is running there with the same mod version, and that the tailscale serve command was run.'));
+        showError(T('連不到這個設備。請確認遊戲已開啟、模組是同一版，且已執行過 tailscale serve 指令。', 'Cannot reach it. Check that the game is running there with the same mod version, and that the tailscale serve command was run.'));
       } finally {
         button.disabled = false;
       }
@@ -618,7 +618,7 @@
   }
 
   function openEditComputer(computer) {
-    openModal(T('編輯電腦', 'Edit Computer'), `
+    openModal(T('編輯設備', 'Edit Device'), `
       <label class="field">${T('顯示名稱', 'Name')}
         <input id="computer-name" class="field-input" type="text" maxlength="24" autocomplete="off" value="${esc(computerLabel(computer))}" />
       </label>`,

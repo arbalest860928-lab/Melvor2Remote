@@ -214,7 +214,7 @@ public sealed class ControlPanelWindow
         _autoStartBox.Toggled += on => _config.Update(c => c.AutoStart = on);
         root.AddChild(_autoStartBox);
 
-        _keepPairedBox = CreateCompactCheckBox("Keep controls & paired devices on restart / 重開保留權限與配對");
+        _keepPairedBox = CreateCompactCheckBox("Keep controls & paired phones on restart / 重開保留權限與配對");
         _keepPairedBox.Toggled += on =>
         {
             _config.Update(c => c.KeepPairedAndControlsOnRestart = on);
@@ -301,7 +301,7 @@ public sealed class ControlPanelWindow
         btnRow.AddThemeConstantOverride("separation", 8);
         root.AddChild(btnRow);
 
-        var signOutBtn = new Button { Text = "Sign out all devices / 登出所有裝置", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        var signOutBtn = new Button { Text = "Sign out all phones / 登出所有手機", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         signOutBtn.Pressed += () =>
         {
             _auth.SignOutAllDevices();
@@ -484,8 +484,8 @@ public sealed class ControlPanelWindow
         {
             string modeTxt = snap.AllowControls ? "Controls ON" : "View Only";
             _statusLabel.Text = running
-                ? $"Running · {modeTxt} · Paired devices: {_auth.PairedDeviceCount}"
-                : $"Stopped · Paired devices: {_auth.PairedDeviceCount}";
+                ? $"Running · {modeTxt} · Paired phones: {_auth.PairedDeviceCount}"
+                : $"Stopped · Paired phones: {_auth.PairedDeviceCount}";
         }
 
         if (running)

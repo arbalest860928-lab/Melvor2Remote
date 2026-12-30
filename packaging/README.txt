@@ -14,7 +14,7 @@ Melvor2Remote v1.2.0 (MIT License)
 
 [從舊版升級]
 - 關閉遊戲，將新版解壓縮到遊戲根目錄並覆蓋舊檔即可，設定會保留。
-- 已配對的手機要保留，請先在 F4 視窗勾選 Keep controls & paired devices on restart。
+- 已配對的手機要保留，請先在 F4 視窗勾選 Keep controls & paired phones on restart。
 - iPhone 主畫面的圖示要刪除後重新加入才會更新（更多 → 產生安裝票證與教學）。
 
 [English Installation & Usage]
@@ -30,7 +30,7 @@ Melvor2Remote v1.2.0 (MIT License)
 
 [Updating]
 - Close the game and extract the new version over the old files. Your settings are kept.
-- To keep paired phones, first turn on "Keep controls & paired devices on restart" in the F4 window.
+- To keep paired phones, first turn on "Keep controls & paired phones on restart" in the F4 window.
 - To get the new icon on iPhone, remove the Home Screen app and add it again (More -> Install as App).
 
 [授權與聲明 / License & Attribution]
