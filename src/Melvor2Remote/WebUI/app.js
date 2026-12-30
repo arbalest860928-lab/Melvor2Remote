@@ -1534,10 +1534,55 @@
     return entry.isSilhouette ? `<span class="silhouette">${imgTag(entry.iconUrl, cls)}</span>` : imgTag(entry.iconUrl, cls);
   }
 
-  function renderLockedCard(name, conditions) {
-    return `<div class="card is-locked"><div class="row"><span class="icon-tile md"><span class="game-icon lock-icon">🔒</span></span><div class="grow">
+  function renderLockedCard(name, conditions, button = '') {
+    return `<div class="card is-locked ${button ? 'can-equip' : ''}"><div class="recipe-row"><div class="row grow"><span class="icon-tile md"><span class="game-icon lock-icon">🔒</span></span><div class="grow">
       <div class="bold">${esc(name)}</div>${renderUnlockConditions(conditions)}
-    </div></div></div>`;
+    </div></div>${button}</div></div>`;
+  }
+
+  // Takes the place of the start button when the bank holds the gear that a locked entry or category still needs.
+  function renderEquipRequired(entry, isCategory = false) {
+    if (!entry.requiredGear || !showsExtra(EXTRA_FEATURES)) return '';
+    const target = `${isCategory ? 'category' : 'recipe'}:${entry.id}`;
+    return state.pendingSkill?.recId === target
+      ? `<button type="button" class="pill-btn sm pending" disabled>${T('裝備中…', 'Equipping…')}</button>`
+      : `<button type="button" class="pill-btn sm primary" data-equip-required="${esc(target)}">${T('裝備', 'Equip')}</button>`;
+  }
+
+  function onEquipRequired(skill, target) {
+    const cats = skill.categories || [];
+    const isCategory = target.startsWith('category:');
+    const id = target.slice(target.indexOf(':') + 1);
+    const entry = isCategory ? cats.find((c) => c.id === id)
+      : cats.flatMap((c) => c.subcategories || []).flatMap((s) => s.recipes || []).find((r) => r.id === id);
+    const gear = entry?.requiredGear;
+    if (!gear) return;
+    const equip = async () => {
+      const pending = { recId: target };
+      state.pendingSkill = pending;
+      renderCurrentTab(true);
+      try {
+        await sendCommand({ action: 'equip_required', skillId: skill.id, [isCategory ? 'categoryId' : 'recipeId']: id, planId: gear.planId });
+        // Wait for the list, so the button turns into the start button without showing the old one again.
+        await fetchTabData('skills');
+      } finally {
+        if (state.pendingSkill === pending) state.pendingSkill = null;
+        renderCurrentTab(true);
+      }
+    };
+    if (!gear.affectedAction) { equip(); return; }
+
+    const item = (icon, name) => `<div class="row">${imgTag(icon, 'game-icon sm')}<span>${esc(name)}</span></div>`;
+    const replaced = gear.items.filter((i) => i.replacedName);
+    openModal(T('更換裝備', 'Change gear'), `
+      <div class="section-label">${T('裝備', 'Equip')}</div>${gear.items.map((i) => item(i.iconUrl, i.name)).join('')}
+      <div class="section-label">${T('將取代（會放回倉庫）', 'Will replace (goes back to the bank)')}</div>${replaced.map((i) => item(i.replacedIconUrl, i.replacedName)).join('')}
+      <div class="small ${gear.stopsAction ? 'red' : 'gold'} equip-note">${gear.stopsAction
+        ? T(`會停止目前的動作：${esc(gear.affectedAction)}`, `This stops the current action: ${esc(gear.affectedAction)}`)
+        : T(`目前的動作會失去換下裝備的效果：${esc(gear.affectedAction)}`, `The current action loses the effects of the gear taken off: ${esc(gear.affectedAction)}`)}</div>`,
+    `<button type="button" class="pill-btn grow" id="equip-cancel">${T('取消', 'Cancel')}</button><button type="button" class="pill-btn primary grow" id="equip-ok">${T('裝備', 'Equip')}</button>`);
+    on(document.getElementById('equip-cancel'), 'click', closeModal);
+    on(document.getElementById('equip-ok'), 'click', () => { closeModal(); equip(); });
   }
 
   // Centres the chosen tab once per choice, so it never fights the user's own scrolling.
@@ -1597,7 +1642,7 @@
       }
       if (cat) {
         if (cat.isLocked) {
-          html += renderLockedCard(cat.name, cat.unlockConditions);
+          html += renderLockedCard(cat.name, cat.unlockConditions, renderEquipRequired(cat, true));
         }
         for (const sub of cat.subcategories || []) {
           if (sub.name) html += `<div class="section-label">${esc(sub.name)}</div>`;
@@ -1606,7 +1651,8 @@
             const cant = locked || !rec.canStart;
             const canOpen = hasDetails(rec);
             const open = canOpen && state.openDetails.has(rec.id);
-            html += `<div class="card ${locked ? 'is-locked' : ''} ${rec.isActive ? 'is-active-border' : ''} ${canOpen ? 'can-open' : ''} ${open ? 'is-open' : ''}" data-key="rec:${esc(rec.id)}">
+            const equip = locked ? renderEquipRequired(rec) : '';
+            html += `<div class="card ${locked ? 'is-locked' : ''} ${equip ? 'can-equip' : ''} ${rec.isActive ? 'is-active-border' : ''} ${canOpen ? 'can-open' : ''} ${open ? 'is-open' : ''}" data-key="rec:${esc(rec.id)}">
               ${rec.isBestXp && showsExtra(EXTRA_INFO) ? `<span class="best-xp" title="${T('已解鎖項目中，平均每秒經驗最多', 'Most XP per second of what is unlocked')}">${BEST_ICON}${T('經驗值', 'XP')}</span>` : ''}
               <div class="recipe-row">
                 <div class="row grow"><span class="icon-tile md">${renderEntryIcon(rec)}</span><div class="grow">
@@ -1615,7 +1661,7 @@
                     : rec.agility ? (rec.itemInfo?.ingredients?.length ? renderRecipeCountLines({ ...rec.itemInfo, owned: null }, T('可跑', 'Runs')) : '')
                     : renderRecipeCountLines(rec.itemInfo)}
                 </div></div>
-                ${locked ? (rec.isMasked ? '' : `<span class="lock-badge">🔒</span>`)
+                ${equip ? equip : locked ? (rec.isMasked ? '' : `<span class="lock-badge">🔒</span>`)
                   : state.pendingSkill?.recId === rec.id ? `<button type="button" class="pill-btn sm pending" disabled>${state.pendingSkill.stopping ? T('停止中…', 'Stopping…') : T('啟動中…', 'Starting…')}</button>`
                   : rec.isActive ? `<button type="button" class="pill-btn sm danger" data-stop-rec="${esc(rec.id)}">${T('停止', 'Stop')}</button>`
                   : cant && rec.itemInfo?.ingredients?.some((i) => i.insufficient) ? '<span class="action-space"></span>'
@@ -1658,6 +1704,7 @@
     el.querySelectorAll('[data-stop-rec]').forEach((b) => {
       on(b, 'click', () => sendSkillCommand(b.dataset.stopRec, { action: 'stop' }));
     });
+    el.querySelectorAll('[data-equip-required]').forEach((b) => on(b, 'click', () => onEquipRequired(skill, b.dataset.equipRequired)));
     el.querySelectorAll('[data-open-rec]').forEach((b) => on(b, 'click', () => {
       const id = b.dataset.openRec;
       if (!state.openDetails.delete(id)) state.openDetails.add(id);
@@ -2437,7 +2484,7 @@
       <div class="level-list" role="radiogroup" aria-label="${T('模組額外內容', 'Extra mod content')}">
         ${row(0, T('只有遊戲內容', 'Game only'), T('只顯示遊戲本身提供的內容', 'Only what the game itself provides'))}
         ${row(1, T('加上資訊', 'Add information'), T('食物與閒置提醒、可做數量、產能、倉庫分類', 'Food and idle alerts, how many you can make, gains, bank sorting'))}
-        ${row(2, `${T('加上功能', 'Add features')}${WARN_ICON}`, T('進食策略、全部收穫、修理危急圍欄；可能影響遊戲玩法', 'Eating strategy, harvest all, repair critical enclosures; can affect gameplay'))}
+        ${row(2, `${T('加上功能', 'Add features')}${WARN_ICON}`, T('進食策略、全部收穫、修理危急圍欄、裝備解鎖所需物品；可能影響遊戲玩法', 'Eating strategy, harvest all, repair critical enclosures, equip what an entry needs; can affect gameplay'))}
       </div>
     </div>`;
   }

@@ -20,6 +20,7 @@ using GamesByMalcs.Melvor2.Components.Prayers;
 using GamesByMalcs.Melvor2.Components.Shop;
 using GamesByMalcs.Melvor2.Components.SlayerTasks;
 using GamesByMalcs.Melvor2.Components.Toolbelt;
+using GamesByMalcs.Melvor2.Components.Toolbelt.Conditions;
 using GamesByMalcs.Melvor2.Components.ToolbeltEquipping;
 using GamesByMalcs.Melvor2.Conditions;
 using GamesByMalcs.Melvor2.Core.InventoryWalletTransactions;
@@ -468,7 +469,8 @@ public sealed class MelvorGameBridge : IGameBridge
             Game? game = _getGame();
             if (game is not { IsSaveLoaded: true } || _isComputingOffline()) return result;
             bool zh = IsChinese(GetLocale());
-            bool rate = _config.Snapshot().ExtraContentLevel is >= ExtraContent.Information;
+            int? level = _config.Snapshot().ExtraContentLevel;
+            bool rate = level is >= ExtraContent.Information, features = level is >= ExtraContent.Features;
 
             foreach (var entity in _skillEntities)
             {
@@ -478,6 +480,7 @@ public sealed class MelvorGameBridge : IGameBridge
                 if (!entry.IsLocked)
                 {
                     if (rate) XpRate.MarkBest(entry);
+                    if (features) AddRequiredGear(entity, entry);
                     entry.Food = BuildSkillFood(entity);
                     entry.Gear = BuildSkillGear(entity, zh);
                 }
@@ -1069,6 +1072,7 @@ public sealed class MelvorGameBridge : IGameBridge
                     "equip_item" => CmdEquipItem(game, req.SlotId, req.ItemId),
                     "unequip_item" => CmdUnequipItem(game, req.ItemId),
                     "skill_equip" => CmdSkillEquip(game, req.SkillId, req.SlotId, req.ItemId),
+                    "equip_required" => CmdEquipRequired(game, req.SkillId, string.IsNullOrEmpty(req.RecipeId) ? CategoryKey(req.CategoryId ?? "") : req.RecipeId, req.PlanId),
                     "skill_unequip" => CmdSkillUnequip(req.SkillId, req.SlotId, req.ItemId),
                     "swap_loadout" => CmdSwapLoadout(req.LoadoutId),
                     "toggle_buff" => CmdToggleBuff(req.BuffType, req.BuffId),
@@ -1533,6 +1537,188 @@ public sealed class MelvorGameBridge : IGameBridge
         if (owned <= 0) return CommandResult.Fail("Item not in bank.");
         found.Gear.EquipItem(item, tool.CanEquipQuantity ? owned : 1, found.Slot.Slot);
         return EquipResult(item, _bank.Inventory.GetQuantity(item) < owned);
+    }
+
+    /// <summary>
+    /// Everything that has to be met for each entry of a skill, by entry id, and for each category, by CategoryKey.
+    /// The conditions are the same ones CmdStartSkill checks.
+    /// </summary>
+    private static Dictionary<string, (string Name, ConditionGroup?[] Groups)> ReadRequirements(GameEntity entity, out string? currentId)
+    {
+        var map = new Dictionary<string, (string Name, ConditionGroup?[] Groups)>(StringComparer.Ordinal);
+        string? current = null;
+
+        void Add(string? id, string? name, RecipeCategory? category, bool isCurrent, params ConditionGroup?[] groups)
+        {
+            if (id == null) return;
+            ConditionGroup?[] own = category == null ? [] : [category.DisplayRequirements, category.Requirements];
+            if (category != null) map.TryAdd(CategoryKey(category.Id), (category.DisplayName?.Text ?? category.LocalId, own));
+            map[id] = (name ?? id, [.. own, .. groups]);
+            if (isCurrent) current = id;
+        }
+        void AddCrafting<TActRec>(IEnumerable<TActRec> recipes, TActRec? creating) where TActRec : class, IActiveCategorizedRecipe
+        {
+            foreach (var r in recipes)
+                Add((r.Recipe as INamespacedObject)?.Id, (r.Recipe as IDescribedObject)?.DisplayName?.Text, r.Category, ReferenceEquals(r, creating), r.Recipe.DisplayRequirements, r.Recipe.Requirements);
+        }
+
+        foreach (var comp in entity.Components.Values)
+        {
+            switch (comp)
+            {
+                case WoodcuttingActionComponent wc:
+                    foreach (var t in wc.Trees.Values) Add(t.Recipe.Id, t.Recipe.DisplayName?.Text, t.Category, wc.IsStarted && wc.CuttingTree == t, t.Recipe.DisplayRequirements, t.Recipe.Requirements);
+                    break;
+                case MiningActionComponent mn:
+                    foreach (var r in mn.Rocks.Values) Add(r.Recipe.Id, r.Recipe.DisplayName?.Text, r.Category, mn.IsStarted && mn.CurrentRock == r, r.Recipe.DisplayRequirements, r.Recipe.Requirements);
+                    break;
+                case FishingActionComponent fi:
+                    foreach (var r in fi.Recipes.Values) Add(r.Recipe.Id, r.Recipe.DisplayName?.Text, r.Location, fi.IsStarted && fi.CurrentRecipe == r, r.Recipe.DisplayRequirements, r.Recipe.Requirements);
+                    break;
+                case ArtisanActionComponent art: AddCrafting(art.ActiveRecipes.Values, art.IsStarted ? art.CreatingRecipe : null); break;
+                case CookingActionComponent ck: AddCrafting(ck.ActiveRecipes.Values, ck.IsStarted ? ck.CreatingRecipe : null); break;
+                case FiremakingActionComponent fm: AddCrafting(fm.ActiveRecipes.Values, fm.IsStarted ? fm.CreatingRecipe : null); break;
+                case HerbloreActionComponent hb: AddCrafting(hb.ActiveRecipes.Values, hb.IsStarted ? hb.CreatingRecipe : null); break;
+                case ThievingActionComponent th:
+                    foreach (var r in th.ActiveRecipes.Values)
+                        Add(r.Recipe.Id, r.Recipe.DisplayName?.Text, r.Recipe.Category, th.IsStarted && th.CurrentRecipe == r, r.Recipe.DisplayRequirements, r.Recipe.Requirements, r.Recipe.AccessRequirements);
+                    break;
+                case AgilityActionComponent ag:
+                    foreach (var c in ag.Courses.Values) Add(c.Course.Id, c.Course.DisplayName?.Text, c.Course.Location, ag.IsStarted && ag.CurrentCourse == c, c.Course.DisplayRequirements, c.Course.Requirements);
+                    break;
+                case AstrologyActionComponent ast:
+                    foreach (var c in ast.ActiveConstellations.Values)
+                        Add(c.Constellation.Id, c.Constellation.DisplayName?.Text, c.Constellation.Category, ast.IsStarted && ast.StudiedConstellation == c, c.Constellation.DisplayRequirements, c.Constellation.Requirements, c.Constellation.SecondaryRequirements);
+                    break;
+                case HuntingActionComponent hu:
+                    foreach (var a in hu.Animals.Values)
+                        Add(a.Animal.Id, a.Animal.DisplayName?.Text, a.Animal.Location, hu.IsStarted && hu.CurrentAnimal == a, a.Animal.DisplayRequirements, a.Animal.Requirements);
+                    break;
+            }
+        }
+        currentId = current;
+        return map;
+    }
+
+    /// <summary>An entry and a category may share an id.</summary>
+    private static string CategoryKey(string id) => "category " + id;
+
+    private sealed record RequiredGearPlan(string Id, List<GearPlanner.Step> Steps, string? AffectedAction, bool StopsAction);
+
+    private RequiredGearPlan? PlanRequiredGear(ToolbeltComponent toolbelt, Dictionary<string, (string Name, ConditionGroup?[] Groups)> requirements, string? currentId, string targetId)
+    {
+        if (_bank == null || !requirements.TryGetValue(targetId, out var target)) return null;
+        // Almost every locked entry only lacks a level.
+        if (!target.Groups.Any(g => g?.Conditions.Any(c => c is ToolbeltItemEquippedCondition && !c.IsMet) == true)) return null;
+
+        var items = new Dictionary<string, Item>(StringComparer.Ordinal);
+        List<IReadOnlyList<GearPlanner.Need>> Read(ConditionGroup?[] groups) => groups.Where(g => g != null).Select(g =>
+            (IReadOnlyList<GearPlanner.Need>)g!.Conditions.Select(c =>
+            {
+                if (c is not ToolbeltItemEquippedCondition gear || !ReferenceEquals(gear.Component, toolbelt)) return new GearPlanner.Need(c.IsMet, c.IsOr);
+                items[gear.Item.Id] = gear.Item;
+                return new GearPlanner.Need(c.IsMet, c.IsOr, gear.Item.Id, gear.Quantity);
+            }).ToList()).ToList();
+        GearPlanner.Tool? FindTool(string id) =>
+            !items.TryGetValue(id, out var item) || !item.Capabilities.TryGet<ToolbeltCapability>(out var tool) ? null
+            : new GearPlanner.Tool(tool.FitsInSlot.Id, _bank.Inventory.GetQuantity(item), toolbelt.GetEquippedQuantity(item), tool.CanEquipQuantity, tool.ConsumesOn?.Count > 0, AreConditionsMet(tool.Requirements));
+
+        var slots = EnumerateSkillGearSlots(toolbelt).Where(s => AreConditionsMet(s.Slot.UnlockRequirements))
+            .Select(s => new GearPlanner.Slot(s.Slot.Id, s.Slot.FitsType.Id, s.Equipped?.Item.Id)).ToList();
+        var steps = GearPlanner.Plan(Read(target.Groups), slots, FindTool);
+        if (steps == null) return null;
+
+        bool affects = currentId != null && steps.Any(s => s.ReplacedItemId != null);
+        bool stops = affects && !GearPlanner.StaysMet(Read(requirements[currentId!].Groups), steps);
+        return new RequiredGearPlan(GearPlanner.Id(steps, affects ? currentId : null, stops), steps, affects ? requirements[currentId!].Name : null, stops);
+    }
+
+    private void AddRequiredGear(GameEntity entity, SkillListEntryDto entry)
+    {
+        if (_boundGame == null || FindSkillGear(entity) is not { } gear) return;
+        var requirements = ReadRequirements(entity, out string? currentId);
+        foreach (var category in entry.Categories)
+        {
+            if (category.IsLocked) category.RequiredGear = Build(CategoryKey(category.Id));
+            foreach (var recipe in category.Subcategories.SelectMany(s => s.Recipes))
+                if (recipe.IsLocked) recipe.RequiredGear = Build(recipe.Id);
+        }
+
+        RequiredGearDto? Build(string targetId)
+        {
+            if (PlanRequiredGear(gear.Toolbelt, requirements, currentId, targetId) is not { } plan) return null;
+            return new RequiredGearDto
+            {
+                PlanId = plan.Id,
+                AffectedAction = plan.AffectedAction,
+                StopsAction = plan.StopsAction,
+                Items = plan.Steps.Select(s =>
+                {
+                    var (item, old) = (FindItem(_boundGame, s.ItemId), FindItem(_boundGame, s.ReplacedItemId));
+                    return new RequiredGearItemDto
+                    {
+                        Name = SafePlural(item?.DisplayName, 1),
+                        IconUrl = item == null ? null : _icons.Register("item_" + item.Id, item.Icon),
+                        ReplacedName = old == null ? null : SafePlural(old.DisplayName, 1),
+                        ReplacedIconUrl = old == null ? null : _icons.Register("item_" + old.Id, old.Icon)
+                    };
+                }).ToList()
+            };
+        }
+    }
+
+    private static Item? FindItem(Game game, string? id) =>
+        id != null && game.Data.GetDataRegistryOutput<Item>().TryGetObjectById(id, out var item) ? item : null;
+
+    /// <summary>
+    /// Puts on what a locked entry or category needs, through the game's own equip step. That step returns nothing and
+    /// does nothing when the bank has no room, so every item is counted before and after.
+    /// </summary>
+    private CommandResult CmdEquipRequired(Game game, string? skillId, string targetId, string? planId)
+    {
+        bool zh = IsChinese(GetLocale());
+        var entity = _skillEntities.FirstOrDefault(e => e.Id == skillId);
+        if (_bank == null || entity == null || !IsSkillUnlocked(entity) || FindSkillGear(entity) is not { } gear)
+            return CommandResult.Fail(zh ? "找不到項目" : "Entry not found.");
+        var plan = PlanRequiredGear(gear.Toolbelt, ReadRequirements(entity, out string? currentId), currentId, targetId);
+        if (plan == null || plan.Id != planId)
+            return CommandResult.Fail(zh ? "裝備狀態已改變，請再試一次" : "The gear has changed. Please try again.");
+
+        var worn = new List<string>();
+        var returned = new List<string>();
+        foreach (var step in plan.Steps)
+        {
+            var item = FindItem(game, step.ItemId);
+            var slot = EnumerateSkillGearSlots(gear.Toolbelt).FirstOrDefault(s => s.Slot.Id == step.SlotId);
+            if (item == null || slot == null || !item.Capabilities.TryGet<ToolbeltCapability>(out var tool)) return Failed(step.ItemId);
+            var old = slot.Equipped?.Item == item ? null : slot.Equipped?.Item;
+            if (old?.Id != step.ReplacedItemId) return Failed(SafePlural(item.DisplayName, 1));
+
+            int bank = _bank.Inventory.GetQuantity(item), before = gear.Toolbelt.GetEquippedQuantity(item);
+            int amount = tool.CanEquipQuantity ? Math.Min(bank, int.MaxValue - before) : 1;
+            int oldWorn = old == null ? 0 : slot.Quantity, oldBank = old == null ? 0 : _bank.Inventory.GetQuantity(old);
+            gear.EquipItem(item, amount, slot.Slot);
+
+            bool moved = gear.Toolbelt.GetEquippedQuantity(item) == before + amount && _bank.Inventory.GetQuantity(item) == bank - amount;
+            bool oldIsBack = old == null || !gear.Toolbelt.IsItemEquipped(old) && _bank.Inventory.GetQuantity(old) == oldBank + oldWorn;
+            if (!moved || !oldIsBack)
+            {
+                _log($"equip_required: {item.Id} worn {before}->{gear.Toolbelt.GetEquippedQuantity(item)}, bank {bank}->{_bank.Inventory.GetQuantity(item)}; {old?.Id} worn {oldWorn}, bank {oldBank}->{(old == null ? 0 : _bank.Inventory.GetQuantity(old))}");
+                return Failed(SafePlural(item.DisplayName, 1));
+            }
+            worn.Add(SafePlural(item.DisplayName, 1));
+            if (old != null) returned.Add(SafePlural(old.DisplayName, 1));
+        }
+
+        string message = zh ? $"已裝備：{string.Join("、", worn)}" : $"Equipped: {string.Join(", ", worn)}";
+        if (returned.Count > 0) message += zh ? $"，已放回倉庫：{string.Join("、", returned)}" : $". Back in the bank: {string.Join(", ", returned)}";
+        return CommandResult.Success(message);
+
+        CommandResult Failed(string name)
+        {
+            string done = worn.Count == 0 ? "" : zh ? $"已裝備：{string.Join("、", worn)}。" : $"Equipped: {string.Join(", ", worn)}. ";
+            return CommandResult.Fail(done + (zh ? $"無法裝備{name}，請確認倉庫有空位。" : $"Could not equip {name}. Check that the bank has room."));
+        }
     }
 
     /// <summary>The item id is what the player saw in the slot. It may have been swapped or used up since.</summary>

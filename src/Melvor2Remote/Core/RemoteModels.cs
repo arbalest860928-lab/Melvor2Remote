@@ -631,6 +631,7 @@ public sealed class SkillCategoryDto
     public bool IsLocked { get; set; }
     public bool HasBestXp { get; set; } // The entry marked IsBestXp is in here.
     public List<string> UnlockConditions { get; set; } = new();
+    public RequiredGearDto? RequiredGear { get; set; }
     public List<SkillSubcategoryDto> Subcategories { get; set; } = new();
 }
 
@@ -663,6 +664,28 @@ public sealed class SkillRecipeDto
     /// <summary>Shown when the player opens the card. Null while locked.</summary>
     public RecipeDetailsDto? Details { get; set; }
     public bool IsBestXp { get; set; } // The mod's own: most experience per second of what is unlocked in this skill.
+    public RequiredGearDto? RequiredGear { get; set; }
+}
+
+/// <summary>
+/// The mod's own feature: the bank holds everything a locked entry still needs, so one tap can put it on. Null when
+/// something else is missing too. Only names the player's own items, never the locked entry.
+/// </summary>
+public sealed class RequiredGearDto
+{
+    public string PlanId { get; set; } = "";
+    public List<RequiredGearItemDto> Items { get; set; } = new();
+    /// <summary>What this skill is doing right now. Only set when gear comes off while it is running.</summary>
+    public string? AffectedAction { get; set; }
+    public bool StopsAction { get; set; } // It needs the gear that comes off.
+}
+
+public sealed class RequiredGearItemDto
+{
+    public string Name { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public string? ReplacedName { get; set; } // Goes back to the bank.
+    public string? ReplacedIconUrl { get; set; }
 }
 
 /// <summary>What the game shows about an entry besides its materials. Null where the game shows no such number for the skill.</summary>

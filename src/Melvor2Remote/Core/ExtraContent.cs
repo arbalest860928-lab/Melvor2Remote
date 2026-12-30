@@ -26,7 +26,7 @@ public static class ExtraContent
     /// <summary>True for commands that do something the game itself does not offer.</summary>
     public static bool IsFeatureCommand(CommandRequest req) => req.Action switch
     {
-        "farm_harvest_all" or "ranch_repair_critical" => true,
+        "farm_harvest_all" or "ranch_repair_critical" or "equip_required" => true,
         "eat_mode" => !string.Equals(req.EatMode ?? "default", "default", StringComparison.OrdinalIgnoreCase),
         _ => false
     };

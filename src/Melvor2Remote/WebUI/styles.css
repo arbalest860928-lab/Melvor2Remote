@@ -318,6 +318,10 @@ html, body {
   background: var(--surface-locked);
   opacity: 0.68;
 }
+/* The card stays dimmed around the equip button. */
+.card.is-locked.can-equip { opacity: 1; }
+.can-equip .recipe-row > .row { opacity: 0.68; }
+.equip-note { margin-top: 12px; }
 .card.is-active-border {
   border-color: var(--border-strong);
 }

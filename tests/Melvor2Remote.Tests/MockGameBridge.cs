@@ -573,6 +573,7 @@ public sealed class MockGameBridge : IGameBridge
                         }
                     },
                     BuildMining(),
+                    BuildThieving(),
                     BuildWoodcutting(),
                     BuildFishing(),
                     BuildHunting(),
@@ -729,7 +730,107 @@ public sealed class MockGameBridge : IGameBridge
     }
 
     // Numbers of the game data (v0.11.9).
-    private static SkillListEntryDto BuildMining()
+    // Gear that opens entries. Items, slots and requirements as in the game data (v0.11.9).
+    private static readonly Dictionary<string, (string Name, string SlotType, bool Stacks)> SkillTools = new()
+    {
+        ["starfall_log"] = ("星落開採紀錄", "log", true), ["golden_log"] = ("金色星落開採紀錄", "log", true), ["meteorite_log"] = ("隕石開採紀錄", "log", true),
+        ["wizard_hat"] = ("烈火巫師帽", "hat", false), ["wizard_robes"] = ("烈火巫師長袍", "torso", false), ["thief_hood"] = ("盜賊兜帽", "hat", false),
+        ["lockpick"] = ("撬鎖器", "tool", true), ["thug_key"] = ("惡棍寶箱鑰匙", "tool", false)
+    };
+    private readonly Dictionary<string, int> _toolBank = new() { ["starfall_log"] = 12, ["meteorite_log"] = 3, ["golden_log"] = 5, ["wizard_hat"] = 1, ["wizard_robes"] = 1, ["lockpick"] = 20 };
+    private readonly Dictionary<string, (string Item, int Quantity)> _toolWorn = new() { ["thieving hat"] = ("thief_hood", 1) };
+    private static readonly Dictionary<string, (string Name, int Level, string[] Gear)> GearTargets = new()
+    {
+        ["mining fallen_star"] = ("墜星", 30, ["starfall_log"]), ["mining golden_star"] = ("黃金墜星", 50, ["golden_log"]), ["mining meteorite"] = ("隕石礦石", 41, ["meteorite_log"]),
+        ["thieving thug_chest"] = ("上鎖的惡棍寶箱", 10, ["lockpick", "thug_key"]), ["thieving mage_tower"] = ("法師塔", 28, ["wizard_hat", "wizard_robes"])
+    };
+
+    private List<GearPlanner.Need> ReadNeeds(string skill, string id)
+    {
+        var (_, level, gear) = GearTargets[$"{skill} {id}"];
+        bool Worn(string item) => _toolWorn.Any(w => w.Key.StartsWith(skill) && w.Value.Item == item);
+        return [new(41 >= level), .. gear.Select((g, i) => new GearPlanner.Need(Worn(g), id == "thug_chest" && i > 0, g))];
+    }
+
+    private bool HasGearFor(string skill, string id) => GearTargets.ContainsKey($"{skill} {id}") && GearPlanner.StaysMet([ReadNeeds(skill, id)], []);
+
+    private (List<GearPlanner.Step> Steps, RequiredGearDto Dto)? PlanGear(string skill, string id)
+    {
+        if (Config?.Snapshot().ExtraContentLevel is not >= ExtraContent.Features || !GearTargets.ContainsKey($"{skill} {id}")) return null;
+        var slots = new[] { "hat", "torso", "tool", "log" }.Select(t => new GearPlanner.Slot(t, t, _toolWorn.TryGetValue($"{skill} {t}", out var w) ? w.Item : null)).ToList();
+        var steps = GearPlanner.Plan([ReadNeeds(skill, id)], slots, i => new(SkillTools[i].SlotType, _toolBank.GetValueOrDefault(i), Stacks: SkillTools[i].Stacks, IsUsedUp: SkillTools[i].Stacks));
+        if (steps == null) return null;
+        bool affects = _activeSkill == skill && steps.Any(s => s.ReplacedItemId != null);
+        bool stops = affects && GearTargets.ContainsKey($"{skill} {_activeRecipe}") && !GearPlanner.StaysMet([ReadNeeds(skill, _activeRecipe)], steps);
+        return (steps, new RequiredGearDto
+        {
+            PlanId = GearPlanner.Id(steps, affects ? _activeRecipe : null, stops), StopsAction = stops,
+            AffectedAction = !affects ? null : GearTargets.TryGetValue($"{skill} {_activeRecipe}", out var t) ? t.Name : _activeRecipe,
+            Items = steps.Select(s => new RequiredGearItemDto
+            {
+                Name = SkillTools[s.ItemId].Name, IconUrl = "/api/icon/item_" + s.ItemId,
+                ReplacedName = s.ReplacedItemId == null ? null : SkillTools[s.ReplacedItemId].Name, ReplacedIconUrl = s.ReplacedItemId == null ? null : "/api/icon/item_" + s.ReplacedItemId
+            }).ToList()
+        });
+    }
+
+    private CommandResult EquipRequired(string skill, string id, string? planId)
+    {
+        if (PlanGear(skill, id) is not { } plan || plan.Dto.PlanId != planId) return CommandResult.Fail("裝備狀態已改變，請再試一次");
+        foreach (var s in plan.Steps)
+        {
+            if (_toolWorn.Remove($"{skill} {s.SlotId}", out var old)) _toolBank[old.Item] = _toolBank.GetValueOrDefault(old.Item) + old.Quantity;
+            int amount = SkillTools[s.ItemId].Stacks ? _toolBank[s.ItemId] : 1;
+            _toolBank[s.ItemId] -= amount;
+            _toolWorn[$"{skill} {s.SlotId}"] = (s.ItemId, amount);
+        }
+        if (plan.Dto.StopsAction) (_activeSkill, _activeRecipe) = ("", "");
+        string back = string.Join("、", plan.Dto.Items.Where(i => i.ReplacedName != null).Select(i => i.ReplacedName));
+        return CommandResult.Success($"已裝備：{string.Join("、", plan.Dto.Items.Select(i => i.Name))}" + (back == "" ? "" : $"，已放回倉庫：{back}"));
+    }
+
+    private SkillListEntryDto BuildThieving()
+    {
+        bool tower = HasGearFor("thieving", "mage_tower"), chest = HasGearFor("thieving", "thug_chest");
+        SkillRecipeDto Target(string category, string id, string name, bool open) => new()
+        {
+            Id = id, CategoryId = category, Name = name, IconUrl = "/api/icon/rec_" + id, CanStart = open, IsLocked = !open, IsActive = _activeSkill == "thieving" && _activeRecipe == id,
+            Details = !open ? null : new() { SuccessChance = 0.7, Xp = 12, IntervalSeconds = 3, XpPerSecond = 2.8 },
+            UnlockConditions = open ? [] : ["撬鎖器裝備在偷竊工具帶上", "惡棍寶箱鑰匙裝備在偷竊工具帶上"], RequiredGear = open ? null : PlanGear("thieving", id)?.Dto
+        };
+        return new SkillListEntryDto
+        {
+            Id = "thieving", Name = "偷竊", Level = 41, LevelCap = 99, Progress = 0.3, IsActive = _activeSkill == "thieving", ActiveCategoryId = "lowtown",
+            Categories =
+            [
+                new() { Id = "lowtown", Name = "下城區", Subcategories = [new() { Id = "default", Recipes = [Target("lowtown", "thug", "惡棍", true), Target("lowtown", "thug_chest", "上鎖的惡棍寶箱", chest)] }] },
+                new()
+                {
+                    Id = "mage_tower", Name = tower ? "法師塔" : "鎖定", IsLocked = !tower, UnlockConditions = tower ? [] : ["烈火巫師帽裝備在偷竊工具帶上", "烈火巫師長袍裝備在偷竊工具帶上"],
+                    RequiredGear = tower ? null : PlanGear("thieving", "mage_tower")?.Dto,
+                    Subcategories = tower ? [new() { Id = "default", Recipes = [Target("mage_tower", "apprentice", "學徒", true)] }] : []
+                }
+            ]
+        };
+    }
+
+    private SkillRecipeDto BuildGearRock(string id)
+    {
+        var (name, level, gear) = GearTargets[$"mining {id}"];
+        bool open = HasGearFor("mining", id);
+        var rock = new SkillRecipeDto
+        {
+            Id = id, CategoryId = "ore", Name = name, IconUrl = "/api/icon/ore_iron", CanStart = open, IsLocked = !open, IsActive = _activeSkill == "mining" && _activeRecipe == id,
+            ItemInfo = new RecipeCountInfoDto { Owned = 24 },
+            UnlockConditions = open ? [] : [.. level > 41 ? new[] { $"採礦等級達到 {level}" } : [], .. gear.Select(g => $"{SkillTools[g].Name}裝備在採礦工具帶上")],
+            Details = open ? new() { BreakChance = 0.25, Xp = 13, IntervalSeconds = 1.5, XpPerSecond = 2.2 } : null
+        };
+        if (!open) rock = LockedMask.Apply(rock, "鎖定", keepShape: true);
+        rock.RequiredGear = open ? null : PlanGear("mining", id)?.Dto;
+        return rock;
+    }
+
+    private SkillListEntryDto BuildMining()
     {
         static SkillRecipeDto Rock(string category, string id, string name, double chance, double xp, long price) => new()
         {
@@ -744,7 +845,7 @@ public sealed class MockGameBridge : IGameBridge
             Id = "mining", Name = "採礦", IconUrl = "/api/icon/ore_iron", Level = 41, LevelCap = 99, Progress = 0.62, ActiveCategoryId = "ore",
             Categories = new()
             {
-                Category("ore", "礦石", Rock("ore", "copper", "銅礦石", 0.3, 6, 4), Rock("ore", "iron", "鐵礦石", 0.24, 10, 8), Rock("ore", "coal", "煤", 0.33, 10, 9)),
+                Category("ore", "礦石", Rock("ore", "copper", "銅礦石", 0.3, 6, 4), Rock("ore", "iron", "鐵礦石", 0.24, 10, 8), Rock("ore", "coal", "煤", 0.33, 10, 9), BuildGearRock("fallen_star"), BuildGearRock("meteorite"), BuildGearRock("golden_star")),
                 Category("gem", "寶石", Rock("gem", "topaz", "黃玉", 0.08, 29, 225), Rock("gem", "sapphire", "藍寶石", 0.07, 46, 335))
             }
         };
@@ -1408,6 +1509,8 @@ public sealed class MockGameBridge : IGameBridge
                 case "select_food":
                     if (req.SkillId == "agility") _agilityFood = req.ItemId;
                     return CommandResult.Success("已選擇食物");
+                case "equip_required":
+                    return EquipRequired(req.SkillId ?? "", string.IsNullOrEmpty(req.RecipeId) ? req.CategoryId ?? "" : req.RecipeId, req.PlanId);
                 case "skill_equip":
                 {
                     var tool = Tools.FirstOrDefault(t => t.Id == req.ItemId && t.Slot == req.SlotId);
