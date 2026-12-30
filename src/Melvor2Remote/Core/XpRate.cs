@@ -110,17 +110,23 @@ public static class XpRate
         return survey + steps * trackMs + trapMs + retries * retry;
     }
 
-    /// <summary>Marks the unlocked entry with the most experience per second, and its category so it can be found.</summary>
+    /// <summary>
+    /// Marks the entry with the most experience per second that the player can start right now, and its category so it
+    /// can be found. Marks nothing when there is none.
+    /// </summary>
     public static void MarkBest(SkillListEntryDto skill)
     {
-        SkillRecipeDto? best = null;
-        SkillCategoryDto? bestCategory = null;
-        foreach (var category in skill.Categories)
-            foreach (var recipe in category.Subcategories.SelectMany(s => s.Recipes))
-                if (!recipe.IsLocked && recipe.Details?.XpPerSecond is > 0 and var rate && rate > (best?.Details?.XpPerSecond ?? 0))
-                    (best, bestCategory) = (recipe, category);
-        if (best == null) return;
-        best.IsBestXp = true;
-        bestCategory!.HasBestXp = true;
+        var candidates = skill.Categories
+            .SelectMany(c => c.Subcategories.SelectMany(s => s.Recipes), (Category, Recipe) => (Category, Recipe))
+            .Where(x => !x.Recipe.IsLocked && x.Recipe.CanStart && x.Recipe.Details?.XpPerSecond > 0)
+            .OrderByDescending(x => x.Recipe.Details!.XpPerSecond);
+        foreach (var (category, recipe) in candidates)
+        {
+            // The game's own check costs more, so it runs from the best one down and nearly always stops at the first.
+            if (recipe.GameCanStart?.Invoke() == false) continue;
+            recipe.IsBestXp = true;
+            category.HasBestXp = true;
+            return;
+        }
     }
 }

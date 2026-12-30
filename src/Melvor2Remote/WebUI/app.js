@@ -1653,7 +1653,7 @@
             const open = canOpen && state.openDetails.has(rec.id);
             const equip = locked ? renderEquipRequired(rec) : '';
             html += `<div class="card ${locked ? 'is-locked' : ''} ${equip ? 'can-equip' : ''} ${rec.isActive ? 'is-active-border' : ''} ${canOpen ? 'can-open' : ''} ${open ? 'is-open' : ''}" data-key="rec:${esc(rec.id)}">
-              ${rec.isBestXp && showsExtra(EXTRA_INFO) ? `<span class="best-xp" title="${T('已解鎖項目中，平均每秒經驗最多', 'Most XP per second of what is unlocked')}">${BEST_ICON}${T('經驗值', 'XP')}</span>` : ''}
+              ${rec.isBestXp && showsExtra(EXTRA_INFO) ? `<span class="best-xp" title="${T('目前能進行的項目中，平均每秒經驗最多', 'Most XP per second of what you can start now')}">${BEST_ICON}XP</span>` : ''}
               <div class="recipe-row">
                 <div class="row grow"><span class="icon-tile md">${renderEntryIcon(rec)}</span><div class="grow">
                   <div class="bold">${esc(rec.name)}</div>

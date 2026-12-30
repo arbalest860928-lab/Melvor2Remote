@@ -154,26 +154,45 @@ public class XpRateTests
         Assert.True(double.IsFinite(XpRate.AverageHuntMs(4000, 0.5, 3, 6, 0, 5000, 12000, 0, 0.02, 0, 3)));
     }
 
+    private static SkillRecipeDto Entry(string id, double? rate, bool locked = false, bool canStart = true, Func<bool>? game = null) =>
+        new() { Id = id, IsLocked = locked, CanStart = canStart, GameCanStart = game, Details = rate == null ? null : new() { XpPerSecond = rate } };
+
+    private static SkillListEntryDto Marked(params SkillRecipeDto[][] categories)
+    {
+        var skill = new SkillListEntryDto { Categories = categories.Select(c => new SkillCategoryDto { Subcategories = new() { new() { Recipes = c.ToList() } } }).ToList() };
+        XpRate.MarkBest(skill);
+        return skill;
+    }
+
+    private static IEnumerable<string> MarkedIds(SkillListEntryDto skill) =>
+        skill.Categories.SelectMany(c => c.Subcategories).SelectMany(s => s.Recipes).Where(r => r.IsBestXp).Select(r => r.Id);
+
     [Fact]
     public void OnlyTheBestUnlockedEntryIsMarked_AcrossCategories()
     {
-        static SkillRecipeDto Entry(string id, double? rate, bool locked = false) =>
-            new() { Id = id, IsLocked = locked, Details = rate == null ? null : new() { XpPerSecond = rate } };
-        static SkillCategoryDto Category(params SkillRecipeDto[] recipes) => new() { Subcategories = new() { new() { Recipes = recipes.ToList() } } };
-        var skill = new SkillListEntryDto { Categories = new() { Category(Entry("a", 1), Entry("no_numbers", null)), Category(Entry("b", 3), Entry("same", 3), Entry("locked", 9, locked: true)) } };
-
-        XpRate.MarkBest(skill);
-
-        var all = skill.Categories.SelectMany(c => c.Subcategories).SelectMany(s => s.Recipes);
-        Assert.Equal(["b"], all.Where(r => r.IsBestXp).Select(r => r.Id));
+        var skill = Marked([Entry("a", 1), Entry("no_numbers", null)], [Entry("b", 3), Entry("same", 3), Entry("locked", 9, locked: true)]);
+        Assert.Equal(["b"], MarkedIds(skill));
         Assert.Equal([false, true], skill.Categories.Select(c => c.HasBestXp));
     }
 
     [Fact]
-    public void NothingIsMarked_WithoutAverages()
+    public void EntriesThatCannotStartNow_AreSkipped()
     {
-        var skill = new SkillListEntryDto { Categories = new() { new() { Subcategories = new() { new() { Recipes = new() { new() { Id = "a", Details = new() { Xp = 5 } } } } } } } };
-        XpRate.MarkBest(skill);
+        int asked = 0;
+        var skill = Marked([
+            Entry("no_materials", 9, canStart: false, game: () => throw new InvalidOperationException("Known without asking the game.")),
+            Entry("bank_full", 8, game: () => { asked++; return false; }),
+            Entry("best", 7, game: () => { asked++; return true; }),
+            Entry("slower", 6, game: () => { asked++; return true; })]);
+        Assert.Equal(["best"], MarkedIds(skill));
+        Assert.Equal(2, asked);
+    }
+
+    [Fact]
+    public void NothingIsMarked_WhenNothingCanStart_OrWithoutAverages()
+    {
+        var skill = Marked([Entry("a", 5, canStart: false), Entry("b", null)]);
+        Assert.Empty(MarkedIds(skill));
         Assert.False(skill.Categories[0].HasBestXp);
     }
 
