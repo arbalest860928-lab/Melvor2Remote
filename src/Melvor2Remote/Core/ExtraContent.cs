@@ -1,0 +1,86 @@
+namespace Melvor2Remote.Core;
+
+/// <summary>
+/// How much of this mod's own content the player wants on top of what the game itself shows.
+/// 0: only the game's content. 1: also the mod's information. 2: also the mod's features, which can affect gameplay.
+/// </summary>
+public static class ExtraContent
+{
+    public const int GameOnly = 0;
+    public const int Information = 1;
+    public const int Features = 2;
+
+    /// <summary>Level of a new installation.</summary>
+    public const int DefaultLevel = GameOnly;
+
+    /// <summary>
+    /// Settings saved by a version without levels had everything switched on. Keep it that way, so an update
+    /// never takes away a feature in use, such as an eating strategy the character relies on.
+    /// </summary>
+    public const int LevelBeforeLevelsExisted = Features;
+
+    private static readonly HashSet<string> InformationAlerts = new(StringComparer.Ordinal) { "no_food", "low_food", "oneshot", "idle" };
+
+    public static bool IsValid(int level) => level is >= GameOnly and <= Features;
+
+    /// <summary>True for commands that do something the game itself does not offer.</summary>
+    public static bool IsFeatureCommand(CommandRequest req) => req.Action switch
+    {
+        "farm_harvest_all" or "ranch_repair_critical" => true,
+        "eat_mode" => !string.Equals(req.EatMode ?? "default", "default", StringComparison.OrdinalIgnoreCase),
+        _ => false
+    };
+
+    /// <summary>True when going to this level switches off an eating strategy that is in use.</summary>
+    public static bool StopsEatingStrategy(RemoteConfigData config, int level) =>
+        level < Features && config.AutoEatMode != "default";
+
+    /// <summary>
+    /// Changes the level. Below <see cref="Features"/> the config itself puts eating back to the game's rules, and
+    /// brings the strategy back on return. That changes how the character eats, so the message says so.
+    /// Refuses when that would switch off a strategy in use and the player has not confirmed it.
+    /// </summary>
+    public static CommandResult SetLevel(RemoteConfig config, int level, bool confirmed, bool zh)
+    {
+        if (!IsValid(level)) return CommandResult.Fail("Invalid level.");
+        if (!confirmed && StopsEatingStrategy(config.Snapshot(), level))
+            return CommandResult.Fail(zh ? "進食策略使用中，請確認後再切換" : "An eating strategy is in use. Please confirm first.");
+        string before = config.Snapshot().AutoEatMode;
+        config.Update(c => c.ExtraContentLevel = level);
+        var now = config.Snapshot();
+        string restored = level < Features || now.AutoEatMode == before ? "" : now.AutoEatMode == "custom"
+            ? (zh ? $"，已恢復進食策略：自訂百分比 {now.CustomAutoEatPercent}%" : $". Eating strategy restored: Custom {now.CustomAutoEatPercent}%")
+            : (zh ? "，已恢復進食策略：最佳化" : ". Eating strategy restored: Optimal");
+        return CommandResult.Success((zh ? $"模組額外內容：Lv.{level}" : $"Extra mod content: Lv.{level}") + restored);
+    }
+
+    /// <summary>Takes out what the level leaves out, so no page has to know which part is the mod's own.</summary>
+    public static void Apply(RemoteSnapshot snap, int level)
+    {
+        snap.ExtraContentLevel = level;
+        if (level < Features)
+        {
+            foreach (var alert in snap.Alerts.Where(a => a.ActionCommand == "farm_harvest_all"))
+            {
+                alert.ActionCommand = "";
+                alert.Detail = "";
+            }
+            snap.RanchingSummary.CriticalRepair = null;
+        }
+        if (level >= Information) return;
+
+        snap.Alerts.RemoveAll(a => InformationAlerts.Contains(a.Id));
+        snap.RanchingSummary.FeedSeconds = null;
+        snap.RanchingSummary.IsFeedShort = false;
+        snap.Gains = new GainsSnapshotDto { WindowMinutes = snap.Gains.WindowMinutes };
+        if (snap.Combat is { } combat)
+        {
+            // The game's own marker leaves critical hits out.
+            combat.EnemyMaxHitInclCrit = combat.EnemyMaxHit;
+            combat.IsAutoEatRisky = false;
+            combat.CanBeOneShot = false;
+        }
+        foreach (var activity in snap.ActiveActivities)
+            if (activity.ItemInfo != null) activity.ItemInfo.CraftableTimes = null;
+    }
+}
