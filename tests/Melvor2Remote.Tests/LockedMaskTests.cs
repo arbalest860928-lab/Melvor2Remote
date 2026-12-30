@@ -17,7 +17,8 @@ public class LockedMaskTests
         IntervalSeconds = 3,
         UnlockConditions = new() { "Woodcutting level 35" },
         ItemInfo = new RecipeCountInfoDto { Ingredients = new() { new IngredientCostDto { Name = "Maple seed" } } },
-        Fishing = new FishingSpotDto { Fish = new() { new ItemChanceDto { Name = "Maple fish" } } }
+        Fishing = new FishingSpotDto { Fish = new() { new ItemChanceDto { Name = "Maple fish" } } },
+        Trap = new HuntingTrapDto { OptionIds = new() { "Maple trap" } }
     };
 
     [Theory]

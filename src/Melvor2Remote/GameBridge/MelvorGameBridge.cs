@@ -1043,6 +1043,7 @@ public sealed class MelvorGameBridge : IGameBridge
                     "start_skill" => CmdStartSkill(req.SkillId, req.CategoryId, req.RecipeId),
                     "fishing_priority" => CmdFishingPriority(req.RecipeId, req.ItemId),
                     "fishing_bait" => CmdFishingBait(req.ItemId),
+                    "hunting_trap" => CmdHuntingTrap(req.RecipeId, req.ItemId),
                     "agility_path" => CmdAgilityPath(req.RecipeId, req.ItemId),
                     "astrology_activate" => CmdAstrologyActivate(req.ItemId),
                     "astrology_unlock" => CmdAstrologyUnlock(req.RecipeId, req.ItemId),
@@ -1224,6 +1225,45 @@ public sealed class MelvorGameBridge : IGameBridge
         return CommandResult.Success(bait == null ? "Bait cleared." : $"Bait: {SafePlural(bait.DisplayName, 1)}.");
     }
 
+    /// <summary>
+    /// Chooses the trap for one animal, or hunting without a trap when no item is given.
+    /// Choosing only points at an item in the bank: the game takes one trap each time it is set, not here.
+    /// </summary>
+    private CommandResult CmdHuntingTrap(string? animalId, string? itemId)
+    {
+        var entity = _skillEntities.OfType<HuntingEntity>().FirstOrDefault();
+        var hu = entity?.Components.Values.OfType<HuntingActionComponent>().FirstOrDefault();
+        var animal = hu?.Animals.Values.FirstOrDefault(a => a.Animal.Id == animalId);
+        if (entity == null || hu == null || animal == null) return CommandResult.Fail("Animal not found.");
+        if (!IsSkillUnlocked(entity) || !HuntingActionComponent.AreAnimalRequirementsMet(animal)) return CommandResult.Fail("Animal is locked.");
+
+        if (string.IsNullOrEmpty(itemId))
+        {
+            if (!animal.Animal.EnableTrapless) return CommandResult.Fail("This animal does not support Trapless Hunting.");
+            if (!AreConditionsMet(animal.Animal.TraplessRequirements)) return CommandResult.Fail("Trapless Hunting is locked.");
+            if (!animal.TraplessEnabled) animal.EnableTrapless();
+            return CommandResult.Success("Trapless Hunting enabled.");
+        }
+
+        var trap = animal.CompatibleTraps.FirstOrDefault(i => i.Id == itemId);
+        if (trap == null) return CommandResult.Fail("This trap does not work on this animal.");
+        if (GetItemQty(trap) < 1) return CommandResult.Fail("No trap of this type in the bank.");
+        // Choosing the same trap again would drop the bonus it built up from failed attempts.
+        if (!animal.TraplessEnabled && animal.SelectedTrap == trap) return CommandResult.Success("Trap already selected.");
+
+        bool hunting = hu.IsStarted && hu.CurrentAnimal == animal;
+        // The game ignores a new trap while trapless hunting is on.
+        if (animal.TraplessEnabled) animal.DisableTrapless();
+        animal.SelectTrap(trap);
+        // Between those two steps the old trap counts, and the game stops the hunt if none of it is left.
+        if (hunting && hu.CurrentAnimal != animal)
+        {
+            hu.SelectAnimal(animal);
+            hu.StartTracking();
+        }
+        return CommandResult.Success($"Trap: {SafePlural(trap.DisplayName, 1)}.");
+    }
+
     /// <summary>Only chooses, like the game. A running course stays on its path, because switching pays the entry cost again.</summary>
     private CommandResult CmdAgilityPath(string? courseId, string? pathId)
     {
@@ -1366,6 +1406,10 @@ public sealed class MelvorGameBridge : IGameBridge
                     var animal = hu.Animals.Values.FirstOrDefault(a => a.Animal.Id == recipeId);
                     if (animal == null) return CommandResult.Fail("Animal not found.");
                     if (!HuntingActionComponent.AreAnimalRequirementsMet(animal)) return CommandResult.Fail("Animal is locked.");
+                    // StartTracking stops the hunt when this animal is already being hunted.
+                    if (hu.IsStarted && hu.CurrentAnimal == animal) return CommandResult.Success($"Hunting {animal.Animal.DisplayName?.Text}.");
+                    // The game ignores a start without a trap, without a message.
+                    if (TrapProblem(hu, animal, IsChinese(GetLocale())) is { } problem) return CommandResult.Fail(problem);
                     var loc = hu.Locations.Values.FirstOrDefault(l => l.Location == animal.Animal.Location);
                     if (loc != null) hu.SelectLocation(loc);
                     hu.SelectAnimal(animal);
@@ -1928,7 +1972,7 @@ public sealed class MelvorGameBridge : IGameBridge
             FishingActionComponent fi when fi.CurrentRecipe != null =>
                 BuildFishingItemInfo(fi.Entity, fi.CurrentRecipe, zh),
             HuntingActionComponent hu when hu.CurrentAnimal != null =>
-                BuildHuntingItemInfo(hu, hu.CurrentAnimal, zh),
+                BuildHuntingItemInfo(hu.CurrentAnimal, zh),
             ArtisanActionComponent art when art.CreatingRecipe != null =>
                 BuildRecipeCountInfo(art.CreatingRecipe.Recipe.Products.FirstOrDefault()?.Item,
                     art.CreatingRecipe.Recipe.Products.FirstOrDefault()?.Quantity ?? 1,
@@ -2577,12 +2621,16 @@ public sealed class MelvorGameBridge : IGameBridge
 
                 case HuntingActionComponent hu:
                     entry.IsActive = hu.IsStarted;
+                    if (skillUnlocked)
+                        entry.Traps = hu.Animals.Values.Where(HuntingActionComponent.AreAnimalRequirementsMet)
+                            .SelectMany(a => a.CompatibleTraps).Distinct().Select(i => BuildTrapOption(i, zh)).ToList();
                     BuildSimpleSkillCategories(entry, hu.Animals.Values,
                         a => (a.Animal.Location, a.Animal.DisplayRequirements),
                         a => (a.Animal.Location?.Id ?? "hunting", a.Animal.Location?.DisplayName?.Text ?? "Hunting", a.Animal.Subcategory?.Id ?? "default", a.Animal.Subcategory?.DisplayName?.Text ?? ""),
                         a =>
                         {
                             bool ok = HuntingActionComponent.AreAnimalRequirementsMet(a);
+                            string? trapProblem = ok ? TrapProblem(hu, a, zh) : null;
                             return new SkillRecipeDto
                             {
                                 Id = a.Animal.Id,
@@ -2592,9 +2640,12 @@ public sealed class MelvorGameBridge : IGameBridge
                                 IsSilhouette = !IsAnimalDiscovered(a),
                                 IsActive = hu.IsStarted && hu.CurrentAnimal == a,
                                 IsLocked = !ok,
-                                CanStart = ok,
+                                CanStart = ok && trapProblem == null,
                                 UnlockConditions = ExtractConditions(a.Animal.Requirements),
-                                ItemInfo = BuildHuntingItemInfo(hu, a, zh)
+                                BlockedReason = trapProblem,
+                                // The card shows the trap in its own menu.
+                                ItemInfo = new RecipeCountInfoDto { Owned = GetItemQty(a.Animal.Products.FirstOrDefault()?.Item) },
+                                Trap = ok ? BuildHuntingTrap(a) : null
                             };
                         },
                         hu.CurrentAnimal?.Animal.Location?.Id);
@@ -3370,7 +3421,7 @@ public sealed class MelvorGameBridge : IGameBridge
     private FishingBaitDto BuildFishingBait(FishingBaitComponent bait) => new()
     {
         SelectedItemId = bait.SelectedBait?.Id,
-        Options = bait.BaitItems.Select(i => new FishingBaitOptionDto
+        Options = bait.BaitItems.Select(i => new SupplyOptionDto
         {
             Id = i.Id,
             Name = SafePlural(i.DisplayName, 1),
@@ -3547,31 +3598,54 @@ public sealed class MelvorGameBridge : IGameBridge
     private static bool IsAnimalDiscovered(ActiveHuntingAnimal animal) =>
         animal.JournalEntry.JournalComponent.AnimalTrapped?.GetValue(animal.Animal) > 0;
 
-    private RecipeCountInfoDto BuildHuntingItemInfo(HuntingActionComponent hu, ActiveHuntingAnimal animal, bool zh)
+    private RecipeCountInfoDto BuildHuntingItemInfo(ActiveHuntingAnimal animal, bool zh)
     {
-        var firstProd = animal.Animal.Products.FirstOrDefault()?.Item;
-        var info = new RecipeCountInfoDto { Owned = GetItemQty(firstProd) };
-
-        if (hu.CurrentTrap != null)
+        var info = new RecipeCountInfoDto { Owned = GetItemQty(animal.Animal.Products.FirstOrDefault()?.Item) };
+        if (!animal.TraplessEnabled && animal.SelectedTrap is { } trap && GetItemQty(trap) is > 0 and var qty)
         {
-            int trapQty = GetItemQty(hu.CurrentTrap);
-            if (trapQty > 0)
-            {
-                info.EquippedSupplyLabel = zh ? $"陷阱 ({SafePlural(hu.CurrentTrap.DisplayName, trapQty)})" : $"Trap ({SafePlural(hu.CurrentTrap.DisplayName, trapQty)})";
-                info.EquippedSupplyCount = trapQty;
-            }
-        }
-        else if (hu.Entity is HuntingEntity he)
-        {
-            var tbTrap = FindToolbeltSupply(he.Toolbelt, cap => cap != null && cap.FitsInSlot?.Id?.Contains("Trap", StringComparison.OrdinalIgnoreCase) == true);
-            if (tbTrap.HasValue && tbTrap.Value.Quantity > 0)
-            {
-                info.EquippedSupplyLabel = zh ? $"陷阱 ({tbTrap.Value.Name})" : $"Trap ({tbTrap.Value.Name})";
-                info.EquippedSupplyCount = tbTrap.Value.Quantity;
-            }
+            info.EquippedSupplyLabel = zh ? $"陷阱 ({SafePlural(trap.DisplayName, qty)})" : $"Trap ({SafePlural(trap.DisplayName, qty)})";
+            info.EquippedSupplyCount = qty;
         }
         return info;
     }
+
+    /// <summary>Why the game would refuse to hunt this animal now. Null when it can start.</summary>
+    private static string? TrapProblem(HuntingActionComponent hu, ActiveHuntingAnimal animal, bool zh)
+    {
+        if (hu.CanTrackAnimal(animal)) return null;
+        return animal.SelectedTrap == null ? (zh ? "未選擇陷阱" : "No Trap selected") : (zh ? "陷阱不足" : "Not enough Traps");
+    }
+
+    private SupplyOptionDto BuildTrapOption(Item trap, bool zh)
+    {
+        var option = new SupplyOptionDto
+        {
+            Id = trap.Id,
+            Name = SafePlural(trap.DisplayName, 1),
+            IconUrl = _icons.Register("item_" + trap.Id, trap.Icon),
+            Quantity = GetItemQty(trap)
+        };
+        if (trap.Capabilities.TryGet<HuntingTrapCapability>(out var cap) && cap != null)
+        {
+            option.Effects.AddRange(ExtractModifierValues(cap.TrapBonuses?.CreateModifiers(null)));
+            option.Effects.AddRange(ExtractModifierValues(cap.FailBonuses?.CreateModifiers(null))
+                .Select(e => (zh ? "每連續失敗一次誘捕：" : "For each consecutive Trapping fail: ") + e));
+        }
+        return option;
+    }
+
+    private HuntingTrapDto BuildHuntingTrap(ActiveHuntingAnimal animal) => new()
+    {
+        SelectedItemId = animal.SelectedTrap?.Id,
+        OptionIds = animal.CompatibleTraps.Select(i => i.Id).ToList(),
+        Trapless = !animal.Animal.EnableTrapless ? null : new TraplessHuntingDto
+        {
+            IsEnabled = animal.TraplessEnabled,
+            IsUnlocked = AreConditionsMet(animal.Animal.TraplessRequirements),
+            UnlockConditions = ExtractConditions(animal.Animal.TraplessRequirements),
+            Effects = ExtractModifierValues(animal.TraplessBonuses)
+        }
+    };
 
     private static (string Name, int Quantity)? FindToolbeltSupply(ToolbeltComponent? tb, Func<ToolbeltCapability?, bool> predicate)
     {

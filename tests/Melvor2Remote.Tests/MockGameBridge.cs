@@ -570,6 +570,7 @@ public sealed class MockGameBridge : IGameBridge
                     new SkillListEntryDto { Id = "mining", Name = "採礦", IconUrl = "/api/icon/ore_iron", Level = 41, LevelCap = 99, Progress = 0.62 },
                     BuildWoodcutting(),
                     BuildFishing(),
+                    BuildHunting(),
                     BuildAgility(),
                     BuildAstrology(),
                     new SkillListEntryDto { Id = "cooking", Name = "烹飪", Level = 31, LevelCap = 99, Progress = 0.74 },
@@ -706,6 +707,70 @@ public sealed class MockGameBridge : IGameBridge
                     }
                 }
             }
+        };
+    }
+
+    /// <summary>Animals, trap types and bonuses as in the game data. Null means trapless hunting.</summary>
+    private readonly Dictionary<string, string?> _trap = new() { ["rabbit"] = "basic_snare", ["wild_chicken"] = null, ["wild_boar"] = "reinforced_snare" };
+
+    private SkillListEntryDto BuildHunting()
+    {
+        string[] snares = ["basic_snare", "reinforced_snare", "fortified_snare"];
+        string[] nets = ["basic_bird_net", "reinforced_bird_net"];
+        static SupplyOptionDto Option(string id, string name, int quantity, int keep) => new()
+        {
+            Id = id, Name = name, IconUrl = "/api/icon/item_" + id, Quantity = quantity,
+            Effects = [.. keep > 0 ? new[] { $"在狩獵中的陷阱留存機率+{keep}%" } : [], "每連續失敗一次誘捕：在狩獵中的誘捕成功機率+2%"]
+        };
+        var traps = new List<SupplyOptionDto>
+        {
+            Option("basic_snare", "基礎圈套陷阱", 30, 0), Option("reinforced_snare", "加固圈套陷阱", 0, 20), Option("fortified_snare", "強化圈套陷阱", 1250, 40),
+            Option("basic_bird_net", "基礎大型捕鳥網", 8, 0), Option("reinforced_bird_net", "加固大型捕鳥網", 0, 20)
+        };
+        SkillRecipeDto Animal(string id, string name, int owned, string[] options, bool? trapless = null)
+        {
+            bool chosen = _trap.TryGetValue(id, out var trap);
+            bool enabled = chosen && trap == null;
+            string? problem = !chosen ? "未選擇陷阱" : !enabled && traps.First(t => t.Id == trap).Quantity < 1 ? "陷阱不足" : null;
+            return new()
+            {
+                Id = id, CategoryId = "woods", Name = name, IconUrl = "/api/icon/rec_" + id, CanStart = problem == null, BlockedReason = problem,
+                IsActive = _activeSkill == "hunting" && _activeRecipe == id,
+                ItemInfo = new RecipeCountInfoDto { Owned = owned },
+                Trap = new HuntingTrapDto
+                {
+                    SelectedItemId = trap, OptionIds = [.. options],
+                    Trapless = trapless is not bool unlocked ? null : new TraplessHuntingDto
+                    {
+                        IsEnabled = enabled, IsUnlocked = unlocked,
+                        Effects = ["在狩獵中的誘捕成功機率+15%"], UnlockConditions = unlocked ? [] : ["狩獵等級達到 68", "力量等級達到 63"]
+                    }
+                }
+            };
+        }
+        return new SkillListEntryDto
+        {
+            Id = "hunting", Name = "狩獵", Level = 46, LevelCap = 99, Progress = 0.61, IsActive = _activeSkill == "hunting", ActiveCategoryId = "woods", Traps = traps,
+            Categories =
+            [
+                new SkillCategoryDto
+                {
+                    Id = "woods", Name = "林地",
+                    Subcategories =
+                    [
+                        new SkillSubcategoryDto
+                        {
+                            Id = "default",
+                            Recipes =
+                            [
+                                Animal("rabbit", "兔子", 214, snares), Animal("wild_chicken", "野雞", 96, snares, true),
+                                Animal("wild_boar", "野豬", 12, snares, false), Animal("crow", "烏鴉", 0, nets),
+                                LockedMask.Apply(new SkillRecipeDto { Id = "wolf", CategoryId = "woods", Name = "野狼", UnlockConditions = ["狩獵等級達到 76"] }, "鎖定", keepShape: false)
+                            ]
+                        }
+                    ]
+                }
+            ]
         };
     }
 
@@ -1295,6 +1360,9 @@ public sealed class MockGameBridge : IGameBridge
                 case "fishing_bait":
                     _bait = string.IsNullOrEmpty(req.ItemId) ? null : req.ItemId;
                     return CommandResult.Success("已更新魚餌");
+                case "hunting_trap":
+                    _trap[req.RecipeId ?? ""] = string.IsNullOrEmpty(req.ItemId) ? null : req.ItemId;
+                    return CommandResult.Success("已選擇陷阱");
                 case "select_food":
                     if (req.SkillId == "agility") _agilityFood = req.ItemId;
                     return CommandResult.Success("已選擇食物");
