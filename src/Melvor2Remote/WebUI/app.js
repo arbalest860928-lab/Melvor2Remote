@@ -786,29 +786,29 @@
     } else {
       next = `<div class="knowledge">${T('目前知識', 'Current Knowledge')} <strong>${fmt(c.knowledge)}</strong></div>`;
     }
+    // A major node opens after a set number of minor ones. Nothing to wait for while one can be unlocked already.
+    const nextMajor = c.minorNodesUntilMajor && !(c.majorNodes.available > 0)
+      ? `<div class="row-between"><span>${T('下一個主要節點', 'Next major node')}</span><span>${T('次要節點', 'Minor nodes')} <strong>${c.minorNodes.unlocked}</strong> / ${c.minorNodes.unlocked + c.minorNodesUntilMajor}</span></div>` : '';
     return renderStatStrip([
       [T('每次', 'Per study'), fmtSec(rec.intervalSeconds)],
       [T('經驗', 'XP'), fmtXp(c.xp)],
       [T('知識', 'Knowledge'), `+${fmtXp(c.knowledgePerStudy)}`],
     ]) + `<div class="recipe-info">${next}
+      ${nextMajor}
       ${c.skills.length ? `<div class="ing-line"><span>${T('增益', 'Buffs')}</span>${c.skills.map((s) => `<span class="ing-chip">${imgTag(s.iconUrl, 'game-icon xs')}${esc(s.name)}</span>`).join('')}</div>` : ''}
     </div>${renderNodes(rec)}`;
   }
 
-  // The two buttons always show the progress, and open the bonuses. The bonuses are read when opened, and again
-  // when a node was unlocked.
+  // The two buttons show the progress and open their list: a tap opens it, another tap closes it. The bonuses are
+  // read when opened, and again when a node was unlocked.
   function renderNodes(rec) {
     const c = rec.constellation;
     const open = state.openNodes[rec.id];
     if (open) loadNodes(rec);
     const tab = (id, label, n) => `<button type="button" class="seg-btn ${open?.tab === id ? 'is-active' : ''}" data-node-tab="${id}" data-node-rec="${esc(rec.id)}" aria-expanded="${open?.tab === id}">
-        <span>${label} ${n.unlocked}/${n.total}</span>${n.available > 0 ? `<span class="node-available ${n.canUnlock ? 'green' : 'muted'}">${unlocksAvailable(n.available)}</span>` : ''}</button>`;
-    const waiting = !(c.majorNodes.available > 0) && c.majorNodes.unlocked < c.majorNodes.total && c.minorNodesUntilMajor
-      ? `<div class="node-waiting">${T(`解鎖以下數量的次要節點後，可再次解鎖：${c.minorNodesUntilMajor}`, `Next unlock after ${c.minorNodesUntilMajor} Minor Node Unlock${c.minorNodesUntilMajor === 1 ? '' : 's'}`)}</div>` : '';
+        ${label} ${n.unlocked}/${n.total}${CARET_ICON}${n.available > 0 ? `<span class="node-badge ${n.canUnlock ? '' : 'is-waiting'}" role="img" aria-label="${unlocksAvailable(n.available)}">${n.available}</span>` : ''}</button>`;
     const tabs = `<div class="seg-bar">${tab('major', T('主要節點', 'Major nodes'), c.majorNodes)}${tab('minor', T('次要節點', 'Minor nodes'), c.minorNodes)}</div>`;
-    const toggle = `<button type="button" class="node-toggle ${open ? 'is-open' : ''}" data-node-toggle="${esc(rec.id)}" aria-expanded="${!!open}">${open ? T('收合', 'Collapse') : T('查看增益', 'Show bonuses')}${CARET_ICON}</button>`;
-    // Only major nodes wait for minor ones, so the line belongs to that list once a list is open.
-    if (!open) return `<div class="node-panel">${tabs}${waiting}</div>${toggle}`;
+    if (!open) return `<div class="node-panel">${tabs}</div>`;
 
     const minor = open.tab === 'minor';
     const data = open.data;
@@ -816,7 +816,7 @@
       : (minor && data.perMinorNodeEffects.length
         ? `<div class="node-extra tiny"><span class="muted">${T('每解鎖一個次要節點獲得的額外加成：', 'Additional bonuses per Minor Node unlocked:')}</span> <span class="gold">${esc(data.perMinorNodeEffects.join(' · '))}</span></div>` : '')
         + groupNodes(minor ? data.minorNodes : data.majorNodes).map((g) => renderNodeGroup(rec, g)).join('');
-    return `<div class="node-panel">${tabs}${minor ? '' : waiting}${list}</div>${toggle}`;
+    return `<div class="node-panel is-open">${tabs}${list}</div>`;
   }
 
   // Minor nodes come in runs with the same bonus, so each bonus is written once.
@@ -830,26 +830,16 @@
     return [...groups.values()];
   }
 
+  // Every node has one line of the same height: its name, and what it is waiting for.
   function renderNodeGroup(rec, nodes) {
     const [first] = nodes;
-    const unlocked = nodes.filter((n) => n.isUnlocked).length;
-    const single = nodes.length === 1;
-    const unlockButton = (n) => `<button type="button" class="pill-btn sm primary" data-node-unlock="${esc(n.id)}" data-node-rec="${esc(rec.id)}" aria-label="${T('解鎖', 'Unlock')} ${esc(n.name)}">${T('解鎖', 'Unlock')}</button>`;
-    const status = !single ? `<span class="${unlocked === nodes.length ? 'green' : 'muted'}">${unlocked === nodes.length ? '✓ ' : ''}${T('已解鎖', 'Unlocked')} ${unlocked}/${nodes.length}</span>`
-      : unlocked ? `<span class="green">✓ ${T('已解鎖', 'Unlocked')}</span>`
-      : first.canUnlock ? unlockButton(first) : '';
-    // A node on its own is already named, and has its button, in the heading.
-    const notes = nodes.filter((n) => !n.isUnlocked).map((n) => {
-      if (n.canUnlock) return single ? '' : `<div class="node-unlock"><strong class="grow">${esc(n.name)}</strong>${unlockButton(n)}</div>`;
-      if (n.unlockConditions.length) return `<div class="tiny muted">${single ? '' : `<strong>${esc(n.name)}</strong> `}${T('其他要求：', 'Other Requirements:')} ${esc(n.unlockConditions.join(' · '))}</div>`;
-      return '';
-    }).join('');
-    return `<div class="node-item ${unlocked ? 'has-unlocked' : ''}">
-      <div class="node-head"><span class="tiny muted">${esc(single ? first.name : `${first.name}–${nodes[nodes.length - 1].name}`)}</span><span class="tiny node-status">${status}</span></div>
-      ${first.effects.map((e) => `<div class="node-effect">${esc(e)}${single ? '' : ` <span class="muted">×${nodes.length}</span>`}</div>`).join('')}
-      ${first.description ? `<div class="tiny node-desc">${esc(first.description)}</div>` : ''}
-      ${notes}
-    </div>`;
+    const rows = nodes.map((n) => `<div class="node-row ${n.isUnlocked ? 'is-unlocked' : ''}"><span class="node-name">${esc(n.name)}</span>${
+      n.isUnlocked ? `<span class="green">✓ ${T('已解鎖', 'Unlocked')}</span>`
+        : n.canUnlock ? `<button type="button" class="pill-btn sm primary" data-node-unlock="${esc(n.id)}" data-node-rec="${esc(rec.id)}" aria-label="${T('解鎖', 'Unlock')} ${esc(n.name)}">${T('解鎖', 'Unlock')}</button>`
+        : `<span class="node-needs">${n.unlockConditions.length ? `🔒 ${esc(n.unlockConditions.join(' · '))}` : T('未解鎖', 'Locked')}</span>`}</div>`).join('');
+    const bonus = first.effects.map((e) => `<div class="node-effect">${esc(e)}</div>`).join('')
+      + (first.description ? `<div class="tiny node-desc">${esc(first.description)}</div>` : '');
+    return `<div class="node-item ${nodes.some((n) => n.isUnlocked) ? 'has-unlocked' : ''}">${nodes.length === 1 ? rows + bonus : bonus + rows}</div>`;
   }
 
   async function loadNodes(rec) {
@@ -866,7 +856,7 @@
     }
   }
 
-  // The game unlocks at once, but a phone is easy to tap by mistake. 
+  // The game unlocks at once, but a phone is easy to tap by mistake.
   function openNodeUnlock(recId, nodeId) {
     const rec = findRecipe(recId);
     const data = state.openNodes[recId]?.data;
@@ -890,15 +880,10 @@
   }
 
   function toggleNodes(button) {
-    const id = button.dataset.nodeToggle;
-    const card = button.closest('.card');
-    if (state.openNodes[id]) delete state.openNodes[id];
-    else state.openNodes[id] = { tab: 'major', data: null, version: '' };
+    const { nodeRec: id, nodeTab: tab } = button.dataset;
+    if (state.openNodes[id]?.tab === tab) delete state.openNodes[id];
+    else state.openNodes[id] = { data: null, version: '', ...state.openNodes[id], tab };
     renderSkills(true);
-    // Closing from the end of a long list would leave the player far below the card.
-    if (!state.openNodes[id] && card.getBoundingClientRect().top < document.getElementById('top-header').getBoundingClientRect().bottom) {
-      card.scrollIntoView({ block: 'center' });
-    }
   }
 
   function renderAstrologyBonus(bonus) {
@@ -1606,12 +1591,7 @@
     el.querySelectorAll('[data-skill-gear]').forEach((b) => on(b, 'click', () => openSkillGear(b.dataset.skillGear)));
     el.querySelectorAll('[data-fish-bait]').forEach((b) => on(b, 'click', () => openBaitMenu(b)));
     el.querySelectorAll('[data-agility-path]').forEach((b) => on(b, 'click', () => openPathMenu(b)));
-    el.querySelectorAll('[data-node-toggle]').forEach((b) => on(b, 'click', () => toggleNodes(b)));
-    el.querySelectorAll('[data-node-tab]').forEach((b) => on(b, 'click', () => {
-      const id = b.dataset.nodeRec;
-      state.openNodes[id] = { data: null, version: '', ...state.openNodes[id], tab: b.dataset.nodeTab };
-      renderSkills(true);
-    }));
+    el.querySelectorAll('[data-node-tab]').forEach((b) => on(b, 'click', () => toggleNodes(b)));
     el.querySelectorAll('[data-node-unlock]').forEach((b) => on(b, 'click', () => openNodeUnlock(b.dataset.nodeRec, b.dataset.nodeUnlock)));
     el.querySelectorAll('[data-astro-activate]').forEach((b) => {
       on(b, 'click', () => { b.disabled = true; sendCommand({ action: 'astrology_activate', itemId: b.dataset.astroActivate }).finally(() => { b.disabled = false; }); });
