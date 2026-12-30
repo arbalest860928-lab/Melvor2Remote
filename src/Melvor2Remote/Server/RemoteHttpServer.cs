@@ -335,6 +335,13 @@ public sealed class RemoteHttpServer : IDisposable
             return;
         }
 
+        if (req.Method == "GET" && path == "/api/gear/skill")
+        {
+            string skillId = req.Query.TryGetValue("id", out var kid) ? kid : "";
+            await WriteJsonAsync(stream, 200, _bridge.GetSkillGear(skillId), ct).ConfigureAwait(false);
+            return;
+        }
+
         if (req.Method == "GET" && path == "/api/gear/slot")
         {
             string slotId = req.Query.TryGetValue("id", out var sid) ? sid : "";

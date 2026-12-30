@@ -279,6 +279,8 @@ public sealed class GearSlotDetailDto
 {
     public string SlotId { get; set; } = "";
     public string SlotName { get; set; } = "";
+    public bool IsLocked { get; set; }
+    public List<string> UnlockConditions { get; set; } = new();
     public GearCandidateDto? Equipped { get; set; }
     public List<GearCandidateDto> Candidates { get; set; } = new();
 }
@@ -289,6 +291,8 @@ public sealed class GearCandidateDto
     public string Name { get; set; } = "";
     public string? IconUrl { get; set; }
     public int Quantity { get; set; }
+    /// <summary>Used up over time, so the whole stack is equipped.</summary>
+    public bool IsStack { get; set; }
     public bool IsEquipped { get; set; }
     public bool RequirementsMet { get; set; } = true;
     public List<RequirementLineDto> Requirements { get; set; } = new();
@@ -413,6 +417,32 @@ public sealed class SkillListEntryDto
     public FishingBaitDto? Bait { get; set; }
     /// <summary>Astrology only: the bonus found while studying. Null while there is none.</summary>
     public AstrologyBonusDto? AstrologyBonus { get; set; }
+    /// <summary>Skills that can hurt the player. Health is shared with combat, the chosen food is not. Null for the others.</summary>
+    public SkillFoodDto? Food { get; set; }
+    /// <summary>This skill's own equipment. What fits each slot is only read when the player opens it.</summary>
+    public List<SkillGearSlotDto> Gear { get; set; } = new();
+}
+
+public sealed class SkillFoodDto
+{
+    public FoodSlotDto? Selected { get; set; }
+    public List<FoodSlotDto> Options { get; set; } = new();
+    /// <summary>The game eats by itself at or below this health. 0 while no food is chosen.</summary>
+    public int AutoEatHp { get; set; }
+}
+
+public sealed class SkillGearSlotDto
+{
+    /// <summary>The equipped item, or the kind of item the slot takes while it is empty.</summary>
+    public string Name { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public bool IsEquipped { get; set; }
+    public bool IsLocked { get; set; }
+}
+
+public sealed class SkillGearDetailDto
+{
+    public List<GearSlotDetailDto> Slots { get; set; } = new();
 }
 
 /// <summary>A found bonus does nothing until it is activated, and no other bonus can be found while it waits.</summary>

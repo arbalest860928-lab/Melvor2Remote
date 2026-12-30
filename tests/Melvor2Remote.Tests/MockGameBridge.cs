@@ -566,7 +566,8 @@ public sealed class MockGameBridge : IGameBridge
                         Level = 22,
                         LevelCap = 99,
                         Progress = 0.3,
-                        IsFarming = true
+                        IsFarming = true,
+                        Gear = BuildGear()
                     },
                     new SkillListEntryDto
                     {
@@ -726,6 +727,21 @@ public sealed class MockGameBridge : IGameBridge
         };
     }
 
+    private SkillFoodDto AgilityFood()
+    {
+        FoodSlotDto Food(string id, string name, int heal) => new()
+        {
+            ItemId = id, Name = name, IconUrl = "/api/icon/" + id, Quantity = _bank["shrimp_cooked"].Qty, HealAmount = heal, AutoEatHealAmount = heal
+        };
+        var options = new List<FoodSlotDto> { Food("shrimp_cooked", "烤蝦", 60) };
+        return new SkillFoodDto
+        {
+            Options = options,
+            Selected = options.FirstOrDefault(f => f.ItemId == _agilityFood),
+            AutoEatHp = _agilityFood == null ? 0 : PlayerMaxHp / 4
+        };
+    }
+
     private SkillListEntryDto BuildAgility()
     {
         static ItemAmountDto Item(string id, string name, long qty, double chance = 1) =>
@@ -777,6 +793,8 @@ public sealed class MockGameBridge : IGameBridge
             Progress = 0.4,
             IsActive = _activeSkill == "agility",
             ActiveCategoryId = "town",
+            Food = AgilityFood(),
+            Gear = BuildGear(),
             Categories = new()
             {
                 new SkillCategoryDto
@@ -1043,6 +1061,55 @@ public sealed class MockGameBridge : IGameBridge
         };
     }
 
+    private string? _agilityFood;
+    private readonly Dictionary<string, string> _worn = new() { ["boots"] = "boots_iron" };
+    private static readonly (string Id, string Slot, string Name, string Effect, int Stack, bool Usable)[] Tools =
+    [
+        ("boots_iron", "boots", "鐵釘跑鞋", "Agility 速度 +5%", 0, true),
+        ("boots_steel", "boots", "鋼釘跑鞋", "Agility 速度 +8%", 0, true),
+        ("boots_rune", "boots", "符文跑鞋", "Agility 速度 +15%", 0, false),
+        ("chalk", "supply", "防滑粉", "成功率 +3%", 240, true)
+    ];
+    private static readonly (string Id, string Name)[] ToolSlots = [("boots", "跑鞋"), ("supply", "耗材"), ("charm", "護符")];
+
+    private List<SkillGearSlotDto> BuildGear()
+    {
+        var list = ToolSlots.Select(s =>
+        {
+            var worn = Tools.FirstOrDefault(t => t.Id == _worn.GetValueOrDefault(s.Id));
+            return new SkillGearSlotDto { Name = worn.Name ?? s.Name, IconUrl = "/api/icon/" + (worn.Id ?? "toolslot_" + s.Id), IsEquipped = worn.Id != null };
+        }).ToList();
+        list.Add(new SkillGearSlotDto { Name = "鎖定", IsLocked = true });
+        return list;
+    }
+
+    public SkillGearDetailDto GetSkillGear(string skillId)
+    {
+        static GearCandidateDto Candidate((string Id, string Slot, string Name, string Effect, int Stack, bool Usable) t, bool worn) => new()
+        {
+            ItemId = t.Id, Name = t.Name, IconUrl = "/api/icon/" + t.Id, Quantity = Math.Max(1, t.Stack), IsStack = t.Stack > 0,
+            IsEquipped = worn, RequirementsMet = t.Usable, Effects = new() { t.Effect },
+            Requirements = t.Usable ? new() : new() { new RequirementLineDto { Text = "Agility 等級達到 80" } }
+        };
+        lock (_lock)
+        {
+            var dto = new SkillGearDetailDto();
+            foreach (var (id, name) in ToolSlots)
+            {
+                var wornId = _worn.GetValueOrDefault(id);
+                dto.Slots.Add(new GearSlotDetailDto
+                {
+                    SlotId = id,
+                    SlotName = name,
+                    Equipped = wornId == null ? null : Candidate(Tools.First(t => t.Id == wornId), true),
+                    Candidates = Tools.Where(t => t.Slot == id && t.Id != wornId).Select(t => Candidate(t, false)).ToList()
+                });
+            }
+            dto.Slots.Add(new GearSlotDetailDto { SlotId = "extra", SlotName = "鎖定", IsLocked = true, UnlockConditions = new() { "Agility 等級達到 60" } });
+            return dto;
+        }
+    }
+
     public GearSlotDetailDto GetGearSlotDetail(string slotId)
     {
         return new GearSlotDetailDto
@@ -1117,6 +1184,7 @@ public sealed class MockGameBridge : IGameBridge
                     _customEatPct = Math.Clamp(req.CustomPercent, 5, 95);
                     return CommandResult.Success($"自動進食已切換為 {_eatMode}");
                 case "eat_once":
+                    if (req.SkillId == "agility" && _agilityFood == null) return CommandResult.Fail("還沒選擇食物。");
                     _playerHp = Math.Min(PlayerMaxHp, _playerHp + 60);
                     return CommandResult.Success("已進食烤蝦 +60 HP");
                 case "stop":
@@ -1158,6 +1226,20 @@ public sealed class MockGameBridge : IGameBridge
                 case "fishing_bait":
                     _bait = string.IsNullOrEmpty(req.ItemId) ? null : req.ItemId;
                     return CommandResult.Success("已更新魚餌");
+                case "select_food":
+                    if (req.SkillId == "agility") _agilityFood = req.ItemId;
+                    return CommandResult.Success("已選擇食物");
+                case "skill_equip":
+                {
+                    var tool = Tools.FirstOrDefault(t => t.Id == req.ItemId && t.Slot == req.SlotId);
+                    if (tool.Id == null || !tool.Usable) return CommandResult.Fail("無法穿上");
+                    _worn[req.SlotId!] = tool.Id;
+                    return CommandResult.Success($"已穿上{tool.Name}");
+                }
+                case "skill_unequip":
+                    if (_worn.GetValueOrDefault(req.SlotId ?? "") != req.ItemId) return CommandResult.Fail("已經不在裝備欄了");
+                    _worn.Remove(req.SlotId!);
+                    return CommandResult.Success("已卸下");
                 case "agility_path":
                     _agilityPath[req.RecipeId ?? ""] = req.ItemId;
                     return CommandResult.Success("已選擇路線");

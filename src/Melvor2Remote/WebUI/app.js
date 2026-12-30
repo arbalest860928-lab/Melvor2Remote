@@ -856,10 +856,8 @@
 
   function renderHpBarsInner(c) {
     const ePct = c.isSpawning ? 0 : Math.max(0, Math.min(100, (c.enemyHp / Math.max(1, c.enemyMaxHp)) * 100));
-    const pPct = Math.max(0, Math.min(100, (c.playerHp / Math.max(1, c.playerMaxHp)) * 100));
     const enemyText = c.isSpawning ? T('等待下一隻...', 'Waiting for next...') : `${fmt(c.enemyHp)} / ${fmt(c.enemyMaxHp)}`;
     const enemyName = c.isSpawning ? T('敵人', 'Enemy') : (c.enemyName || T('敵人', 'Enemy'));
-    const marks = renderHpMarkers(c);
     return `
       <div class="hp-block">
         <div class="hp-head">
@@ -868,14 +866,77 @@
         </div>
         <div class="hp-bar"><div class="hp-track"><div class="hp-fill enemy" style="width:${ePct}%"></div></div></div>
       </div>
+      ${renderPlayerHp(c, T('我方', 'You'))}`;
+  }
+
+  function renderPlayerHp(c, name) {
+    const pct = Math.max(0, Math.min(100, (c.playerHp / Math.max(1, c.playerMaxHp)) * 100));
+    const marks = renderHpMarkers(c);
+    return `
       <div class="hp-block">
         <div class="hp-head">
-          <span class="muted hp-name">${T('我方', 'You')}</span>
+          <span class="muted hp-name">${name}</span>
           <span class="hp-value">${fmt(c.playerHp)} / ${fmt(c.playerMaxHp)}</span>
         </div>
         ${marks.labels ? `<div class="hp-mark-row">${marks.labels}</div>` : ''}
-        <div class="hp-bar"><div class="hp-track"><div class="hp-fill player" style="width:${pPct}%"></div></div>${marks.lines}</div>
+        <div class="hp-bar"><div class="hp-track"><div class="hp-fill player" style="width:${pct}%"></div></div>${marks.lines}</div>
       </div>`;
+  }
+
+  // ---- Shared cards above a skill's list: health with food, and the skill's own equipment ----
+  // Health is the same as in combat and comes from the snapshot, so it moves every second.
+  function renderSkillHp(food) {
+    const c = state.snapshot?.combat;
+    return c ? renderPlayerHp({ playerHp: c.playerHp, playerMaxHp: c.playerMaxHp, autoEatThresholdHp: food.autoEatHp }, T('生命值', 'Health')) : '';
+  }
+
+  function renderSkillFood(skill) {
+    const food = skill.food;
+    return `<div class="card skill-food">
+      <div data-live-skill-hp="${esc(skill.id)}">${renderSkillHp(food)}</div>
+      ${renderEatGroup(food.selected, skill.id)}
+      ${food.selected?.quantity > 0 ? '' : `<div class="tiny gold course-note">${T('沒有食物時不會自動進食', 'Nothing is eaten automatically without food')}</div>`}
+    </div>`;
+  }
+
+  function renderSkillGear(skill) {
+    const slots = skill.gear;
+    const usable = slots.filter((g) => !g.isLocked);
+    return `<button type="button" class="picker skill-gear" data-skill-gear="${esc(skill.id)}" aria-haspopup="true">
+      <span class="picker-label">${T('裝備', 'Gear')}</span>
+      <span class="gear-icons">${slots.map((g) => `<span class="gear-icon ${g.isEquipped ? '' : 'is-empty'}" role="img" aria-label="${esc(g.name)}">${g.isLocked ? '🔒' : imgTag(g.iconUrl, 'game-icon sm')}</span>`).join('')}</span>
+      <span class="picker-qty">${usable.filter((g) => g.isEquipped).length}/${usable.length}</span>
+      ${CARET_ICON}
+    </button>`;
+  }
+
+  // Stays open after a change, so several slots can be filled in one go.
+  async function openSkillGear(skillId) {
+    const skill = state.skills?.skills.find((x) => x.id === skillId);
+    const title = `${skill?.name || ''} · ${T('裝備', 'Gear')}`;
+    openModal(title, `<div class="muted">${T('讀取中...', 'Loading...')}</div>`);
+    const body = document.getElementById('modal-body');
+    const load = async () => {
+      const detail = await apiFetch(`/api/gear/skill?id=${encodeURIComponent(skillId)}`);
+      // The player may have closed this or opened something else meanwhile.
+      if (document.getElementById('modal-title').textContent !== title) return;
+      body.innerHTML = (detail.slots || []).map((slot) => {
+        if (slot.isLocked) return `<div class="section-label">🔒 ${esc(slot.slotName)}</div>${renderUnlockConditions(slot.unlockConditions)}`;
+        const items = (slot.equipped ? renderGearCandidate(slot.equipped, slot.slotId) : '')
+          + slot.candidates.map((x) => renderGearCandidate(x, slot.slotId, x.itemId === slot.equipped?.itemId)).join('');
+        return `<div class="section-label">${esc(slot.slotName)}</div>${items || `<div class="tiny muted gear-none">${T('倉庫沒有適合的裝備', 'Nothing in the bank fits.')}</div>`}`;
+      }).join('') || `<div class="muted">${T('沒有裝備欄位', 'No gear slots.')}</div>`;
+      const act = (b, action, itemId) => {
+        b.onclick = async () => {
+          body.querySelectorAll('button').forEach((x) => { x.disabled = true; });
+          await sendCommand({ action, skillId, slotId: b.dataset.gearSlotId, itemId });
+          await load().catch(closeModal);
+        };
+      };
+      body.querySelectorAll('[data-equip]').forEach((b) => act(b, 'skill_equip', b.dataset.equip));
+      body.querySelectorAll('[data-unequip]').forEach((b) => act(b, 'skill_unequip', b.dataset.unequip));
+    };
+    try { await load(); } catch { closeModal(); }
   }
 
   const CARET_ICON = '<svg class="caret" viewBox="0 0 8 8" aria-hidden="true"><path d="M1 2.5h6L4 6Z" fill="currentColor"/></svg>';
@@ -891,23 +952,28 @@
   }
 
   // One button that eats the shown food, with two attached menus. Without food it opens the food menu instead.
-  function renderEatControls(c) {
-    const food = c.selectedFood;
+  // Combat's food has no skill id. A skill has its own food, and only the game's own automatic eating.
+  function renderEatGroup(food, skillId = '', extra = '') {
     const canEat = !!food && food.quantity > 0;
-    const modMode = modEatModeName(c);
-    const strategyLabel = T('進食策略', 'Eating strategy') + (modMode ? T(`：${modMode}（非遊戲原有功能）`, `: ${modMode} (not a game feature)`) : '');
     const stats = food ? `+${fmt(food.healAmount)} HP · ${fmt(food.quantity)}${T('個', '')}` : '';
     const main = food
       ? `<span class="eat-name">${esc(food.name)}</span><span class="eat-stats">${stats}</span>`
       : `<span class="eat-name">${T('選擇食物', 'Select Food')}</span>`;
+    const owner = `data-food-skill="${esc(skillId)}"`;
+    return `<div class="eat-group">
+          <button type="button" class="eat-main" ${owner} data-action="${canEat ? 'eat-once' : 'open-food-menu'}"
+            aria-label="${canEat ? `${T('吃一個', 'Eat one')} ${esc(food.name)} ${stats}` : T('選擇食物', 'Select Food')}">${skillId && food?.iconUrl ? imgTag(food.iconUrl, 'game-icon sm') : ''}${main}</button>
+          <button type="button" class="eat-side" ${owner} data-action="open-food-menu" aria-haspopup="true" aria-label="${T('選擇食物', 'Select Food')}">${SWAP_ICON}${CARET_ICON}</button>
+          ${extra}
+        </div>`;
+  }
+
+  function renderEatControls(c) {
+    const modMode = modEatModeName(c);
+    const strategyLabel = T('進食策略', 'Eating strategy') + (modMode ? T(`：${modMode}（非遊戲原有功能）`, `: ${modMode} (not a game feature)`) : '');
     return `
       <div class="combat-actions">
-        <div class="eat-group">
-          <button type="button" class="eat-main" data-action="${canEat ? 'eat-once' : 'open-food-menu'}"
-            aria-label="${canEat ? `${T('吃一個', 'Eat one')} ${esc(food.name)} ${stats}` : T('選擇食物', 'Select Food')}">${main}</button>
-          <button type="button" class="eat-side" data-action="open-food-menu" aria-haspopup="true" aria-label="${T('選擇食物', 'Select Food')}">${SWAP_ICON}${CARET_ICON}</button>
-          <button type="button" class="eat-side ${modMode ? 'is-modded' : ''}" data-action="open-eat-menu" aria-haspopup="true" aria-label="${strategyLabel}">${SLIDERS_ICON}${CARET_ICON}</button>
-        </div>
+        ${renderEatGroup(c.selectedFood, '', `<button type="button" class="eat-side ${modMode ? 'is-modded' : ''}" data-action="open-eat-menu" aria-haspopup="true" aria-label="${strategyLabel}">${SLIDERS_ICON}${CARET_ICON}</button>`)}
         <button type="button" class="pill-btn sm danger" data-action="stop">${T('停止戰鬥', 'Stop Fight')}</button>
       </div>`;
   }
@@ -926,6 +992,10 @@
     const c = state.snapshot?.combat;
     if (!c) return;
     document.querySelectorAll('[data-live-hp]').forEach((el) => patchHtml(el, renderHpBarsInner(c)));
+    document.querySelectorAll('[data-live-skill-hp]').forEach((el) => {
+      const food = state.skills?.skills.find((s) => s.id === el.dataset.liveSkillHp)?.food;
+      if (food) patchHtml(el, renderSkillHp(food));
+    });
   }
 
   function renderCurrentTab(force) {
@@ -1231,6 +1301,11 @@
     for (const skill of state.skills.skills) {
       const act = running.get(skill.id);
       skill.isActive = !!act;
+      if (skill.food && state.snapshot.combat) {
+        // The skill list is up to 6 seconds old, and food may be eaten in between.
+        const left = new Map(state.snapshot.combat.availableFoods.map((f) => [f.itemId, f.quantity]));
+        for (const f of [skill.food.selected, ...skill.food.options]) if (f) f.quantity = left.get(f.itemId) || 0;
+      }
       if (act) {
         skill.level = act.level;
         skill.progress = act.levelProgress;
@@ -1319,6 +1394,7 @@
         <div class="lock-conditions">${esc(skill.unlockConditions.join(' · '))}</div>
       </div>`;
     } else if (skill.isFarming) {
+      if (skill.gear?.length) html += renderSkillGear(skill);
       html += renderFarmingContent(data.farming);
     } else {
       const cats = skill.categories || [];
@@ -1326,6 +1402,8 @@
         state.selectedSkillCatId = skill.activeCategoryId || cats[0]?.id || '';
       }
       const cat = cats.find((c) => c.id === state.selectedSkillCatId) || cats[0];
+      if (skill.food) html += renderSkillFood(skill);
+      if (skill.gear?.length) html += renderSkillGear(skill);
       if (skill.bait) html += renderBaitPicker(skill.bait);
       if (skill.astrologyBonus) html += renderAstrologyBonus(skill.astrologyBonus);
       if (cats.length > 1) {
@@ -1393,6 +1471,7 @@
       on(b, 'click', () => sendSkillCommand(b.dataset.stopRec, { action: 'stop' }));
     });
     el.querySelectorAll('[data-fish-priority]').forEach((b) => on(b, 'click', () => openPriorityMenu(b)));
+    el.querySelectorAll('[data-skill-gear]').forEach((b) => on(b, 'click', () => openSkillGear(b.dataset.skillGear)));
     el.querySelectorAll('[data-fish-bait]').forEach((b) => on(b, 'click', () => openBaitMenu(b)));
     el.querySelectorAll('[data-agility-path]').forEach((b) => on(b, 'click', () => openPathMenu(b)));
     el.querySelectorAll('[data-astro-activate]').forEach((b) => {
@@ -1633,27 +1712,31 @@
     wireCommonButtons(el);
   }
 
+  function renderGearCandidate(cand, slotId, isTopUp = false) {
+    return `
+    <div class="card ${cand.isEquipped ? 'is-active-border' : ''}">
+      <div class="row-between">
+        <div class="row grow">${imgTag(cand.iconUrl)}<div class="grow">
+          <div class="bold">${esc(cand.name)}${cand.isStack ? ` <span class="tiny muted">×${fmt(cand.quantity)}</span>` : ''} ${cand.isEquipped ? `<span class="tiny gold">(${T('裝備中', 'Equipped')})</span>` : ''}</div>
+          ${cand.requirements?.map((r) => `<div class="tiny ${r.isMet ? 'green' : 'red'}">${r.isMet ? '✓' : '✗'} ${esc(r.text)}</div>`).join('') || ''}
+        </div></div>
+        ${cand.isEquipped ? `<button type="button" class="pill-btn sm danger" data-unequip="${esc(cand.itemId)}" data-gear-slot-id="${esc(slotId)}">${T('卸下', 'Remove')}</button>`
+          : `<button type="button" class="pill-btn sm primary" data-equip="${esc(cand.itemId)}" data-gear-slot-id="${esc(slotId)}" ${cand.requirementsMet ? '' : 'disabled'}>${isTopUp ? T('補充', 'Add') : T('穿上', 'Equip')}</button>`}
+      </div>
+      ${cand.stats?.length ? `<div class="ing-line" style="margin-top:6px">${cand.stats.map((s) =>
+        `<span>${esc(s.label)} ${esc(s.value)}${s.deltaText ? ` <span class="${s.delta > 0 ? 'green' : 'red'}">(${esc(s.deltaText)})</span>` : ''}</span>`
+      ).join('')}</div>` : ''}
+      ${cand.effects?.length ? `<div class="tiny muted" style="margin-top:4px">${esc(cand.effects.join(' · '))}</div>` : ''}
+      ${cand.specialAttacks?.length ? `<div class="tiny gold" style="margin-top:4px">${esc(cand.specialAttacks.join(' · '))}</div>` : ''}
+      ${cand.setBonuses?.length ? `<div class="tiny green" style="margin-top:4px">${T('套裝', 'Set')}: ${esc(cand.setBonuses.join(' · '))}</div>` : ''}
+    </div>`;
+  }
+
   async function openGearSlotModal(slotId) {
     openModal(T('載入裝備詳情...', 'Loading gear...'), `<div class="muted">${T('讀取中...', 'Loading...')}</div>`);
     try {
       const detail = await apiFetch(`/api/gear/slot?id=${encodeURIComponent(slotId)}`);
-      const renderCand = (cand) => `
-        <div class="card ${cand.isEquipped ? 'is-active-border' : ''}">
-          <div class="row-between">
-            <div class="row grow">${imgTag(cand.iconUrl)}<div class="grow">
-              <div class="bold">${esc(cand.name)} ${cand.isEquipped ? `<span class="tiny gold">(${T('裝備中', 'Equipped')})</span>` : ''}</div>
-              ${cand.requirements?.map((r) => `<div class="tiny ${r.isMet ? 'green' : 'red'}">${r.isMet ? '✓' : '✗'} ${esc(r.text)}</div>`).join('') || ''}
-            </div></div>
-            ${cand.isEquipped ? `<button type="button" class="pill-btn sm danger" data-unequip="${esc(cand.itemId)}">${T('卸下', 'Remove')}</button>`
-              : `<button type="button" class="pill-btn sm primary" data-equip="${esc(cand.itemId)}" ${cand.requirementsMet ? '' : 'disabled'}>${T('穿上', 'Equip')}</button>`}
-          </div>
-          ${cand.stats?.length ? `<div class="ing-line" style="margin-top:6px">${cand.stats.map((s) =>
-            `<span>${esc(s.label)} ${esc(s.value)}${s.deltaText ? ` <span class="${s.delta > 0 ? 'green' : 'red'}">(${esc(s.deltaText)})</span>` : ''}</span>`
-          ).join('')}</div>` : ''}
-          ${cand.effects?.length ? `<div class="tiny muted" style="margin-top:4px">${esc(cand.effects.join(' · '))}</div>` : ''}
-          ${cand.specialAttacks?.length ? `<div class="tiny gold" style="margin-top:4px">${esc(cand.specialAttacks.join(' · '))}</div>` : ''}
-          ${cand.setBonuses?.length ? `<div class="tiny green" style="margin-top:4px">${T('套裝', 'Set')}: ${esc(cand.setBonuses.join(' · '))}</div>` : ''}
-        </div>`;
+      const renderCand = (cand) => renderGearCandidate(cand, slotId);
 
       let html = '';
       if (detail.equipped) html += renderCand(detail.equipped);
@@ -1667,10 +1750,13 @@
 
   function openFoodMenu(anchor) {
     const c = state.snapshot?.combat;
-    const foods = c?.availableFoods || [];
+    const skillId = anchor.dataset.foodSkill || null;
+    const own = skillId && state.skills?.skills.find((s) => s.id === skillId)?.food;
+    const foods = (own ? own.options.filter((f) => f.quantity > 0) : c?.availableFoods) || [];
+    const chosen = own ? own.selected : c?.selectedFood;
     const html = foods.length === 0 ? `<div class="muted dropdown-empty">${T('倉庫沒有食物', 'No food in bank.')}</div>`
       : foods.map((f) => {
-        const selected = f.itemId === c.selectedFood?.itemId;
+        const selected = f.itemId === chosen?.itemId;
         const auto = f.autoEatHealAmount !== f.healAmount ? `${T('自動', 'Auto')} +${fmt(f.autoEatHealAmount)} HP` : '';
         const notes = [auto, ...(f.effects || [])].filter(Boolean).join(' · ');
         return `<button type="button" class="dropdown-item ${selected ? 'is-selected' : ''}" data-pick-food="${esc(f.itemId)}">
@@ -1681,7 +1767,7 @@
       }).join('');
     openDropdown(anchor, T('選擇食物', 'Select Food'), html);
     document.querySelectorAll('[data-pick-food]').forEach((b) => {
-      b.addEventListener('click', async () => { closeDropdown(); await sendCommand({ action: 'select_food', itemId: b.dataset.pickFood }); });
+      b.addEventListener('click', async () => { closeDropdown(); await sendCommand({ action: 'select_food', skillId, itemId: b.dataset.pickFood }); });
     });
   }
 
@@ -2207,7 +2293,7 @@
 
   function wireCommonButtons(container) {
     container.querySelectorAll('[data-action="stop"]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'stop' })));
-    container.querySelectorAll('[data-action="eat-once"]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'eat_once' })));
+    container.querySelectorAll('[data-action="eat-once"]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'eat_once', skillId: b.dataset.foodSkill || null })));
     container.querySelectorAll('[data-action="open-food-menu"]').forEach((b) => on(b, 'click', () => openFoodMenu(b)));
     container.querySelectorAll('[data-action="open-eat-menu"]').forEach((b) => on(b, 'click', () => openEatModeMenu(b)));
     container.querySelectorAll('[data-cmd]').forEach((b) => on(b, 'click', () => sendCommand({ action: b.dataset.cmd })));
