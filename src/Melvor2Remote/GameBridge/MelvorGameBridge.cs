@@ -390,7 +390,7 @@ public sealed class MelvorGameBridge : IGameBridge
             var farm = BuildFarmingSummary();
             if (farm.ReadyCount > 0)
             {
-                alerts.Add(new AlertDto { Id = "crops_ready", Severity = "info", Title = zh ? $"{farm.ReadyCount} 塊農田可收成" : $"{farm.ReadyCount} plots ready", Detail = zh ? "前往農耕一鍵收成" : "Open Farming to harvest all", ActionTab = "skills", ActionCommand = "farm_harvest_all" });
+                alerts.Add(new AlertDto { Id = "crops_ready", Severity = "info", Title = zh ? $"{farm.ReadyCount} 塊田地可收穫" : $"{farm.ReadyCount} plots ready", Detail = zh ? "前往農耕收穫" : "Open Farming to harvest", ActionTab = "skills", ActionCommand = "farm_harvest_all" });
             }
 
             _discord.EvaluateAndEnqueue(
@@ -696,7 +696,8 @@ public sealed class MelvorGameBridge : IGameBridge
                     Id = q.Data.Id,
                     Name = q.DisplayName?.Text ?? q.Data.LocalId,
                     Description = StripBbCode(q.Description?.Text ?? ""),
-                    ProgressPercent = Math.Round(q.ProgressPercent * 100.0, 1),
+                    StepsDone = q.GetDisplayedStepIndex(q.CompletedSteps),
+                    StepCount = q.DisplayedStepCount,
                     RewardTexts = ExtractRewards(q.Rewards)
                 };
 
@@ -796,7 +797,7 @@ public sealed class MelvorGameBridge : IGameBridge
             var masteryCat = new CompletionCategoryDto
             {
                 Id = "mastery",
-                Name = zh ? "精通公會" : "Mastery Guild",
+                Name = zh ? "精通等級" : "Mastery Guild",
                 Percent = Math.Round(mc.Progress.GetPercent("MelvorBase") * 100.0, 2),
                 HasDetails = true
             };
@@ -838,7 +839,6 @@ public sealed class MelvorGameBridge : IGameBridge
                     IconUrl = _icons.Register("enemy_" + en.Id, en.Sprite),
                     IsComplete = done,
                     IsUnknown = !done,
-                    ValueText = done ? (zh ? "已擊敗" : "Defeated") : (zh ? "未擊敗" : "Undefeated"),
                     Percent = done ? 100 : 0
                 };
             }).ToList();
@@ -868,7 +868,7 @@ public sealed class MelvorGameBridge : IGameBridge
                         IconUrl = unlocked ? _icons.Register("pet_" + ap.Pet.Id, ap.Pet.Icon, (ap.Pet.Trigger as ChancePerExperienceTrigger)?.Component.Entity.Icon) : null,
                         IsComplete = unlocked,
                         IsUnknown = !unlocked,
-                        ValueText = unlocked ? (zh ? "已獲得" : "Unlocked") : "?",
+                        ValueText = unlocked ? "" : "?",
                         Percent = unlocked ? 100 : 0
                     });
                 }
@@ -1279,7 +1279,7 @@ public sealed class MelvorGameBridge : IGameBridge
                     if (!AreConditionsMet(course.Course.DisplayRequirements) || !AreConditionsMet(course.Course.Requirements)) return CommandResult.Fail("Course is locked.");
                     if (ag.IsStarted && ag.CurrentCourse == course) return CommandResult.Success($"Running {course.Course.DisplayName?.Text}.");
                     // The game ignores both cases without a message.
-                    if (course.SelectedPath == null) return CommandResult.Fail(IsChinese(GetLocale()) ? "請先選擇路線。" : "Choose a path first.");
+                    if (course.SelectedPath == null) return CommandResult.Fail(IsChinese(GetLocale()) ? "請先選擇路徑。" : "Choose a path first.");
                     if (course.Course.EntryCost != null && ag.GetRecipeIngrendientsTransaction(course.Course.EntryCost).Validate() != InventoryWalletTransactionResult.Success)
                         return CommandResult.Fail(IsChinese(GetLocale()) ? "入場材料不足。" : "Not enough for the entry cost.");
                     ag.SelectCourse(course);
@@ -1370,8 +1370,8 @@ public sealed class MelvorGameBridge : IGameBridge
     {
         bool zh = IsChinese(GetLocale());
         string name = SafePlural(item.DisplayName, 1);
-        if (ok) return CommandResult.Success(zh ? $"已穿上{name}" : $"Equipped {name}.");
-        return CommandResult.Fail(zh ? $"無法穿上{name}，請確認倉庫有空位。" : $"Could not equip {name}. Check that the bank has room.");
+        if (ok) return CommandResult.Success(zh ? $"已裝備{name}" : $"Equipped {name}.");
+        return CommandResult.Fail(zh ? $"無法裝備{name}，請確認倉庫有空位。" : $"Could not equip {name}. Check that the bank has room.");
     }
 
     private CommandResult UnequipResult(Item item, bool ok)
@@ -1496,8 +1496,8 @@ public sealed class MelvorGameBridge : IGameBridge
             if (harvested) count++; else left++;
         }
         if (left > 0)
-            return CommandResult.Fail(zh ? $"倉庫空間不足：已收成 {count} 塊，還有 {left} 塊" : $"Bank is full: harvested {count}, {left} left.");
-        return CommandResult.Success(zh ? $"已收成 {count} 塊農地" : $"Harvested {count} plot(s).");
+            return CommandResult.Fail(zh ? $"倉庫空間不足：已收穫 {count} 塊，還有 {left} 塊" : $"Bank is full: harvested {count}, {left} left.");
+        return CommandResult.Success(zh ? $"已收穫 {count} 塊田地" : $"Harvested {count} plot(s).");
     }
 
     private CommandResult CmdRanchPetAll()
@@ -1640,7 +1640,7 @@ public sealed class MelvorGameBridge : IGameBridge
         string name = SafePlural(stack.Item.DisplayName, sellQty);
         bool zh = IsChinese(GetLocale());
         string msg = zh
-            ? $"已賣出 {sellQty:N0} {name}（+{total:N0} 金幣）"
+            ? $"已出售 {sellQty:N0} {name}（+{total:N0} 金幣）"
             : $"Sold {sellQty:N0} {name} (+{total:N0} GP)";
         return CommandResult.Success(msg);
     }
@@ -1789,7 +1789,7 @@ public sealed class MelvorGameBridge : IGameBridge
             snap.Alerts.Add(new AlertDto { Id = "bank_full", Severity = "danger", Title = zh ? "倉庫已滿" : "Bank is full", Detail = $"{snap.BankSummary.UsedSlots}/{snap.BankSummary.MaxSlots}", ActionTab = "hub" });
 
         if (snap.FarmingSummary.ReadyCount > 0)
-            snap.Alerts.Add(new AlertDto { Id = "crops_ready", Severity = "info", Title = zh ? $"{snap.FarmingSummary.ReadyCount} 塊農田可收成" : $"{snap.FarmingSummary.ReadyCount} plots ready", Detail = zh ? "點擊全部收成" : "Tap to harvest all", ActionTab = "skills", ActionCommand = "farm_harvest_all" });
+            snap.Alerts.Add(new AlertDto { Id = "crops_ready", Severity = "info", Title = zh ? $"{snap.FarmingSummary.ReadyCount} 塊田地可收穫" : $"{snap.FarmingSummary.ReadyCount} plots ready", Detail = zh ? "點擊全部收穫" : "Tap to harvest all", ActionTab = "skills", ActionCommand = "farm_harvest_all" });
     }
 
     private void BuildActiveActivities(Game game, List<ActiveActivityDto> list)
@@ -2007,11 +2007,11 @@ public sealed class MelvorGameBridge : IGameBridge
         {
             IsFighting = fighting,
             IsSpawning = spawning,
-            StateLabel = spawning ? (zh ? "等待下一隻..." : "Waiting for next...") : (fighting ? (zh ? "戰鬥中" : "Fighting") : (zh ? "待機中" : "Idle")),
+            StateLabel = spawning ? (zh ? "正在生成……" : "Spawning...") : (fighting ? (zh ? "戰鬥中" : "Fighting") : ""),
             AreaId = _combat.Areas.CurrentArea?.Area.Id ?? "",
             AreaName = _combat.Areas.CurrentArea?.DisplayName?.Text ?? "",
             EnemyId = enemyData?.Id ?? "",
-            EnemyName = spawning ? (zh ? "等待下一隻..." : "Waiting for next...") : (enemyData?.DisplayName?.Text ?? ""),
+            EnemyName = spawning ? (zh ? "正在生成……" : "Spawning...") : (enemyData?.DisplayName?.Text ?? ""),
             EnemyIconUrl = (!spawning && enemyData != null) ? RegisterEnemyIcon(enemyData) : null,
             EnemyHp = enemyHp,
             EnemyMaxHp = Math.Max(1, enemyMaxHp),
@@ -2152,7 +2152,7 @@ public sealed class MelvorGameBridge : IGameBridge
         }
         if (prayers.Entries.Count > 0) dto.BuffGroups.Add(prayers);
 
-        var spells = new BuffGroupDto { Type = "spell", Title = zh ? "攻擊法術" : "Attack Spells" };
+        var spells = new BuffGroupDto { Type = "spell", Title = zh ? "魔法咒語" : "Attack Spells" };
         foreach (var sp in _combat.MagicSpells.ActiveSpells.Values)
         {
             bool unlocked = AreConditionsMet(sp.UnlockRequirements);
@@ -2169,7 +2169,7 @@ public sealed class MelvorGameBridge : IGameBridge
         }
         if (spells.Entries.Count > 0) dto.BuffGroups.Add(spells);
 
-        var imbuements = new BuffGroupDto { Type = "imbuement", Title = zh ? "附魔" : "Imbuements" };
+        var imbuements = new BuffGroupDto { Type = "imbuement", Title = zh ? "灌注" : "Imbuements" };
         foreach (var im in _combat.MagicSpells.ActiveImbuements.Values)
         {
             bool unlocked = AreConditionsMet(im.UnlockRequirements);
@@ -2282,7 +2282,7 @@ public sealed class MelvorGameBridge : IGameBridge
         return new SkillListEntryDto
         {
             Id = entity.Id,
-            Name = entity.DisplayName?.Text ?? (zh ? "農業" : "Farming"),
+            Name = entity.DisplayName?.Text ?? (zh ? "農耕" : "Farming"),
             IconUrl = _icons.Register("entity_" + entity.Id, entity.Icon),
             Level = xp?.Level ?? 1,
             LevelCap = xp?.LevelCap ?? 120,
@@ -2472,7 +2472,7 @@ public sealed class MelvorGameBridge : IGameBridge
                                 IsLocked = !ok,
                                 CanStart = ok && c.SelectedPath != null && cost.Ingredients.All(i => !i.Insufficient),
                                 UnlockConditions = ExtractConditions(c.Course.Requirements),
-                                BlockedReason = ok && c.SelectedPath == null ? (zh ? "先選路線" : "Choose a path") : null,
+                                BlockedReason = ok && c.SelectedPath == null ? (zh ? "先選路徑" : "Choose a path") : null,
                                 ItemInfo = cost,
                                 Agility = ok ? BuildAgilityCourse(ag, c, zh) : null
                             };
@@ -2996,7 +2996,7 @@ public sealed class MelvorGameBridge : IGameBridge
 
         if (_farming != null)
         {
-            string fName = _farming.DisplayName?.Text ?? (zh ? "農業" : "Farming");
+            string fName = _farming.DisplayName?.Text ?? (zh ? "農耕" : "Farming");
             foreach (var cat in _farming.Passive.ActiveCategories.Values)
             {
                 foreach (var r in cat.Recipes)
@@ -3438,7 +3438,7 @@ public sealed class MelvorGameBridge : IGameBridge
             int qty = GetItemQty(fe.BaitComponent.SelectedBait);
             if (qty > 0)
             {
-                info.EquippedSupplyLabel = zh ? $"魚餌 ({SafePlural(fe.BaitComponent.SelectedBait.DisplayName, qty)})" : $"Bait ({SafePlural(fe.BaitComponent.SelectedBait.DisplayName, qty)})";
+                info.EquippedSupplyLabel = zh ? $"誘餌 ({SafePlural(fe.BaitComponent.SelectedBait.DisplayName, qty)})" : $"Bait ({SafePlural(fe.BaitComponent.SelectedBait.DisplayName, qty)})";
                 info.EquippedSupplyCount = qty;
             }
         }
@@ -3447,7 +3447,7 @@ public sealed class MelvorGameBridge : IGameBridge
             var tbBait = FindToolbeltSupply(fe2.Toolbelt, cap => cap != null && cap.FitsInSlot?.Id?.Contains("Bait", StringComparison.OrdinalIgnoreCase) == true);
             if (tbBait.HasValue && tbBait.Value.Quantity > 0)
             {
-                info.EquippedSupplyLabel = zh ? $"魚餌 ({tbBait.Value.Name})" : $"Bait ({tbBait.Value.Name})";
+                info.EquippedSupplyLabel = zh ? $"誘餌 ({tbBait.Value.Name})" : $"Bait ({tbBait.Value.Name})";
                 info.EquippedSupplyCount = tbBait.Value.Quantity;
             }
         }

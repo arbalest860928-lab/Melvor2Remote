@@ -634,12 +634,12 @@
       `<span class="need-label">${n === 0 ? label : ''}</span>${imgTag(i.iconUrl, 'game-icon xs')}
         <span class="need-body ${cls}"><span>${esc(i.name)}</span><strong class="need-right">${fmtChance(i.chance)}</strong></span>`).join('');
     return `<div class="recipe-info">
-      <div class="need-grid">${ownChances ? '' : `<span class="need-label"></span><span></span><span class="need-body"><span>${T('釣到魚的機率', 'Chance to catch fish')}</span><strong class="need-right">${fmtChance(anyFish)}</strong></span>`}${rows(T('漁獲', 'Fish'), fish)}${rows(T('雜物', 'Junk'), spot.junk ? [spot.junk] : [])}${rows(T('特殊', 'Special'), spot.specials, 'special')}</div>
+      <div class="need-grid">${ownChances ? '' : `<span class="need-label"></span><span></span><span class="need-body"><span>${T('釣到魚的機率', 'Chance to catch fish')}</span><strong class="need-right">${fmtChance(anyFish)}</strong></span>`}${rows(T('漁獲', 'Fish'), fish)}${rows(T('垃圾', 'Junk'), spot.junk ? [spot.junk] : [])}${rows(T('特殊物品', 'Special'), spot.specials, 'special')}</div>
       <div>${T('持有', 'Owned')} ${fmt(rec.itemInfo?.owned)}</div>
     </div>`;
   }
 
-  function renderPicker(attr, label, item, qty, locked, none = T('不指定', 'None')) {
+  function renderPicker(attr, label, item, qty, locked, none = T('無', 'None')) {
     return `<button type="button" class="picker" ${attr} aria-haspopup="true">
       <span class="picker-label">${label}</span>
       ${item?.iconUrl ? imgTag(item.iconUrl, 'game-icon sm') : ''}
@@ -651,13 +651,13 @@
 
   function renderPriorityPicker(rec) {
     const spot = rec.fishing;
-    return renderPicker(`data-fish-priority="${esc(rec.id)}"`, T('優先', 'Priority'),
+    return renderPicker(`data-fish-priority="${esc(rec.id)}"`, T('優先順序魚類', 'Priority'),
       spot.fish.find((f) => f.id === spot.priorityItemId), null, !spot.priorityUnlocked);
   }
 
   function renderBaitPicker(bait) {
     const item = bait.options.find((o) => o.id === bait.selectedItemId);
-    return renderPicker('data-fish-bait="1"', T('魚餌', 'Bait'), item, item?.quantity, false);
+    return renderPicker('data-fish-bait="1"', T('誘餌', 'Bait'), item, item?.quantity, false);
   }
 
   // Shows the choice at once. The list fetched after the command brings the new chances, or the old choice if it failed.
@@ -671,7 +671,7 @@
   function fishingOption(item, selected, note, right, disabled = false) {
     return `<button type="button" class="dropdown-item ${selected ? 'is-selected' : ''}" data-pick="${esc(item?.id || '')}" ${disabled ? 'disabled' : ''}>
       ${item?.iconUrl ? imgTag(item.iconUrl) : ''}
-      <span class="grow"><span class="bold">${item ? esc(item.name) : T('不指定', 'None')}</span>${note ? `<span class="tiny muted dropdown-note">${esc(note)}</span>` : ''}</span>
+      <span class="grow"><span class="bold">${item ? esc(item.name) : T('無', 'None')}</span>${note ? `<span class="tiny muted dropdown-note">${esc(note)}</span>` : ''}</span>
       ${right ? `<span class="eat-stats">${right}</span>` : ''}
     </button>`;
   }
@@ -694,10 +694,10 @@
     const spot = findRecipe(recipeId)?.fishing;
     if (!spot) return;
     if (!spot.priorityUnlocked) {
-      openDropdown(anchor, T('優先魚類尚未解鎖', 'Priority fish is locked'), `<div class="lock-conditions dropdown-empty">🔒 ${esc(spot.priorityConditions.join(' · '))}</div>`);
+      openDropdown(anchor, T('選擇優先順序魚類', 'Select Priority Fish'), `<div class="lock-conditions dropdown-empty">🔒 ${esc(spot.priorityConditions.join(' · '))}</div>`);
       return;
     }
-    openDropdown(anchor, T('優先魚類：每次多一次機會釣到它', 'Priority fish: one extra chance to catch it'),
+    openDropdown(anchor, T('選擇優先順序魚類', 'Select Priority Fish'),
       fishingOption(null, !spot.priorityItemId) +
       spot.fish.map((f) => fishingOption(f, f.id === spot.priorityItemId, '', showsExtra(EXTRA_INFO) ? fmtChance(f.chance) : '')).join(''));
     wireFishingOptions((itemId) => sendFishingChoice({ action: 'fishing_priority', recipeId, itemId }, () => {
@@ -710,7 +710,7 @@
     const fishing = () => state.skills?.skills.find((s) => s.bait);
     const bait = fishing()?.bait;
     if (!bait) return;
-    openDropdown(anchor, T('魚餌：所有釣點共用', 'Bait: used at every spot'),
+    openDropdown(anchor, T('選擇誘餌', 'Select Bait'),
       fishingOption(null, !bait.selectedItemId) +
       bait.options.map((o) => fishingOption(o, o.id === bait.selectedItemId, (o.effects || []).join(' · '), `×${fmt(o.quantity)}`, o.quantity < 1)).join(''));
     wireFishingOptions((itemId) => sendFishingChoice({ action: 'fishing_bait', itemId }, () => {
@@ -740,7 +740,7 @@
   function renderCourse(rec) {
     const course = rec.agility;
     const path = course.paths.find((p) => p.id === course.selectedPathId);
-    const picker = renderPicker(`data-agility-path="${esc(rec.id)}"`, T('路線', 'Path'), path, null, false, T('請選擇', 'Choose'));
+    const picker = renderPicker(`data-agility-path="${esc(rec.id)}"`, T('路徑', 'Path'), path, null, false, T('請選擇', 'Choose'));
     if (!path) return picker;
 
     const running = course.paths.find((p) => p.id === course.runningPathId);
@@ -750,18 +750,18 @@
       <span class="need-body"><span>${esc(t.name)}${t.count > 1 ? ` ×${t.count}` : ''}${t.difficulty ? ` · ${T('等級', 'Lv')} <strong>${t.level}</strong>／${T('難度', 'difficulty')} ${t.difficulty}` : ''}</span>
         <strong class="need-right ${chanceColor(t.lowestChance)}">${fmtSuccess(t.lowestChance)}</strong></span>`).join('');
     const timed = course.timedRewards.map((r) =>
-      renderAmountRows(T('限時', 'Timed'), r.items, () => right(`${T(`${fmtSec(r.withinSeconds)}內`, `within ${fmtSec(r.withinSeconds)}`)} ${fmtChance(r.chance)}`))).join('');
-    const rows = techniques + renderAmountRows(T('完成', 'Reward'), course.rewards) + timed
-      + renderAmountRows(T('途中', 'Finds'), course.finds, (i) => right(fmtChance(i.chance)));
+      renderAmountRows(T('限時獎勵', 'Timed'), r.items, () => right(`${T(`${fmtSec(r.withinSeconds)}內`, `within ${fmtSec(r.withinSeconds)}`)} ${fmtChance(r.chance)}`))).join('');
+    const rows = techniques + renderAmountRows(T('完成獎勵', 'Reward'), course.rewards) + timed
+      + renderAmountRows(T('額外獎勵', 'Finds'), course.finds, (i) => right(fmtChance(i.chance)));
     return renderStatStrip([
-      [T('全程成功', 'Success'), fmtSuccess(path.successChance), chanceColor(path.successChance)],
-      [T('每趟', 'Per run'), fmtSec(path.seconds)],
+      [T('總成功機率', 'Success'), fmtSuccess(path.successChance), chanceColor(path.successChance)],
+      [T('總間隔', 'Interval'), fmtSec(path.seconds)],
       [T('經驗', 'XP'), fmtXp(path.xp)],
-      [T('最多扣血', 'Max hit'), path.maxDamage > 0 && path.successChance < 1 ? `${fmt(path.maxDamage)} HP` : '0', path.successChance < 1 && path.maxDamage >= course.playerHp ? 'red' : ''],
+      [T('失敗傷害', 'Fail damage'), path.maxDamage > 0 && path.successChance < 1 ? `${fmt(path.maxDamage)} HP` : '0', path.successChance < 1 && path.maxDamage >= course.playerHp ? 'red' : ''],
     ])
       + (showsExtra(EXTRA_INFO) && path.successChance < 1 && path.maxDamage >= course.playerHp ? `<div class="tiny red course-note">${T(`目前 HP ${fmt(course.playerHp)}，失敗一次就可能死亡`, `HP is ${fmt(course.playerHp)}: one fail can kill you`)}</div>` : '')
       + (rows ? `<div class="recipe-info"><div class="need-grid">${rows}</div></div>` : '')
-      + (running && running !== path ? `<div class="tiny gold course-note">${T(`正在跑「${esc(running.name)}」，停止後再開始才會換路線`, `Running "${esc(running.name)}". Stop and start again to switch.`)}</div>` : '')
+      + (running && running !== path ? `<div class="tiny gold course-note">${T(`正在跑「${esc(running.name)}」，停止後再開始才會換路徑`, `Running "${esc(running.name)}". Stop and start again to switch.`)}</div>` : '')
       + picker;
   }
 
@@ -815,7 +815,7 @@
     const find = () => findRecipe(recipeId)?.agility;
     const course = find();
     if (!course) return;
-    openDropdown(anchor, T('選擇路線', 'Choose a path'), course.paths.map((p) => fishingOption(p, p.id === course.selectedPathId,
+    openDropdown(anchor, T('選擇路徑', 'Choose a path'), course.paths.map((p) => fishingOption(p, p.id === course.selectedPathId,
       `${fmtSec(p.seconds)} · ${fmtXp(p.xp)} XP`, `<span class="${chanceColor(p.successChance)}">${T('成功', 'Success')} ${fmtSuccess(p.successChance)}</span>`)).join(''));
     // The rest of the card depends on the path, so it changes with the list fetched after the command.
     wireFishingOptions((itemId) => sendFishingChoice({ action: 'agility_path', recipeId, itemId }, () => {}));
@@ -865,7 +865,7 @@
 
   function renderHpBarsInner(c) {
     const ePct = c.isSpawning ? 0 : Math.max(0, Math.min(100, (c.enemyHp / Math.max(1, c.enemyMaxHp)) * 100));
-    const enemyText = c.isSpawning ? T('等待下一隻...', 'Waiting for next...') : `${fmt(c.enemyHp)} / ${fmt(c.enemyMaxHp)}`;
+    const enemyText = c.isSpawning ? T('正在生成……', 'Spawning...') : `${fmt(c.enemyHp)} / ${fmt(c.enemyMaxHp)}`;
     const enemyName = c.isSpawning ? T('敵人', 'Enemy') : (c.enemyName || T('敵人', 'Enemy'));
     return `
       <div class="hp-block">
@@ -904,7 +904,7 @@
     return `<div class="card skill-food">
       <div data-live-skill-hp="${esc(skill.id)}">${renderSkillHp(food)}</div>
       ${renderEatGroup(food.selected, skill.id)}
-      ${food.selected?.quantity > 0 ? '' : `<div class="tiny gold course-note">${T('沒有食物時不會自動進食', 'Nothing is eaten automatically without food')}</div>`}
+      ${food.selected?.quantity > 0 ? '' : `<div class="tiny gold course-note">${T('未選擇食物', 'No food selected')}</div>`}
     </div>`;
   }
 
@@ -983,7 +983,7 @@
     return `
       <div class="combat-actions">
         ${renderEatGroup(c.selectedFood, '', showsExtra(EXTRA_FEATURES) ? `<button type="button" class="eat-side ${modMode ? 'is-modded' : ''}" data-action="open-eat-menu" aria-haspopup="true" aria-label="${strategyLabel}">${SLIDERS_ICON}${CARET_ICON}</button>` : '')}
-        <button type="button" class="pill-btn sm danger" data-action="stop">${T('停止戰鬥', 'Stop Fight')}</button>
+        <button type="button" class="pill-btn sm danger" data-action="stop">${T('逃離戰鬥', 'Flee')}</button>
       </div>`;
   }
 
@@ -1029,7 +1029,7 @@
         <div class="card" style="padding:14px 16px">
           <div class="row-between">
             <strong class="${a.severity === 'danger' ? 'red' : a.severity === 'warn' ? 'gold' : ''}">${esc(a.title)}</strong>
-            ${a.actionCommand ? `<button type="button" class="pill-btn sm good" data-cmd="${esc(a.actionCommand)}">${T('一鍵收成', 'Harvest All')}</button>`
+            ${a.actionCommand ? `<button type="button" class="pill-btn sm good" data-cmd="${esc(a.actionCommand)}">${T('全部收穫', 'Harvest All')}</button>`
               : a.actionTab ? `<button type="button" class="pill-btn sm" data-goto="${esc(a.actionTab)}">${T('前往', 'Open')}</button>` : ''}
           </div>
           <div class="small muted" style="margin-top:2px">${esc(a.detail)}</div>
@@ -1157,7 +1157,7 @@
   // Farming and Ranching run by themselves next to the active action, so they share one card.
   function renderPassiveSkills(farm, ranch) {
     const rows = [];
-    if (farm?.isVisible) rows.push(renderPassiveRow('farm', farm, T(`${fmt(farm.totalPlots)} 塊農地`, `${fmt(farm.totalPlots)} plots`), farmingStatus(farm)));
+    if (farm?.isVisible) rows.push(renderPassiveRow('farm', farm, T(`${fmt(farm.totalPlots)} 塊田地`, `${fmt(farm.totalPlots)} plots`), farmingStatus(farm)));
     if (ranch?.isVisible) rows.push(renderPassiveRow('ranch', ranch, T(`${fmt(ranch.animalCount)} 隻動物`, `${fmt(ranch.animalCount)} animals`), ranchingStatus(ranch)));
     return rows.length ? `<div class="card passive-card" data-key="passive-skills">${rows.join('')}</div>` : '';
   }
@@ -1230,16 +1230,16 @@
   }
 
   function farmingStatus(f) {
-    const chip = f.readyCount > 0 ? ['green', T('可收成', 'Ready')]
-      : f.emptyCount > 0 ? ['gold', T('有空地', 'Empty plots')]
+    const chip = f.readyCount > 0 ? ['green', T('可收穫', 'Ready')]
+      : f.emptyCount > 0 ? ['gold', T('空', 'Empty')]
       : f.growingCount > 0 ? ['', T('生長中', 'Growing')]
       : f.bonusCount > 0 ? ['green', T('加成中', 'Giving bonus')]
-      : ['', T('尚無農地', 'No plots')];
+      : ['', T('尚無田地', 'No plots')];
     if (f.totalPlots === 0) return { chip, body: '' };
     const stats = [
-      [T('可收成', 'Ready'), fmt(f.readyCount), f.readyCount > 0 ? 'green' : ''],
+      [T('可收穫', 'Ready'), fmt(f.readyCount), f.readyCount > 0 ? 'green' : ''],
       [T('生長中', 'Growing'), fmt(f.growingCount)],
-      [T('空地', 'Empty'), fmt(f.emptyCount), f.emptyCount > 0 ? 'gold' : ''],
+      [T('空', 'Empty'), fmt(f.emptyCount), f.emptyCount > 0 ? 'gold' : ''],
     ];
     if (f.bonusCount > 0) stats.push([T('加成中', 'Bonus'), fmt(f.bonusCount)]);
     const next = !f.nextCropName ? '' : `<div class="passive-next">
@@ -1249,8 +1249,8 @@
       </div>
       <div class="prog-track thin"><div class="prog-fill green" style="width:${Math.round(f.nextCropProgress * 100)}%"></div></div>
     </div>`;
-    const notes = f.waterableCount > 0 ? [['', T(`${f.waterableCount} 塊農地可以澆水`, `${f.waterableCount} plots can be watered`)]] : [];
-    const actions = f.readyCount > 0 && showsExtra(EXTRA_FEATURES) ? [passiveButton('farm_harvest_all', 'good', SPROUT_ICON, T('全部收成', 'Harvest all'))] : [];
+    const notes = f.waterableCount > 0 ? [['', T(`${f.waterableCount} 塊田地可以澆水`, `${f.waterableCount} plots can be watered`)]] : [];
+    const actions = f.readyCount > 0 && showsExtra(EXTRA_FEATURES) ? [passiveButton('farm_harvest_all', 'good', SPROUT_ICON, T('全部收穫', 'Harvest all'))] : [];
     return { chip, body: passiveStats(stats) + next + passiveNotes(notes) + passiveActions(actions) };
   }
 
@@ -1259,7 +1259,7 @@
       return { chip: ['', r.enclosureCount > 0 ? T('尚無動物', 'No animals') : T('尚無圍欄', 'No enclosure')], body: '' };
     }
     const notes = [];
-    if (r.isFeedShort) notes.push(['red', T('飼料不夠下一餐', 'Not enough feed for the next meal')]);
+    if (r.isFeedShort) notes.push(['red', T('食物不夠下一餐', 'Not enough feed for the next meal')]);
     // Enclosures wear down together, so name the worst one and count the rest instead of listing them all.
     for (const kind of ['hungry', 'critical', 'repair', 'unhappy']) {
       const found = r.issues.filter((i) => i.kind === kind).sort((x, y) => x.value - y.value);
@@ -1267,21 +1267,21 @@
       const name = esc(found[0].name), value = pct(found[0].value), n = found.length;
       const zh = n > 1 ? `${name}等 ${n} 處` : name, en = n > 1 ? `${name} and ${n - 1} more` : name;
       const low = n > 1 ? '最低 ' : '', lowEn = n > 1 ? 'lowest ' : '';
-      notes.push(kind === 'critical' ? ['red', T(`${zh}岌岌可危，維護度${low || ' '}${value}`, `Critical wear: ${en}, ${lowEn}${value}`)]
-        : kind === 'repair' ? ['gold', T(`${zh}需要修理，維護度${low || ' '}${value}`, `Needs repair: ${en}, ${lowEn}${value}`)]
-        : kind === 'hungry' ? ['red', T(`${zh}的動物餓了，飽足度${low || ' '}${value}`, `Hungry animals: ${en}, ${lowEn}${value} fed`)]
-        : ['gold', T(`${zh}的動物心情偏低，${low}${value}`, `Unhappy animals: ${en}, ${lowEn}${value}`)]);
+      notes.push(kind === 'critical' ? ['red', T(`${zh}需要修理，完好度${low || ' '}${value}`, `Critical wear: ${en}, ${lowEn}${value}`)]
+        : kind === 'repair' ? ['gold', T(`${zh}需要修理，完好度${low || ' '}${value}`, `Needs repair: ${en}, ${lowEn}${value}`)]
+        : kind === 'hungry' ? ['red', T(`${zh}的動物餓了，飽食度${low || ' '}${value}`, `Hungry animals: ${en}, ${lowEn}${value} fed`)]
+        : ['gold', T(`${zh}的動物幸福度偏低，${low}${value}`, `Unhappy animals: ${en}, ${lowEn}${value}`)]);
     }
-    if (r.animalsWantingPets > 0) notes.push(['gold', T(`${fmt(r.animalsWantingPets)} 隻動物想被撫摸`, `${fmt(r.animalsWantingPets)} animals want to be petted`)]);
-    const chip = notes.length || r.requiresAttention ? [r.isFeedShort || r.criticalRepair ? 'red' : 'gold', T('需要照料', 'Needs care')] : ['green', T('狀況良好', 'All good')];
+    if (r.animalsWantingPets > 0) notes.push(['gold', T(`${fmt(r.animalsWantingPets)} 隻動物想讓你摸摸`, `${fmt(r.animalsWantingPets)} animals want to be petted`)]);
+    const chip = notes.length || r.requiresAttention ? [r.isFeedShort || r.criticalRepair ? 'red' : 'gold', T('需要照料', 'Needs care')] : ['green', T('不需照料', 'No care needed')];
     return {
       chip,
       body: passiveStats([
         [T('最低幸福度', 'Lowest happiness'), pct(r.happiness), r.happiness <= 0.75 ? 'gold' : ''],
-        [T('下次產出', 'Next produce'), fmtTime(r.nextProductSeconds)],
+        [T('下次生產', 'Next produce'), fmtTime(r.nextProductSeconds)],
         ...(showsExtra(EXTRA_INFO) ? [[T('食物可撐', 'Food lasts'), r.feedSeconds == null ? T('無', 'None') : fmtLongTime(r.feedSeconds), r.isFeedShort ? 'red' : '']] : []),
       ]) + passiveNotes(notes) + passiveActions([
-        ...(r.animalsWantingPets > 0 ? [passiveButton('ranch_pet_all', 'primary', HEART_ICON, T('全部撫摸', 'Pet all'))] : []),
+        ...(r.animalsWantingPets > 0 ? [passiveButton('ranch_pet_all', 'primary', HEART_ICON, T('撫摸所有動物', 'Pet all'))] : []),
         ...(r.criticalRepair ? [passiveButton('ranch_repair_critical', 'danger', WRENCH_ICON, T('修理危急圍欄', 'Repair critical'))] : []),
       ]),
     };
@@ -1526,8 +1526,8 @@
       state.selectedFarmCatId = cats[0]?.id || '';
     const cat = cats.find((c) => c.id === state.selectedFarmCatId) || cats[0];
     let html = `<div class="row-between" style="margin-bottom:8px">
-      <strong>${T('農業', 'Farming')} Lv.${farm.level}</strong>
-      ${showsExtra(EXTRA_FEATURES) ? `<button type="button" class="pill-btn sm good" data-cmd="farm_harvest_all">${T('全部收成', 'Harvest All')}</button>` : ''}
+      <strong>${T('農耕', 'Farming')} Lv.${farm.level}</strong>
+      ${showsExtra(EXTRA_FEATURES) ? `<button type="button" class="pill-btn sm good" data-cmd="farm_harvest_all">${T('全部收穫', 'Harvest All')}</button>` : ''}
     </div>`;
     if (cats.length > 1) {
       html += `<div class="h-tabs skill-cat-tabs">${cats.map((c) =>
@@ -1543,12 +1543,12 @@
               <div class="bold">${esc(p.name)}${p.recipeName ? ' · ' + esc(p.recipeName) : ''}</div>
               ${p.isLocked ? `<div class="lock-conditions">${esc(p.unlockConditions.join(' · '))}</div>`
                 : p.state === 'growing' ? `<div class="small muted">${fmtTime(p.remainingSeconds)}${p.compostName ? ' · ' + esc(p.compostName) : ''}</div>`
-                : p.state === 'ready' ? `<div class="small green">${T('可收成', 'Ready!')}</div>`
+                : p.state === 'ready' ? `<div class="small green">${T('可收穫', 'Ready!')}</div>`
                 : !p.isPurchased ? `<div class="small gold">${esc(p.purchaseCostText || '')}</div>`
-                : `<div class="small muted">${T('空地', 'Empty')}</div>`}
+                : `<div class="small muted">${T('空', 'Empty')}</div>`}
             </div></div>
-            ${p.canHarvest ? `<button type="button" class="pill-btn sm good" data-farm-op="harvest" data-plot-id="${esc(p.id)}">${T('收成', 'Harvest')}</button>`
-              : p.canPlant ? `<button type="button" class="pill-btn sm primary" data-farm-op="plant" data-plot-id="${esc(p.id)}" data-farm-cat-id="${esc(cat.id)}">${T('播種', 'Plant')}</button>`
+            ${p.canHarvest ? `<button type="button" class="pill-btn sm good" data-farm-op="harvest" data-plot-id="${esc(p.id)}">${T('收穫', 'Harvest')}</button>`
+              : p.canPlant ? `<button type="button" class="pill-btn sm primary" data-farm-op="plant" data-plot-id="${esc(p.id)}" data-farm-cat-id="${esc(cat.id)}">${T('種植', 'Plant')}</button>`
               : p.canPurchase ? `<button type="button" class="pill-btn sm primary" data-farm-op="buy" data-plot-id="${esc(p.id)}">${T('購買', 'Buy')}</button>`
               : p.isLocked ? `<span class="lock-badge">🔒</span>` : ''}
           </div>
@@ -1566,7 +1566,7 @@
     let selectedCompost = '';
     const compostHtml = (farm.composts || []).length === 0 ? '' : `
       <div class="section-label">${T('堆肥（選填）', 'Compost (optional)')}</div>
-      <div class="h-tabs">${`<button type="button" class="h-tab is-active" data-compost="">${T('不使用', 'None')}</button>` +
+      <div class="h-tabs">${`<button type="button" class="h-tab is-active" data-compost="">${T('無', 'None')}</button>` +
         farm.composts.map((co) => `<button type="button" class="h-tab" data-compost="${esc(co.id)}">${esc(co.name)} ×${fmt(co.quantity)}</button>`).join('')}</div>`;
     const seedsHtml = (cat.seeds || []).map((sd) => `
       <div class="card ${sd.isLocked ? 'is-locked' : ''}">
@@ -1580,7 +1580,7 @@
             : `<button type="button" class="pill-btn sm primary" data-plant-seed="${esc(sd.id)}" ${sd.owned < sd.seedCost ? 'disabled' : ''}>${T('種植', 'Plant')}</button>`}
         </div>
       </div>`).join('');
-    openModal(T('選擇種子', 'Plant Seed'), compostHtml + seedsHtml);
+    openModal(T('選擇產物', 'Select Product'), compostHtml + seedsHtml);
     document.querySelectorAll('[data-compost]').forEach((b) => {
       b.addEventListener('click', () => {
         selectedCompost = b.dataset.compost;
@@ -1605,14 +1605,14 @@
       <button type="button" class="seg-btn ${state.combatSub === 'fight' ? 'is-active' : ''}" data-csub="fight">${T('戰鬥', 'Fight')}</button>
       <button type="button" class="seg-btn ${state.combatSub === 'gear' ? 'is-active' : ''}" data-csub="gear">${T('裝備', 'Gear')}</button>
       <button type="button" class="seg-btn ${state.combatSub === 'buffs' ? 'is-active' : ''}" data-csub="buffs">${T('增益', 'Buffs')}</button>
-      <button type="button" class="seg-btn ${state.combatSub === 'slayer' ? 'is-active' : ''}" data-csub="slayer">${T('獵殺', 'Slayer')}</button>
+      <button type="button" class="seg-btn ${state.combatSub === 'slayer' ? 'is-active' : ''}" data-csub="slayer">${T('殺戮者', 'Slayer')}</button>
     </div>`;
 
     if (state.combatSub === 'fight') {
       html += `<div class="card">${renderDualHpBars(c)}${renderEatControls(c)}</div>`;
 
       // Full-width Stance rows (name left, skill icons + % right, bonuses row below)
-      html += `<div class="section-label">${T('攻擊架勢', 'Stance')}</div><div class="card">`;
+      html += `<div class="section-label">${T('攻擊姿態', 'Stance')}</div><div class="card">`;
       for (const st of c.stances || []) {
         html += `<button type="button" class="stance-row ${st.isSelected ? 'is-selected' : ''}" data-stance="${esc(st.id)}">
           <div class="stance-top">
@@ -1654,7 +1654,7 @@
           html += `<div class="card ${area.isLocked ? 'is-locked' : ''}">
             <div class="row-between" style="margin-bottom:6px">
               <strong>${esc(area.name)} ${area.isLocked ? '🔒' : ''}</strong>
-              ${area.isDungeon && !area.isLocked ? `<button type="button" class="pill-btn sm primary" data-dungeon="${esc(area.id)}">${T('進入地城', 'Enter')}</button>` : ''}
+              ${area.isDungeon && !area.isLocked ? `<button type="button" class="pill-btn sm primary" data-dungeon="${esc(area.id)}">${T('開始挑戰地下城', 'Start Dungeon')}</button>` : ''}
             </div>
             ${area.isLocked ? renderUnlockConditions(area.unlockConditions) : ''}
             ${(area.enemies || []).map((en) => `
@@ -1708,13 +1708,13 @@
           </div>
           ${sm.taskEnemyName ? `<div class="row-between" style="margin-top:8px">
                 <div class="row">${imgTag(sm.taskEnemyIconUrl, 'game-icon sm')}<span>${esc(sm.taskEnemyName)} (${sm.killsRemaining}/${sm.taskLength})</span></div>
-                <button type="button" class="pill-btn sm primary" data-slayer-id="${esc(sm.id)}" data-slayer-op="fight">${T('前往', 'Fight')}</button>
+                <button type="button" class="pill-btn sm primary" data-slayer-id="${esc(sm.id)}" data-slayer-op="fight">${T('立即戰鬥', 'Fight Now')}</button>
               </div>
               <div class="row" style="margin-top:8px;gap:6px">
-                <button type="button" class="pill-btn sm" data-slayer-id="${esc(sm.id)}" data-slayer-op="reroll" ${sm.canAffordReroll ? '' : 'disabled'}>${T('更換', 'Reroll')} (${sm.rerollCostText})</button>
+                <button type="button" class="pill-btn sm" data-slayer-id="${esc(sm.id)}" data-slayer-op="reroll" ${sm.canAffordReroll ? '' : 'disabled'}>${T('重擲', 'Reroll')} (${sm.rerollCostText})</button>
                 <button type="button" class="pill-btn sm" data-slayer-id="${esc(sm.id)}" data-slayer-op="extend" ${sm.canAffordExtend ? '' : 'disabled'}>${T('延長', 'Extend')} (${sm.extendCostText})</button>
               </div>`
-            : `<div style="margin-top:8px"><button type="button" class="pill-btn sm primary" data-slayer-id="${esc(sm.id)}" data-slayer-op="get">${T('接取任務', 'Get Task')}</button></div>`}
+            : `<div style="margin-top:8px"><button type="button" class="pill-btn sm primary" data-slayer-id="${esc(sm.id)}" data-slayer-op="get">${T('領取任務', 'Get Task')}</button></div>`}
         </div>`;
       }
     }
@@ -1768,7 +1768,7 @@
       let html = '';
       if (detail.equipped) html += renderCand(detail.equipped);
       for (const cand of detail.candidates || []) html += renderCand(cand);
-      if (!html) html = `<div class="muted">${T('倉庫中沒有可穿戴的裝備', 'No compatible gear in bank.')}</div>`;
+      if (!html) html = `<div class="muted">${T('倉庫中沒有可裝備的物品', 'No compatible gear in bank.')}</div>`;
       openModal(detail.slotName || slotId, html);
       document.querySelectorAll('[data-equip]').forEach((b) => b.addEventListener('click', async () => { closeModal(); await sendCommand({ action: 'equip_item', slotId, itemId: b.dataset.equip }); }));
       document.querySelectorAll('[data-unequip]').forEach((b) => b.addEventListener('click', async () => { closeModal(); await sendCommand({ action: 'unequip_item', itemId: b.dataset.unequip }); }));
@@ -1979,7 +1979,7 @@
 
     let html = `<div class="card row-between" style="padding:10px 14px">
       <span class="gold bold">${fmt(s.gold)} GP</span>
-      <span class="muted small">${T('獵殺幣', 'SC')}: ${fmt(s.slayerCoins)}</span>
+      <span class="muted small">${T('殺戮者硬幣', 'SC')}: ${fmt(s.slayerCoins)}</span>
     </div>
     <div class="h-tabs hub-h-tabs">${cats.map((c) =>
       `<button type="button" class="h-tab ${c.id === cat?.id ? 'is-active' : ''} ${c.isLocked ? 'is-locked' : ''}" data-scat="${esc(c.id)}">${esc(c.name)}${c.isLocked ? ' 🔒' : ''}</button>`
@@ -2015,8 +2015,8 @@
         <div class="row-between">
           <strong>${esc(entry.name)}</strong>
           ${entry.state === 'claimable' ? `<button type="button" class="pill-btn sm primary" data-q-claim="${esc(entry.id)}">${T('領取獎勵', 'Claim')}</button>`
-            : entry.state === 'available' ? `<button type="button" class="pill-btn sm primary" data-q-accept="${esc(entry.id)}">${T('接取', 'Accept')}</button>`
-            : `<span class="tiny muted">${entry.progressPercent}%</span>`}
+            : entry.state === 'available' ? `<button type="button" class="pill-btn sm primary" data-q-accept="${esc(entry.id)}">${T('開始任務', 'Start Quest')}</button>`
+            : `<span class="tiny muted">${entry.stepCount ? T(`任務步驟：${entry.stepsDone} / ${entry.stepCount}`, `Quest step: ${entry.stepsDone} / ${entry.stepCount}`) : ''}</span>`}
         </div>
         <div class="small muted">${esc(entry.description)}</div>
         ${entry.rewardTexts?.length ? `<div class="tiny gold" style="margin-top:4px">${T('獎勵', 'Rewards')}: ${esc(entry.rewardTexts.join(' · '))}</div>` : ''}
@@ -2030,9 +2030,9 @@
       </div>`;
 
     let html = '';
-    if (q.claimable.length) html += `<div class="section-label gold">${T('可領獎', 'Claimable')}</div>` + q.claimable.map(renderQuest).join('');
+    if (q.claimable.length) html += `<div class="section-label gold">${T('獎勵待領取', 'Claimable')}</div>` + q.claimable.map(renderQuest).join('');
     if (q.inProgress.length) html += `<div class="section-label">${T('進行中', 'In Progress')}</div>` + q.inProgress.map(renderQuest).join('');
-    if (q.available.length) html += `<div class="section-label">${T('可接取', 'Available')}</div>` + q.available.map(renderQuest).join('');
+    if (q.available.length) html += `<div class="section-label">${T('可開始', 'Available')}</div>` + q.available.map(renderQuest).join('');
     if (q.locked.length) {
       html += `<div class="section-label" style="cursor:pointer" id="lq-toggle"><span>${T('未解鎖', 'Locked')} (${q.locked.length})</span><span>${state.lockedQuestsOpen ? '▲' : '▼'}</span></div>`;
       if (state.lockedQuestsOpen) html += q.locked.map(renderQuest).join('');
@@ -2083,7 +2083,7 @@
       ? [{ required: target.unitSellPrice, name: target.sellCurrencyName || 'GP' }]
       : (target.unitCosts || []);
     const priceText = (n) => prices.map((c) => `${fmtFull(n * c.required)} ${c.name}`).join(' + ');
-    const confirmLabel = (n) => [`${isSell ? T('賣出', 'Sell') : T('購買', 'Buy')}${single ? '' : ' ' + fmtFull(n)}`, priceText(n)].filter(Boolean).join(' · ');
+    const confirmLabel = (n) => [`${isSell ? T('出售', 'Sell') : T('購買', 'Buy')}${single ? '' : ' ' + fmtFull(n)}`, priceText(n)].filter(Boolean).join(' · ');
     // Upgrades (or anything only one more of can be bought) leave no quantity to choose.
     const single = !isSell && maxQty <= 1;
 
@@ -2108,8 +2108,8 @@
       <div class="qty-quick-grid">
         ${increments.map((n) => `<button type="button" class="pill-btn sm" data-q-add="${n}">+${fmtFull(n)}</button>`).join('')}
         <button type="button" class="pill-btn sm" id="q-zero">${T('歸零', 'Clear')}</button>
-        ${isSell && maxQty > 1 ? `<button type="button" class="pill-btn sm" id="q-keep1">${T('All but one', 'All but one')}</button>` : ''}
-        <button type="button" class="pill-btn sm" id="q-all">${isSell ? 'All' : 'Max'}</button>
+        ${isSell && maxQty > 1 ? `<button type="button" class="pill-btn sm" id="q-keep1">${T('全部（保留 1 個）', 'All but 1')}</button>` : ''}
+        <button type="button" class="pill-btn sm" id="q-all">${isSell ? T('全部', 'All') : T('最大', 'Max')}</button>
       </div>`);
 
     const renderFooter = () =>
@@ -2126,7 +2126,7 @@
       }
     };
 
-    openModal(isSell ? T('賣出物品', 'Sell Item') : T('購買物品', 'Buy Item'), renderBody(), renderFooter());
+    openModal(isSell ? T('出售物品', 'Sell Item') : T('購買物品', 'Buy Item'), renderBody(), renderFooter());
 
     document.getElementById('q-confirm').addEventListener('click', async () => {
       const typed = single ? qty : parseInt(document.getElementById('q-val').value, 10) || qty;
@@ -2191,7 +2191,7 @@
         <div class="small muted" style="margin:6px 0 10px">
           ${d.hasWebhook
             ? `${T('已綁定', 'Webhook')}: <span style="font-family:monospace">${esc(d.maskedWebhook)}</span>`
-            : T('關掉手機頁面也能收到戰鬥危險、角色閒置、倉庫已滿與農田收成提醒。', 'Receive alerts on your phone even when this page is closed.')}
+            : T('關掉手機頁面也能收到戰鬥危險、角色閒置、倉庫已滿與田地可收穫提醒。', 'Receive alerts on your phone even when this page is closed.')}
         </div>
         <div class="row" style="gap:8px">
           ${d.hasWebhook
@@ -2268,7 +2268,7 @@
       <div class="level-list" role="radiogroup" aria-label="${T('模組額外內容', 'Extra mod content')}">
         ${row(0, T('只有遊戲內容', 'Game only'), T('只顯示遊戲本身提供的內容', 'Only what the game itself provides'))}
         ${row(1, T('加上資訊', 'Add information'), T('食物與閒置提醒、可做數量、產能、倉庫分類', 'Food and idle alerts, how many you can make, gains, bank sorting'))}
-        ${row(2, `${T('加上功能', 'Add features')}${WARN_ICON}`, T('進食策略、全部收成、修理危急圍欄；可能影響遊戲玩法', 'Eating strategy, harvest all, repair critical enclosures; can affect gameplay'))}
+        ${row(2, `${T('加上功能', 'Add features')}${WARN_ICON}`, T('進食策略、全部收穫、修理危急圍欄；可能影響遊戲玩法', 'Eating strategy, harvest all, repair critical enclosures; can affect gameplay'))}
       </div>
     </div>`;
   }
@@ -2308,7 +2308,7 @@
       <label class="dc-check-row"><input type="checkbox" id="dc-combat" ${d.notifyCombat ? 'checked' : ''} /><span>${T('戰鬥危險（缺食物、食物低於 10、單擊致死）', 'Combat danger (no/low food, one-shot risk)')}</span></label>
       <label class="dc-check-row"><input type="checkbox" id="dc-idle" ${d.notifyIdle ? 'checked' : ''} /><span>${T('角色閒置超過 6 秒（材料用完或停止）', 'Character idle > 6s')}</span></label>
       <label class="dc-check-row"><input type="checkbox" id="dc-bank" ${d.notifyBankFull ? 'checked' : ''} /><span>${T('倉庫空間已滿', 'Bank full')}</span></label>
-      <label class="dc-check-row"><input type="checkbox" id="dc-farm" ${d.notifyFarming ? 'checked' : ''} /><span>${T('農田作物成熟可收成', 'Farming plots ready')}</span></label>
+      <label class="dc-check-row"><input type="checkbox" id="dc-farm" ${d.notifyFarming ? 'checked' : ''} /><span>${T('田地可收穫', 'Farming plots ready')}</span></label>
       <div class="row" style="margin-top:12px;gap:8px;flex-wrap:wrap">
         <button type="button" class="pill-btn primary grow" id="dc-save-btn">${T('儲存設定', 'Save')}</button>
         <button type="button" class="pill-btn grow" id="dc-test-btn">${T('發送測試通知', 'Send Test')}</button>

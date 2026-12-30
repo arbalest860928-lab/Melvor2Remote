@@ -819,7 +819,8 @@ public sealed class QuestEntryDto
     public string Name { get; set; } = "";
     public string Description { get; set; } = "";
     public string State { get; set; } = ""; // claimable | in_progress | available | locked | completed
-    public double ProgressPercent { get; set; }
+    public int StepsDone { get; set; }
+    public int StepCount { get; set; }
     public List<string> UnlockConditions { get; set; } = new();
     public List<QuestTaskDto> ActiveTasks { get; set; } = new();
     public List<string> RewardTexts { get; set; } = new();
