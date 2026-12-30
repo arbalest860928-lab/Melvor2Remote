@@ -760,8 +760,8 @@
     const c = rec.constellation;
     const node = (label, n) => `<span class="need-label">${label}</span><span class="node-count"><strong>${n.unlocked}</strong> / ${n.total}</span>
       <span class="node-note ${n.canUnlock ? 'green' : 'muted'}">${n.available > 0
-        ? (n.canUnlock ? T(`可解鎖 ×${n.available}`, `${n.available} to unlock`) : T(`可解鎖 ×${n.available}，但條件未達成`, `${n.available} to unlock, requirements not met`))
-        : n === c.majorNodes && c.minorNodesUntilMajor ? T(`還需次要節點 ×${c.minorNodesUntilMajor}`, `after ${c.minorNodesUntilMajor} more minor`) : ''}</span>`;
+        ? (n.canUnlock ? T(`可解鎖 ${n.available} 個`, `${n.available} to unlock`) : T(`可解鎖 ${n.available} 個，但條件未達成`, `${n.available} to unlock, requirements not met`))
+        : n === c.majorNodes && c.minorNodesUntilMajor ? T(`再解鎖 ${c.minorNodesUntilMajor} 個小節點`, `after ${c.minorNodesUntilMajor} more minor`) : ''}</span>`;
     let next = '';
     if (c.nextNodeKnowledge != null) {
       const left = Math.max(0, c.nextNodeKnowledge - c.knowledge);
@@ -780,7 +780,7 @@
       [T('經驗', 'XP'), fmtXp(c.xp)],
       [T('知識', 'Knowledge'), `+${fmtXp(c.knowledgePerStudy)}`],
     ]) + `<div class="recipe-info">${next}
-      <div class="node-grid">${node(T('主要節點', 'Major nodes'), c.majorNodes)}${node(T('次要節點', 'Minor nodes'), c.minorNodes)}</div>
+      <div class="node-grid">${node(T('小節點', 'Minor nodes'), c.minorNodes)}${node(T('大節點', 'Major nodes'), c.majorNodes)}</div>
       ${c.skills.length ? `<div class="ing-line"><span>${T('加成技能', 'Improves')}</span>${c.skills.map((s) => `<span class="ing-chip">${imgTag(s.iconUrl, 'game-icon xs')}${esc(s.name)}</span>`).join('')}</div>` : ''}
     </div>`;
   }
