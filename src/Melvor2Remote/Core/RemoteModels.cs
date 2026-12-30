@@ -129,6 +129,7 @@ public sealed class ActiveActivityDto
     public string TargetId { get; set; } = "";
     public string TargetName { get; set; } = "";
     public string? IconUrl { get; set; }
+    public bool IsSilhouette { get; set; } // Show the icon as a black shape.
     public int Level { get; set; }
     public int LevelCap { get; set; } = 99;
     public double LevelProgress { get; set; } // 0..1
@@ -325,6 +326,7 @@ public sealed class BuffEntryDto
     public string? IconUrl { get; set; }
     public bool IsActive { get; set; }
     public bool IsLocked { get; set; }
+    public bool IsMasked { get; set; } // Locked, and the game hides what it is.
     public List<string> UnlockConditions { get; set; } = new();
     public List<string> Effects { get; set; } = new();
     public int? Quantity { get; set; }
@@ -381,6 +383,7 @@ public sealed class CombatEnemyDto
     public int MaxHp { get; set; }
     public bool IsFighting { get; set; }
     public bool IsLocked { get; set; }
+    public bool IsMasked { get; set; } // Locked, and the game hides what it is.
     public List<string> UnlockConditions { get; set; } = new();
 }
 
@@ -557,6 +560,8 @@ public sealed class SkillRecipeDto
     public string? IconUrl { get; set; }
     public bool IsActive { get; set; }
     public bool IsLocked { get; set; }
+    public bool IsMasked { get; set; } // Locked, and the game hides what it is.
+    public bool IsSilhouette { get; set; } // Show the icon as a black shape.
     public bool CanStart { get; set; }
     public List<string> UnlockConditions { get; set; } = new();
     public string? BlockedReason { get; set; }
@@ -641,6 +646,8 @@ public sealed class FarmingCategoryDto
 {
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
+    public bool IsLocked { get; set; }
+    public List<string> UnlockConditions { get; set; } = new();
     public List<FarmingPlotDto> Plots { get; set; } = new();
     public List<FarmingSeedDto> Seeds { get; set; } = new();
 }
