@@ -2208,11 +2208,10 @@
   }
 
   // Left: this mod's own comparison, as the game shows the chance to hit for the stance in use only. Right: the game's bonus.
-  function renderStanceNotes(st) {
-    const hit = st.hitChance == null || !showsExtra(EXTRA_INFO) ? ''
-      : `${st.matchup === 'best' ? '<span class="green">▲</span> ' : st.matchup === 'worst' ? '<span class="red">▼</span> ' : ''}${T('命中機率', 'Chance to Hit')} ${st.hitChance}%`;
-    const bonus = (st.bonusEffects || []).join(' · ');
-    return hit || bonus ? `<div class="stance-notes"><span class="stance-hit">${hit}</span><span class="stance-bonus">${esc(bonus)}</span></div>` : '';
+  function renderStanceHit(st) {
+    if (st.hitChance == null || !showsExtra(EXTRA_INFO)) return '';
+    const arrow = st.matchup === 'best' ? '<span class="green">▲</span> ' : st.matchup === 'worst' ? '<span class="red">▼</span> ' : '';
+    return `<span class="stance-note">${arrow}${T('命中機率', 'Chance to Hit')} ${st.hitChance}%</span>`;
   }
 
   function renderCombat(force) {
@@ -2233,7 +2232,7 @@
         ${c.details ? `<button type="button" class="drawer-btn" data-combat-drawer aria-expanded="${detailsOpen}" aria-label="${T('詳細資訊', 'Details')}">${detailsOpen ? MINUS_ICON : PLUS_ICON}</button>` : ''}
       </div>${detailsOpen ? renderCombatDetails(c.details) : ''}`;
 
-      // Full-width Stance rows (name left, skill icons + % right, matchup and bonuses below).
+      // Full-width Stance rows (name and matchup left, skill icons + % and bonuses right; a side with one line is centred).
       // Folded, only the stance in use is left. Tapping it unfolds the list instead of choosing it again.
       const stances = c.stances || [];
       const stanceFolded = stances.length > 1 && state.folded.has('stance');
@@ -2243,11 +2242,14 @@
       html += foldHeader('stance', T('攻擊姿態', 'Stance'), stances.length > 1) + '<div class="card stance-card">';
       for (const st of stanceFolded ? stances.filter((x) => x.isSelected) : stances) {
         html += `<button type="button" class="stance-row ${!st.isSelected ? '' : autoStance && !stanceFolded ? 'is-in-use' : 'is-selected'}" ${stanceFolded ? 'data-fold="stance" aria-expanded="false"' : `data-stance="${esc(st.id)}"`}>
-          <div class="stance-top">
+          <div class="stance-side">
             <strong>${stanceFolded && autoStance ? `<span role="img" aria-label="${T('最佳化', 'Optimal')}">${WARN_ICON}</span>` : ''}${esc(st.name)}</strong>
-            <div class="stance-shares">${st.xpShares.map((xs) => `<span class="stance-share-chip">${imgTag(xs.iconUrl, 'game-icon xs')}${xs.percent}%</span>`).join('')}</div>
+            ${renderStanceHit(st)}
           </div>
-          ${renderStanceNotes(st)}
+          <div class="stance-side is-end">
+            <div class="stance-shares">${st.xpShares.map((xs) => `<span class="stance-share-chip">${imgTag(xs.iconUrl, 'game-icon xs')}${xs.percent}%</span>`).join('')}</div>
+            ${st.bonusEffects?.length ? `<span class="stance-note">${esc(st.bonusEffects.join(' · '))}</span>` : ''}
+          </div>
         </button>`;
       }
       // One more choice in the list: the mod picks the stance, and the one it picked keeps a coloured name.

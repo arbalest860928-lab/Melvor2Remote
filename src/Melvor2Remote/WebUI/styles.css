@@ -910,6 +910,10 @@ a.pill-btn { flex: none; display: inline-flex; align-items: center; text-decorat
 
 /* ---- Stance rows (full-width) ---- */
 .stance-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   width: 100%;
   font-family: inherit;
   text-align: left;
@@ -925,12 +929,10 @@ a.pill-btn { flex: none; display: inline-flex; align-items: center; text-decorat
   background: var(--on);
 }
 .stance-row.is-selected strong { color: var(--on-text); }
-.stance-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
+/* Two columns, each centred in the row by itself: a name without a line below it stays in the middle. */
+.stance-side { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; flex: 0 0 auto; }
+.stance-side.is-end { flex: 0 1 auto; min-width: 0; align-items: flex-end; text-align: right; }
+.stance-row strong, .stance-shares { min-height: 20px; line-height: 20px; }
 .stance-shares {
   display: flex;
   align-items: center;
@@ -948,16 +950,7 @@ a.pill-btn { flex: none; display: inline-flex; align-items: center; text-decorat
 }
 .stance-card > .stance-row:last-child { margin-bottom: 0; }
 .stance-row.is-in-use strong { color: var(--on-text); }
-.stance-notes {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 4px;
-  font-size: 13px;
-  color: var(--text);
-}
-.stance-hit { flex: 0 0 auto; font-variant-numeric: tabular-nums; }
-.stance-bonus { min-width: 0; text-align: right; }
+.stance-note { font-size: 13px; color: var(--text); font-variant-numeric: tabular-nums; }
 
 /* ---- Locked Badge ---- */
 .lock-badge {
