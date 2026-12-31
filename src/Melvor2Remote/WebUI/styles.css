@@ -60,6 +60,9 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+/* Without this, a button with no size of its own gets the browser's: 11px on iPhone, 13.3px elsewhere. */
+button { font-size: inherit; }
+
 html, body {
   width: 100%;
   height: var(--app-height);
@@ -908,6 +911,7 @@ a.pill-btn { flex: none; display: inline-flex; align-items: center; text-decorat
 /* ---- Stance rows (full-width) ---- */
 .stance-row {
   width: 100%;
+  font-family: inherit;
   text-align: left;
   border: none;
   background: var(--surface-2);
@@ -938,7 +942,7 @@ a.pill-btn { flex: none; display: inline-flex; align-items: center; text-decorat
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--text);
 }
@@ -949,7 +953,7 @@ a.pill-btn { flex: none; display: inline-flex; align-items: center; text-decorat
   justify-content: space-between;
   gap: 8px;
   margin-top: 4px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text);
 }
 .stance-hit { flex: 0 0 auto; font-variant-numeric: tabular-nums; }
