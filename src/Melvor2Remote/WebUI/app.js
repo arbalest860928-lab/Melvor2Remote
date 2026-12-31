@@ -2162,7 +2162,7 @@
       for (const st of stanceFolded ? stances.filter((x) => x.isSelected) : stances) {
         html += `<button type="button" class="stance-row ${!st.isSelected ? '' : autoStance && !stanceFolded ? 'is-in-use' : 'is-selected'}" ${stanceFolded ? 'data-fold="stance" aria-expanded="false"' : `data-stance="${esc(st.id)}"`}>
           <div class="stance-top">
-            <strong>${stanceFolded && autoStance ? `${autoName} · ` : ''}${esc(st.name)}</strong>
+            <strong>${stanceFolded && autoStance ? `<span role="img" aria-label="${T('最佳化', 'Optimal')}">${WARN_ICON}</span>` : ''}${esc(st.name)}</strong>
             <div class="stance-shares">${st.xpShares.map((xs) => `<span class="stance-share-chip">${imgTag(xs.iconUrl, 'game-icon xs')}${xs.percent}%</span>`).join('')}</div>
           </div>
           ${renderStanceNotes(st)}
