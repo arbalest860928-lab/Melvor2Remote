@@ -20,6 +20,7 @@ public sealed class RemoteHttpServer : IDisposable
     private readonly RemoteConfig _config;
     private readonly CommandDeduplicator _commands = new();
     private readonly DiscordAlertNotifier _discord;
+    private readonly UpdateChecker? _updates;
     private readonly Action<string> _log;
 
     private TcpListener? _listener;
@@ -40,13 +41,14 @@ public sealed class RemoteHttpServer : IDisposable
 
     public event Action? StateChanged;
 
-    public RemoteHttpServer(IGameBridge bridge, AuthManager auth, RemoteConfig config, Action<string>? log = null, DiscordAlertNotifier? discord = null)
+    public RemoteHttpServer(IGameBridge bridge, AuthManager auth, RemoteConfig config, Action<string>? log = null, DiscordAlertNotifier? discord = null, UpdateChecker? updates = null)
     {
         _bridge = bridge;
         _auth = auth;
         _config = config;
         _log = log ?? (_ => { });
         _discord = discord ?? new DiscordAlertNotifier(config, log: _log);
+        _updates = updates;
 
         _indexHtml = LoadEmbeddedResource("Melvor2Remote.WebUI.index.html");
         _stylesCss = LoadEmbeddedResource("Melvor2Remote.WebUI.styles.css");
@@ -504,6 +506,9 @@ public sealed class RemoteHttpServer : IDisposable
         snap.ComputerName = Environment.MachineName;
         snap.Discord = DiscordAlertNotifier.BuildSettingsDto(cfgSnap);
         ExtraContent.Apply(snap, cfgSnap.ExtraContentLevel ?? ExtraContent.DefaultLevel);
+        // About the mod itself, not extra content in the game, so it shows on every level.
+        if (_updates?.Available is { } update)
+            snap.Alerts.Insert(0, UpdateChecker.ToAlert(update, snap.Locale.StartsWith("zh", StringComparison.OrdinalIgnoreCase)));
         return snap;
     }
 

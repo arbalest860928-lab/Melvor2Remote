@@ -797,6 +797,9 @@
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
   });
 
+  const alertLink = (a) => (/^https:/.test(a.url || '')
+    ? `<a class="pill-btn sm" href="${esc(a.url)}" target="_blank" rel="noopener">${T('查看', 'View')}</a>` : '');
+
   document.getElementById('bell-btn').addEventListener('click', () => {
     const alerts = state.snapshot?.alerts || [];
     const html = alerts.length === 0
@@ -805,7 +808,7 @@
           <div class="card">
             <div class="row-between">
               <strong class="${a.severity === 'danger' ? 'red' : a.severity === 'warn' ? 'amber' : ''}">${esc(a.title)}</strong>
-              ${a.actionTab ? `<button class="pill-btn sm" data-alert-tab="${esc(a.actionTab)}" data-alert-cmd="${esc(a.actionCommand || '')}">${T('處理', 'Go')}</button>` : ''}
+              ${a.actionTab ? `<button class="pill-btn sm" data-alert-tab="${esc(a.actionTab)}" data-alert-cmd="${esc(a.actionCommand || '')}">${T('處理', 'Go')}</button>` : alertLink(a)}
             </div>
             <div class="small muted">${esc(a.detail)}</div>
           </div>`).join('');
@@ -1515,7 +1518,7 @@
           <div class="row-between">
             <strong class="${a.severity === 'danger' ? 'red' : a.severity === 'warn' ? 'amber' : ''}">${esc(a.title)}</strong>
             ${a.actionCommand ? `<button type="button" class="pill-btn sm go" data-cmd="${esc(a.actionCommand)}">${T('全部收穫', 'Harvest All')}</button>`
-              : a.actionTab ? `<button type="button" class="pill-btn sm" data-goto="${esc(a.actionTab)}">${T('前往', 'Open')}</button>` : ''}
+              : a.actionTab ? `<button type="button" class="pill-btn sm" data-goto="${esc(a.actionTab)}">${T('前往', 'Open')}</button>` : alertLink(a)}
           </div>
           <div class="small muted" style="margin-top:2px">${esc(a.detail)}</div>
         </div>`).join('');
@@ -2799,7 +2802,7 @@
       <div class="card row-between">
         <div>
           <strong>${T('危險提醒震動', 'Alert Vibration')}</strong>
-          <div class="tiny muted">${showsExtra(EXTRA_INFO) ? T('食物耗盡、單擊致死風險或倉庫已滿時提醒', 'Vibrate when food runs out, one hit could kill, or the bank is full') : T('倉庫已滿時提醒', 'Vibrate when the bank is full')}</div>
+          <div class="tiny muted">${showsExtra(EXTRA_INFO) ? T('食物耗盡、單擊致死風險、倉庫已滿或模組有重大修正時提醒', 'Vibrate when food runs out, one hit could kill, the bank is full, or the mod has an important fix') : T('倉庫已滿或模組有重大修正時提醒', 'Vibrate when the bank is full or the mod has an important fix')}</div>
         </div>
         <button type="button" class="pill-btn sm ${state.soundEnabled ? 'on' : ''}" id="sound-toggle">${state.soundEnabled ? 'ON' : 'OFF'}</button>
       </div>
@@ -2906,6 +2909,7 @@
       <label class="dc-check-row"><input type="checkbox" id="dc-idle" ${d.notifyIdle ? 'checked' : ''} /><span>${T('角色閒置超過 6 秒（材料用完或停止）', 'Character idle > 6s')}</span></label>
       <label class="dc-check-row"><input type="checkbox" id="dc-bank" ${d.notifyBankFull ? 'checked' : ''} /><span>${T('倉庫空間已滿', 'Bank full')}</span></label>
       <label class="dc-check-row"><input type="checkbox" id="dc-farm" ${d.notifyFarming ? 'checked' : ''} /><span>${T('田地可收穫', 'Farming plots ready')}</span></label>
+      <div class="tiny muted">${T('模組有重大修正時一律通知。', 'Important fixes to the mod are always announced.')}</div>
       <div class="row" style="margin-top:12px;gap:8px;flex-wrap:wrap">
         <button type="button" class="pill-btn go grow" id="dc-save-btn">${T('儲存設定', 'Save')}</button>
         <button type="button" class="pill-btn grow" id="dc-test-btn">${T('發送測試通知', 'Send Test')}</button>
