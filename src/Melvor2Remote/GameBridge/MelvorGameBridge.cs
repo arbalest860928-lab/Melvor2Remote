@@ -74,6 +74,8 @@ public sealed class MelvorGameBridge : IGameBridge
 
     private readonly GainsTracker _gains = new();
     private readonly AutoEatController _autoEat = new();
+    private readonly StanceController _stances = new();
+    private string _lastStanceError = "";
     private readonly IconCache _icons;
     private readonly DiscordAlertNotifier _discord;
 
@@ -153,6 +155,7 @@ public sealed class MelvorGameBridge : IGameBridge
         {
             _lastAutoEatTickMs = nowMs;
             TickAutoEat(game);
+            TickStance(game);
         }
 
         // Check alerts for Discord background push notifications every 3 seconds.
@@ -344,6 +347,26 @@ public sealed class MelvorGameBridge : IGameBridge
             if (ex.Message == _lastAutoEatError) return;
             _lastAutoEatError = ex.Message;
             _log($"AutoEat tick skipped: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Only on the main thread, so not while the game catches up on offline time: a stance change reaches the game's
+    /// buttons, which must not be touched from the thread that runs the catch-up.
+    /// </summary>
+    private void TickStance(Game game)
+    {
+        if (_combat == null) return;
+        try
+        {
+            if (ExtraContent.PicksStance(_config.Snapshot())) _stances.Tick(game, _combat);
+            else _stances.Reset();
+        }
+        catch (Exception ex)
+        {
+            if (ex.Message == _lastStanceError) return;
+            _lastStanceError = ex.Message;
+            _log($"Automatic stance skipped: {ex.Message}");
         }
     }
 
@@ -1061,6 +1084,7 @@ public sealed class MelvorGameBridge : IGameBridge
                     "eat_mode" => CmdEatMode(req),
                     "select_food" => CmdSelectFood(game, req.SkillId, req.ItemId),
                     "select_stance" => CmdSelectStance(req.StanceId),
+                    "stance_mode" => CmdStanceMode(game, req.StanceMode),
                     "start_fight" => CmdStartFight(req.AreaId, req.EnemyId, req.DungeonId),
                     "start_skill" => CmdStartSkill(req.SkillId, req.CategoryId, req.RecipeId),
                     "fishing_priority" => CmdFishingPriority(req.RecipeId, req.ItemId),
@@ -1179,8 +1203,21 @@ public sealed class MelvorGameBridge : IGameBridge
         if (weaponType == null) return CommandResult.Fail("No weapon type available.");
         var stance = weaponType.Stances.FirstOrDefault(s => s.Id == stanceId);
         if (stance == null) return CommandResult.Fail("Stance not available for current weapon.");
+        // A stance chosen by hand would be replaced at the next enemy, so it ends the automatic choice.
+        bool wasAutomatic = ExtraContent.PicksStance(_config.Snapshot());
+        if (wasAutomatic) _config.Update(c => c.AutoStance = false);
         _combat.Player.SetSelectedStance(weaponType, stance);
+        if (wasAutomatic) return CommandResult.Success(IsChinese(GetLocale()) ? $"姿態：{stance.DisplayName?.Text}，已停用自動選擇" : $"Stance: {stance.DisplayName?.Text}. Automatic choice is off");
         return CommandResult.Success($"Stance: {stance.DisplayName?.Text}");
+    }
+
+    private CommandResult CmdStanceMode(Game game, string? mode)
+    {
+        if (mode is not ("optimal" or "manual")) return CommandResult.Fail("Invalid stance mode.");
+        _config.Update(c => c.AutoStance = mode == "optimal");
+        _stances.Reset();
+        TickStance(game);
+        return CommandResult.Success(mode == "optimal" ? "Automatic stance ON" : "Automatic stance OFF");
     }
 
     private CommandResult CmdStartFight(string? areaId, string? enemyId, string? dungeonId)
@@ -2278,6 +2315,18 @@ public sealed class MelvorGameBridge : IGameBridge
         return list;
     }
 
+    /// <summary>The mod's own addition to the page, so a failure must not take the page down with it.</summary>
+    private List<double>? ReadStanceHitChances(Game game, WeaponType weapon)
+    {
+        try { return StanceController.ReadHitChances(game, _combat!, weapon); }
+        catch (Exception ex)
+        {
+            if (ex.Message != _lastStanceError) _log($"Stance comparison skipped: {ex.Message}");
+            _lastStanceError = ex.Message;
+            return null;
+        }
+    }
+
     private CombatSnapshotDto? BuildCombatSnapshot(Game game, bool zh)
     {
         if (_combat == null) return null;
@@ -2356,7 +2405,8 @@ public sealed class MelvorGameBridge : IGameBridge
                 Summary = plan.Summary
             },
             SelectedFood = selectedFood,
-            AvailableFoods = foods
+            AvailableFoods = foods,
+            IsStanceAutomatic = ExtraContent.PicksStance(cfg)
         };
 
         // Stances & Combat Skill XP
@@ -2365,6 +2415,8 @@ public sealed class MelvorGameBridge : IGameBridge
         if (weaponType != null)
         {
             var currentStance = _combat.Player.GetSelectedStance(weaponType);
+            var hitChances = ReadStanceHitChances(game, weaponType);
+            var matchups = StanceAdvisor.Matchups(hitChances ?? new());
             foreach (var st in weaponType.Stances)
             {
                 bool isSel = st == currentStance;
@@ -2391,10 +2443,15 @@ public sealed class MelvorGameBridge : IGameBridge
                     Name = st.DisplayName?.Text ?? st.LocalId,
                     IsSelected = isSel,
                     XpShares = shares,
-                    BonusEffects = ExtractModifierValues(st.Bonuses)
+                    BonusEffects = ExtractModifierValues(st.Bonuses),
+                    HitChance = hitChances != null ? Math.Round(hitChances[dto.Stances.Count] * 100.0, 1) : null,
+                    Matchup = hitChances != null ? matchups[dto.Stances.Count] : ""
                 });
             }
         }
+
+        bool isSlayerTask = fighting && enemyData != null && _slayer != null && _slayer.Tasks.ActiveMasters.Values.Any(m => m.CurrentTask == enemyData);
+        bool isPraying = fighting && _combat.Prayer.ActivatedPrayers.Any();
 
         // Combat Skill XP list (trained by current stance sorted first!)
         foreach (var comp in _combat.CombatExperienceComponents.Values)
@@ -2414,7 +2471,8 @@ public sealed class MelvorGameBridge : IGameBridge
                 LevelCap = comp.LevelCap,
                 Progress = Math.Clamp(prog, 0, 1),
                 XpToNext = Math.Max(0, nextLvXp - (long)currXp),
-                IsTrainedByStance = trainedSkillIds.Contains(ent.Id)
+                IsTrainedByStance = trainedSkillIds.Contains(ent.Id),
+                IsGaining = trainedSkillIds.Contains(ent.Id) || (isSlayerTask && ent == _slayer) || (isPraying && ent == _combat.Prayer.Experience.Entity)
             });
         }
         dto.CombatSkills = dto.CombatSkills.OrderByDescending(s => s.IsTrainedByStance).ToList();
@@ -2527,7 +2585,7 @@ public sealed class MelvorGameBridge : IGameBridge
                     TaskEnemyName = task?.DisplayName?.Text,
                     TaskEnemyIconUrl = task != null ? RegisterEnemyIcon(task) : null,
                     TaskAreaId = task != null ? sm.GetCurrentTaskArea(task)?.Id : null,
-                    KillsRemaining = Math.Max(0, sm.TaskLength - sm.TaskProgress),
+                    TaskProgress = sm.TaskProgress,
                     TaskLength = sm.TaskLength,
                     IsExtended = sm.IsTaskExtended,
                     RerollCostText = rerollText,

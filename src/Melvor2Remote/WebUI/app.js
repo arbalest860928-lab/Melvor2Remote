@@ -6,6 +6,7 @@
   const STORAGE_SOUND = 'm2r_sound';
   const STORAGE_HUB_SUB = 'm2r_hub_sub';
   const STORAGE_COMBAT_SUB = 'm2r_combat_sub';
+  const STORAGE_FOLDED = 'm2r_folded';
 
   const state = {
     token: localStorage.getItem(STORAGE_TOKEN) || '',
@@ -21,7 +22,7 @@
     selectedShopCatId: '',
     bankSearch: '',
     gainsWindow: 60,
-    xpCollapsed: false,
+    folded: new Set((localStorage.getItem(STORAGE_FOLDED) || '').split(',').filter(Boolean)), // Combat sections: stance, xp.
     lockedQuestsOpen: false,
     completedQuestsOpen: false,
     expandedCompCats: {},
@@ -1030,12 +1031,23 @@
     return `
       <div class="hp-block">
         <div class="hp-head">
-          <span class="muted hp-name">${esc([enemyName, c.stateLabel].filter(Boolean).join(' · '))}</span>
+          <span class="muted hp-name">${esc([enemyName, c.isSpawning ? '' : c.stateLabel].filter(Boolean).join(' · '))}</span>
           <span class="hp-value">${esc(enemyText)}</span>
         </div>
         <div class="hp-bar"><div class="hp-track"><div class="hp-fill enemy" style="width:${ePct}%"></div></div></div>
+        ${renderSlayerProgress(c)}
       </div>
       ${renderPlayerHp(c, T('我方', 'You'))}`;
+  }
+
+  // Several masters can ask for the same enemy, and one kill counts for each.
+  function renderSlayerProgress(c) {
+    if (!c.isFighting || !c.enemyId) return '';
+    return (c.slayerMasters || []).filter((m) => !m.isLocked && m.taskEnemyId === c.enemyId).map((m) => `
+        <div class="slayer-progress">
+          <span class="row">${imgTag(m.iconUrl, 'game-icon xs')}<span class="muted">${T('殺戮者任務', 'Slayer Task')}</span></span>
+          <span class="hp-value">${fmt(m.taskProgress)} / ${fmt(m.taskLength)}</span>
+        </div>`).join('');
   }
 
   function renderPlayerHp(c, name) {
@@ -1210,7 +1222,7 @@
                 <span class="icon-tile">${imgTag(s.combat.enemyIconUrl)}</span>
                 <div>
                   <div class="hero-skill-title">${esc(s.combat.areaName || T('戰鬥', 'Combat'))}</div>
-                  <div class="hero-target-sub">${esc(s.combat.enemyName || '')}</div>
+                  <div class="hero-target-sub">${esc(s.combat.isSpawning ? T('敵人', 'Enemy') : s.combat.enemyName || '')}</div>
                 </div>
               </div>
               ${modEatModeName(s.combat) ? `<span class="tiny eat-mod-tag">${WARN_ICON}${modEatModeName(s.combat)}</span>` : ''}
@@ -1820,6 +1832,22 @@
   }
 
   // ---- TAB 3: 戰鬥 (Combat) ----
+  function foldHeader(id, title, canFold = true, extra = '') {
+    if (!canFold) return `<div class="section-label">${title}</div>`;
+    const open = !state.folded.has(id);
+    return `<div class="section-label fold-header">
+      <button type="button" class="fold-title" data-fold="${id}" aria-expanded="${open}">${title}</button>${extra}
+      <button type="button" class="fold-caret" data-fold="${id}" tabindex="-1" aria-hidden="true">${open ? '▲' : '▼'}</button>
+    </div>`;
+  }
+
+  // This mod's own comparison: the game shows the chance to hit for the stance in use only.
+  function renderMatchup(st) {
+    if (st.hitChance == null || !showsExtra(EXTRA_INFO)) return '';
+    const mark = st.matchup === 'best' ? T('▲ 優勢', '▲ Best') : st.matchup === 'worst' ? T('▼ 劣勢', '▼ Worst') : '';
+    return `<div class="stance-matchup ${st.matchup === 'best' ? 'green' : st.matchup === 'worst' ? 'red' : 'muted'}">${mark ? `<strong>${mark}</strong>` : ''}<span>${T('命中機率', 'Chance to Hit')} ${st.hitChance}%</span></div>`;
+  }
+
   function renderCombat(force) {
     const el = document.getElementById('tab-combat');
     const c = state.snapshot?.combat;
@@ -1835,32 +1863,39 @@
     if (state.combatSub === 'fight') {
       html += `<div class="card">${renderDualHpBars(c)}${renderEatControls(c)}</div>`;
 
-      // Full-width Stance rows (name left, skill icons + % right, bonuses row below)
-      html += `<div class="section-label">${T('攻擊姿態', 'Stance')}</div><div class="card">`;
-      for (const st of c.stances || []) {
-        html += `<button type="button" class="stance-row ${st.isSelected ? 'is-selected' : ''}" data-stance="${esc(st.id)}">
+      // Full-width Stance rows (name left, skill icons + % right, matchup and bonuses below).
+      // Folded, only the stance in use is left. Tapping it unfolds the list instead of choosing it again.
+      const stances = c.stances || [];
+      const stanceFolded = stances.length > 1 && state.folded.has('stance');
+      const autoStance = stances.length > 1 && showsExtra(EXTRA_FEATURES)
+        ? `<button type="button" class="pill-btn sm auto-stance ${c.isStanceAutomatic ? 'on' : ''}" data-stance-mode="${c.isStanceAutomatic ? 'manual' : 'optimal'}" aria-pressed="${!!c.isStanceAutomatic}">${WARN_ICON}${T('最佳化', 'Optimal')} ${c.isStanceAutomatic ? 'ON' : 'OFF'}</button>` : '';
+      html += foldHeader('stance', T('攻擊姿態', 'Stance'), stances.length > 1, autoStance) + '<div class="card stance-card">';
+      for (const st of stanceFolded ? stances.filter((x) => x.isSelected) : stances) {
+        html += `<button type="button" class="stance-row ${st.isSelected ? 'is-selected' : ''}" ${stanceFolded ? 'data-fold="stance" aria-expanded="false"' : `data-stance="${esc(st.id)}"`}>
           <div class="stance-top">
             <strong>${esc(st.name)}</strong>
             <div class="stance-shares">${st.xpShares.map((xs) => `<span class="stance-share-chip">${imgTag(xs.iconUrl, 'game-icon xs')}${xs.percent}%</span>`).join('')}</div>
           </div>
+          ${renderMatchup(st)}
           ${st.bonusEffects?.length ? `<div class="stance-bonus">${esc(st.bonusEffects.join(' · '))}</div>` : ''}
         </button>`;
       }
       html += `</div>`;
 
       // Collapsible Combat Skill XP (trained by active stance first, with "再 OOO XP 升級")
-      html += `<div class="section-label" style="cursor:pointer" id="xp-toggle">
-        <span>${T('戰鬥技能經驗', 'Combat XP')}</span><span>${state.xpCollapsed ? '▼' : '▲'}</span>
-      </div>`;
-      if (!state.xpCollapsed) {
+      // Folded, only the skills that gain XP right now are left.
+      const xpFolded = state.folded.has('xp');
+      const xpSkills = (c.combatSkills || []).filter((sk) => !xpFolded || sk.isGaining);
+      html += foldHeader('xp', T('戰鬥技能經驗', 'Combat XP'));
+      if (xpSkills.length) {
         html += `<div class="card">`;
-        for (const sk of c.combatSkills || []) {
+        for (const sk of xpSkills) {
           html += `<div style="margin-bottom:8px">
             <div class="row-between">
-              <div class="row">${imgTag(sk.iconUrl, 'game-icon sm')}<span class="${sk.isTrainedByStance ? 'bold' : ''}">${esc(sk.name)} Lv.${sk.level}</span></div>
-              ${sk.isTrainedByStance ? `<span class="small muted">${T('再', '')} ${fmt(sk.xpToNext)} XP ${T('升級', 'to next')}</span>` : ''}
+              <div class="row">${imgTag(sk.iconUrl, 'game-icon sm')}<span class="${sk.isGaining ? 'bold' : ''}">${esc(sk.name)} Lv.${sk.level}</span></div>
+              ${sk.isGaining ? `<span class="small muted">${T('再', '')} ${fmt(sk.xpToNext)} XP ${T('升級', 'to next')}</span>` : ''}
             </div>
-            <div class="prog-track" style="margin-top:4px"><div class="prog-fill ${sk.isTrainedByStance ? '' : 'green'}" style="width:${Math.round(sk.progress * 100)}%"></div></div>
+            <div class="prog-track" style="margin-top:4px"><div class="prog-fill ${sk.isGaining ? '' : 'green'}" style="width:${Math.round(sk.progress * 100)}%"></div></div>
           </div>`;
         }
         html += `</div>`;
@@ -1928,13 +1963,13 @@
         html += `<div class="card">
           <div class="row-between">
             <div class="row">${imgTag(sm.iconUrl, 'game-icon sm')}<strong>${esc(sm.name)}</strong></div>
-            <button type="button" class="pill-btn sm ${sm.autoSlayerEnabled ? 'on' : ''}" data-slayer-id="${esc(sm.id)}" data-slayer-op="toggle_auto">Auto ${sm.autoSlayerEnabled ? 'ON' : 'OFF'}</button>
+            <button type="button" class="pill-btn sm slayer-side ${sm.autoSlayerEnabled ? 'on' : ''}" data-slayer-id="${esc(sm.id)}" data-slayer-op="toggle_auto">Auto ${sm.autoSlayerEnabled ? 'ON' : 'OFF'}</button>
           </div>
-          ${sm.taskEnemyName ? `<div class="row-between" style="margin-top:8px">
-                <div class="row">${imgTag(sm.taskEnemyIconUrl, 'game-icon sm')}<span>${esc(sm.taskEnemyName)} (${sm.killsRemaining}/${sm.taskLength})</span></div>
-                <button type="button" class="pill-btn sm go" data-slayer-id="${esc(sm.id)}" data-slayer-op="fight">${T('立即戰鬥', 'Fight Now')}</button>
+          ${sm.taskEnemyName ? `<div class="row-between" style="margin-top:14px">
+                <div class="row">${imgTag(sm.taskEnemyIconUrl, 'game-icon sm')}<span>${esc(sm.taskEnemyName)} (${fmt(sm.taskProgress)}/${fmt(sm.taskLength)})</span></div>
+                <button type="button" class="pill-btn sm slayer-side go" data-slayer-id="${esc(sm.id)}" data-slayer-op="fight">${T('立即戰鬥', 'Fight Now')}</button>
               </div>
-              <div class="row" style="margin-top:8px;gap:6px">
+              <div class="row" style="margin-top:14px;gap:6px">
                 <button type="button" class="pill-btn sm" data-slayer-id="${esc(sm.id)}" data-slayer-op="reroll" ${sm.canAffordReroll ? '' : 'disabled'}>${T('重擲', 'Reroll')} (${sm.rerollCostText})</button>
                 <button type="button" class="pill-btn sm" data-slayer-id="${esc(sm.id)}" data-slayer-op="extend" ${sm.canAffordExtend ? '' : 'disabled'}>${T('延長', 'Extend')} (${sm.extendCostText})</button>
               </div>`
@@ -1944,21 +1979,39 @@
     }
 
     patchHtml(el, html);
-    el.querySelectorAll('[data-csub]').forEach((b) => on(b, 'click', () => {
-      state.combatSub = b.dataset.csub;
-      localStorage.setItem(STORAGE_COMBAT_SUB, state.combatSub);
+    const showSub = (sub) => {
+      state.combatSub = sub;
+      localStorage.setItem(STORAGE_COMBAT_SUB, sub);
+      renderCombat(true);
+    };
+    el.querySelectorAll('[data-csub]').forEach((b) => on(b, 'click', () => showSub(b.dataset.csub)));
+    el.querySelectorAll('[data-stance]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'select_stance', stanceId: b.dataset.stance })));
+    el.querySelectorAll('[data-stance-mode]').forEach((b) => on(b, 'click', async () => {
+      const mode = b.dataset.stanceMode;
+      if (!await sendCommand({ action: 'stance_mode', stanceMode: mode }, true)) return;
+      if (mode === 'optimal') showToast(T('非遊戲原有功能，會自動換姿態，獲得經驗的技能也會改變', 'Not a game feature; it changes your stance, and with it which skills gain XP'), false, 5000);
+      else showToast(T('已停用自動選擇姿態', 'Automatic stance is off'));
+    }));
+    el.querySelectorAll('[data-fold]').forEach((b) => on(b, 'click', () => {
+      const id = b.dataset.fold;
+      if (!state.folded.delete(id)) state.folded.add(id);
+      localStorage.setItem(STORAGE_FOLDED, [...state.folded].join(','));
       renderCombat(true);
     }));
-    el.querySelectorAll('[data-stance]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'select_stance', stanceId: b.dataset.stance })));
-    const xpTog = document.getElementById('xp-toggle');
-    if (xpTog) on(xpTog, 'click', () => { state.xpCollapsed = !state.xpCollapsed; renderCombat(true); });
     el.querySelectorAll('[data-acat]').forEach((b) => on(b, 'click', () => { state.selectedAreaCatId = b.dataset.acat; renderCombat(true); }));
     el.querySelectorAll('[data-fight-enemy]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'start_fight', areaId: b.dataset.fightArea, enemyId: b.dataset.fightEnemy })));
     el.querySelectorAll('[data-dungeon]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'start_fight', dungeonId: b.dataset.dungeon })));
     el.querySelectorAll('[data-loadout]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'swap_loadout', loadoutId: b.dataset.loadout })));
     el.querySelectorAll('[data-gear-slot]').forEach((b) => on(b, 'click', () => openGearSlotModal(b.dataset.gearSlot)));
     el.querySelectorAll('[data-buff-id]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'toggle_buff', buffType: b.dataset.buffType, buffId: b.dataset.buffId })));
-    el.querySelectorAll('[data-slayer-op]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'slayer_action', masterId: b.dataset.slayerId, buffType: b.dataset.slayerOp })));
+    el.querySelectorAll('[data-slayer-op]').forEach((b) => on(b, 'click', async () => {
+      const op = b.dataset.slayerOp;
+      const ok = await sendCommand({ action: 'slayer_action', masterId: b.dataset.slayerId, buffType: op });
+      // The player may have gone elsewhere while the game answered.
+      if (!ok || op !== 'fight' || state.tab !== 'combat' || state.combatSub !== 'slayer') return;
+      showSub('fight');
+      document.getElementById('main-scroll').scrollTop = 0;
+    }));
     wireCommonButtons(el);
   }
 
@@ -2490,8 +2543,8 @@
       <strong>${T('模組額外內容', 'Extra mod content')}</strong>
       <div class="level-list" role="radiogroup" aria-label="${T('模組額外內容', 'Extra mod content')}">
         ${row(0, T('只有遊戲內容', 'Game only'), T('只顯示遊戲本身提供的內容', 'Only what the game itself provides'))}
-        ${row(1, T('加上資訊', 'Add information'), T('食物與閒置提醒、可做數量、產能、倉庫分類', 'Food and idle alerts, how many you can make, gains, bank sorting'))}
-        ${row(2, `${T('加上功能', 'Add features')}${WARN_ICON}`, T('進食策略、全部收穫、修理危急圍欄、裝備解鎖所需物品；可能影響遊戲玩法', 'Eating strategy, harvest all, repair critical enclosures, equip what an entry needs; can affect gameplay'))}
+        ${row(1, T('加上資訊', 'Add information'), T('食物與閒置提醒、可做數量、產能、倉庫分類、優勢與劣勢姿態', 'Food and idle alerts, how many you can make, gains, bank sorting, best and worst stance'))}
+        ${row(2, `${T('加上功能', 'Add features')}${WARN_ICON}`, T('進食策略、自動選擇姿態、全部收穫、修理危急圍欄、裝備解鎖所需物品；可能影響遊戲玩法', 'Eating strategy, automatic stance, harvest all, repair critical enclosures, equip what an entry needs; can affect gameplay'))}
       </div>
     </div>`;
   }
