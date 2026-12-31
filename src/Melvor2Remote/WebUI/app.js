@@ -242,15 +242,33 @@
     mainScroll.addEventListener('touchstart', markScrolling, { passive: true });
     mainScroll.addEventListener('touchmove', markScrolling, { passive: true });
     mainScroll.addEventListener('scroll', markScrolling, { passive: true });
-    mainScroll.addEventListener('scroll', updateOfflinePill, { passive: true });
   }
 
-  // The title row, which shows the connection, can be covered by the page. A lost connection must still be seen.
-  function updateOfflinePill() {
-    const covered = mainScroll.scrollTop > document.getElementById('top-header').offsetHeight / 2;
-    const text = covered && !state.lastConnectedOk && state.snapshot ? T('重連中', 'Reconnecting') : '';
-    const pill = document.getElementById('offline-pill');
-    if (pill.textContent !== text) pill.textContent = text;
+  // How the phone and the game are connected: colour, name of the state, text beside the name, and text when it has just changed.
+  function connectionStatus() {
+    const snap = state.snapshot;
+    if (!state.lastConnectedOk) return ['err', 'lost', T('重連中', 'Reconnecting')];
+    if (snap?.isComputingOffline) return ['warn', 'offline', T('計算離線中', 'Offline calc')];
+    if (snap && !snap.allowControls) return ['warn', 'view', T('唯讀', 'View only')];
+    return ['ok', 'ok', '', T('已連線', 'Connected')]; // Healthy: the dot alone is enough, except right after a change.
+  }
+
+  // The page can cover the title row, which shows the connection. A change then floats above everything for a moment.
+  const STATUS_FLOAT_MS = 4000;
+  function floatStatusChange([colour, name, text, changedText]) {
+    const last = state.shownStatus;
+    state.shownStatus = name;
+    if (last == null || last === name) return;
+    const el = document.getElementById('status-float');
+    const pill = document.querySelector('#top-header .char-pill').getBoundingClientRect();
+    const cover = Math.max(document.getElementById('main-content').getBoundingClientRect().top, 0);
+    if (cover >= pill.bottom) { el.classList.remove('show'); return; } // The title row is in view and shows it.
+    document.getElementById('float-dot').className = 'status-dot ' + colour;
+    document.getElementById('float-char').textContent = state.snapshot?.characterName || 'Melvor2';
+    document.getElementById('float-text').textContent = changedText || text;
+    el.classList.add('show');
+    clearTimeout(state.statusFloatTimer);
+    state.statusFloatTimer = setTimeout(() => el.classList.remove('show'), STATUS_FLOAT_MS);
   }
 
   // After another skill or category is chosen from the floating tabs, its list starts right below them.
@@ -799,37 +817,12 @@
   }
 
   function updateHeader() {
-    updateOfflinePill();
     document.getElementById('header-title').textContent = getHeaderTitle();
-    const snap = state.snapshot;
-    const dot = document.getElementById('status-dot');
-    const charEl = document.getElementById('header-char');
-    const statusEl = document.getElementById('header-status-text');
-
-    charEl.textContent = snap?.characterName || 'Melvor2';
-    dot.className = 'status-dot';
-    if (!state.lastConnectedOk) {
-      dot.classList.add('err');
-      statusEl.textContent = T('重連中', 'Reconnecting');
-    } else if (snap?.isComputingOffline) {
-      dot.classList.add('warn');
-      statusEl.textContent = T('計算離線中', 'Offline calc');
-    } else if (snap && !snap.allowControls) {
-      dot.classList.add('warn');
-      statusEl.textContent = T('唯讀', 'View only');
-    } else {
-      dot.classList.add('ok');
-      statusEl.textContent = ''; // Healthy state shows dot only (NO "Live" text!)
-    }
-
-    const alertCount = snap?.alerts?.length || 0;
-    const badge = document.getElementById('bell-badge');
-    if (alertCount > 0) {
-      badge.textContent = String(alertCount);
-      badge.classList.remove('hidden');
-    } else {
-      badge.classList.add('hidden');
-    }
+    const status = connectionStatus();
+    document.getElementById('status-dot').className = 'status-dot ' + status[0];
+    document.getElementById('header-status-text').textContent = status[2];
+    document.getElementById('header-char').textContent = state.snapshot?.characterName || 'Melvor2';
+    if (state.snapshot) floatStatusChange(status);
   }
 
   function switchTab(tab) {
@@ -844,7 +837,7 @@
     });
     updateHeader();
     renderCurrentTab(true);
-    // Another tab starts with its title in view. Pressing the current one again goes back up to the title and the bell.
+    // Another tab starts with its title in view. Pressing the current one again goes back up to the title.
     if (changed) mainScroll.scrollTop = 0;
     else mainScroll.scrollTo({ top: 0, behavior: 'smooth' });
     fetchTabData(tab);
@@ -856,28 +849,6 @@
 
   const alertLink = (a) => (/^https:/.test(a.url || '')
     ? `<a class="pill-btn sm" href="${esc(a.url)}" target="_blank" rel="noopener">${T('查看', 'View')}</a>` : '');
-
-  document.getElementById('bell-btn').addEventListener('click', () => {
-    const alerts = state.snapshot?.alerts || [];
-    const html = alerts.length === 0
-      ? `<p class="muted" style="text-align:center">${T('目前沒有待處理提醒', 'No active alerts')}</p>`
-      : alerts.map((a) => `
-          <div class="card">
-            <div class="row-between">
-              <strong class="${a.severity === 'danger' ? 'red' : a.severity === 'warn' ? 'amber' : ''}">${esc(a.title)}</strong>
-              ${a.actionTab ? `<button class="pill-btn sm" data-alert-tab="${esc(a.actionTab)}" data-alert-cmd="${esc(a.actionCommand || '')}">${T('處理', 'Go')}</button>` : alertLink(a)}
-            </div>
-            <div class="small muted">${esc(a.detail)}</div>
-          </div>`).join('');
-    openModal(T('提醒通知', 'Alerts'), html);
-    document.querySelectorAll('[data-alert-tab]').forEach((b) => {
-      b.addEventListener('click', async () => {
-        closeModal();
-        if (b.dataset.alertCmd) await sendCommand({ action: b.dataset.alertCmd });
-        switchTab(b.dataset.alertTab);
-      });
-    });
-  });
 
   // ---- Data Fetching ----
   async function fetchTabData(tab) {

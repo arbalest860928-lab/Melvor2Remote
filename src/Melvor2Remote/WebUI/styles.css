@@ -208,7 +208,7 @@ html, body {
   top: 0;
   z-index: 0;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
   gap: 10px;
   padding: calc(var(--top-clear) + 12px) 18px 18px;
@@ -251,7 +251,7 @@ html, body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 106px;
+  max-width: 160px;
 }
 .header-status-text {
   font-size: 12px;
@@ -266,11 +266,6 @@ html, body {
   color: var(--text);
   white-space: nowrap;
   line-height: 1.15;
-}
-
-.header-right {
-  display: flex;
-  justify-content: flex-end;
 }
 
 .icon-circle-btn {
@@ -288,23 +283,6 @@ html, body {
   cursor: pointer;
 }
 .icon-circle-btn.small { width: 36px; height: 36px; font-size: 14px; background: var(--btn); }
-.bell-badge {
-  position: absolute;
-  top: -2px;
-  right: -2px;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  border-radius: var(--pill);
-  background: #c4312d;
-  color: #fff;
-  font-size: 10px;
-  font-weight: 700;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
 /* ---- Independent scrollable content (forces iOS WebKit to anchor bottom nav flush) ---- */
 .main-scroll {
   flex: 1 1 0%;
@@ -333,27 +311,30 @@ html, body {
   background: var(--bg);
   pointer-events: none;
 }
-/* Only while the connection is lost and the title, which normally says so, is covered. */
-.offline-pill {
+/* A connection change while the title row is covered: the same pill, in the same corner, above everything else. */
+.status-float {
   position: absolute;
-  z-index: 5;
-  left: 50%;
-  bottom: calc(var(--nav-bottom) + 72px);
-  transform: translateX(-50%);
-  padding: 7px 16px;
-  border-radius: var(--pill);
-  background: var(--stop);
-  color: var(--stop-text);
-  font-size: 13px;
-  font-weight: 600;
+  z-index: 6;
+  top: calc(var(--top-clear) + 8px);
+  right: 18px;
+  max-width: calc(100% - 36px);
+  border: 1px solid var(--glass-edge);
+  background: var(--btn);
+  font-size: 14px;
+  font-weight: 700;
   white-space: nowrap;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
   pointer-events: none;
+  visibility: hidden;
+  opacity: 0;
+  transform: translateY(-14px);
+  transition: opacity 0.2s ease, transform 0.2s ease, visibility 0.2s;
 }
-.offline-pill:empty { display: none; }
+.status-float.show { visibility: visible; opacity: 1; transform: none; }
+.status-dot.ok ~ .header-status-text { color: var(--green); }
 
 /* ---- Floating glass layers ---- */
-.bottom-nav, .skill-bar, .modal-sheet, .dropdown {
+.bottom-nav, .modal-sheet, .dropdown {
   border: 1px solid var(--glass-edge);
   box-shadow: var(--glass-shadow);
   -webkit-backdrop-filter: blur(18px) saturate(1.7);
@@ -680,23 +661,19 @@ a.pill-btn { flex: none; display: inline-flex; align-items: center; text-decorat
 .tab-level .prog-track { display: block; height: 4px; }
 .tab-level .prog-fill { display: block; }
 
-/* ---- Skill and category tabs, floating over the list like the navigation bar ---- */
+/* ---- Skill and category tabs: separate buttons that stay on top ----
+   The list fades out behind them. Without that, its text would show between the buttons, which have the colour of the cards. */
 .skill-bar {
   position: sticky;
   z-index: 3;
-  top: calc(var(--top-clear) + 6px);
-  margin: 0 -2px 12px;
-  padding: 4px;
-  border-radius: 26px;
-  background: var(--glass-sheet);
-  overflow: hidden;
-  --text-muted: #dbd5c6;
+  top: var(--top-clear);
+  margin: 0 -16px;
+  padding: 6px 16px 14px;
+  background: linear-gradient(var(--bg) calc(100% - 20px), transparent);
+  pointer-events: none;
 }
-.skill-bar .h-tabs { padding: 0; border-radius: 22px; }
-.skill-bar .skill-cat-tabs { margin-top: 3px; }
-.skill-bar .h-tab { background: transparent; }
-.skill-bar .h-tab.is-active { background: rgba(0, 0, 0, 0.3); }
-.skill-bar .h-tab.is-open { border-radius: 22px; }
+.skill-bar .h-tabs { margin: 0 -16px; padding: 0 16px; pointer-events: auto; }
+.skill-bar .skill-cat-tabs { margin-top: 6px; }
 
 /* ---- Segmented bar ---- */
 .seg-bar {
