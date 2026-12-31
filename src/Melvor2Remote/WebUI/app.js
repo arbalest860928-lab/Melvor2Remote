@@ -272,8 +272,35 @@
   syncAppHeight();
   window.addEventListener('resize', syncAppHeight);
   window.addEventListener('pageshow', syncAppHeight);
-  // iOS can leave the page shifted up after the on-screen keyboard closes.
-  document.addEventListener('focusout', () => setTimeout(() => window.scrollTo(0, 0), 50));
+
+  // ---- On-screen keyboard ----
+  // iOS lays the keyboard over the page without making the page any smaller, so a sheet docked to the bottom
+  // ends up behind it. Only visualViewport tells what is left to see; the CSS keeps sheets inside that part.
+  const isTyping = () => !!document.activeElement?.matches('input:not([type="checkbox"]):not([type="range"]), textarea');
+  function syncKeyboard() {
+    const view = window.visualViewport;
+    if (!view) return;
+    const root = document.documentElement;
+    // The smaller gaps are browser bars, or iOS 26 leaving the view a little short after the keyboard closes.
+    const open = isTyping() && Math.abs(view.scale - 1) < 0.01 && root.clientHeight - view.height > 120;
+    const opened = open && !root.classList.contains('keyboard-open');
+    root.classList.toggle('keyboard-open', open);
+    if (!open) return;
+    root.style.setProperty('--visible-top', view.offsetTop + 'px');
+    root.style.setProperty('--visible-bottom', view.offsetTop + view.height + 'px');
+    if (opened) document.activeElement.scrollIntoView({ block: 'nearest' });
+  }
+  // iOS can report the old offset while the keyboard is still moving (WebKit bug 237851), so look again later.
+  const syncKeyboardSoon = () => [0, 100, 350].forEach((ms) => setTimeout(syncKeyboard, ms));
+  window.visualViewport?.addEventListener('resize', syncKeyboardSoon);
+  window.visualViewport?.addEventListener('scroll', syncKeyboard);
+  document.addEventListener('focusin', syncKeyboardSoon);
+  document.addEventListener('focusout', () => setTimeout(() => {
+    syncKeyboard();
+    // iOS can leave the page shifted up after the keyboard closes. Going from one field to the next also ends up
+    // here, and moving the page back then would hide the field iOS has just brought into view.
+    if (!isTyping()) window.scrollTo(0, 0);
+  }, 50));
 
   // ---- API Helper ----
   async function apiFetch(url, opts = {}) {
