@@ -71,6 +71,7 @@ public sealed class CommandRequest
     public int Quantity { get; set; }
     public bool Flag { get; set; }
     public string? EatMode { get; set; }
+    public string? StanceMode { get; set; } // manual | optimal
     public int CustomPercent { get; set; } = 25;
     public int WindowMinutes { get; set; } = 60;
     public int Level { get; set; } = -1; // For "extra_level".
@@ -198,6 +199,8 @@ public sealed class CombatSnapshotDto
     public FoodSlotDto? SelectedFood { get; set; }
     public List<FoodSlotDto> AvailableFoods { get; set; } = new();
     public List<StanceDto> Stances { get; set; } = new();
+    /// <summary>The mod picks the stance with the best chance to hit each enemy.</summary>
+    public bool IsStanceAutomatic { get; set; }
     public List<CombatSkillXpDto> CombatSkills { get; set; } = new();
     public List<LoadoutDto> Loadouts { get; set; } = new();
     public List<EquipmentSlotSummaryDto> EquipmentSlots { get; set; } = new();
@@ -238,6 +241,9 @@ public sealed class StanceDto
     public bool IsSelected { get; set; }
     public List<StanceXpShareDto> XpShares { get; set; } = new();
     public List<string> BonusEffects { get; set; } = new();
+    /// <summary>Against the current enemy, in percent. Null without one.</summary>
+    public double? HitChance { get; set; }
+    public string Matchup { get; set; } = ""; // best | worst | ""
 }
 
 public sealed class StanceXpShareDto
@@ -258,6 +264,8 @@ public sealed class CombatSkillXpDto
     public double Progress { get; set; } // 0..1
     public long XpToNext { get; set; }
     public bool IsTrainedByStance { get; set; }
+    /// <summary>Gains experience from the current fight: by the stance, a slayer task or a prayer in use.</summary>
+    public bool IsGaining { get; set; }
 }
 
 public sealed class LoadoutDto
@@ -356,7 +364,7 @@ public sealed class SlayerMasterDto
     public string? TaskEnemyName { get; set; }
     public string? TaskEnemyIconUrl { get; set; }
     public string? TaskAreaId { get; set; }
-    public int KillsRemaining { get; set; }
+    public int TaskProgress { get; set; } // Kills done, counting up as in the game.
     public int TaskLength { get; set; }
     public bool IsExtended { get; set; }
     public string RerollCostText { get; set; } = "";

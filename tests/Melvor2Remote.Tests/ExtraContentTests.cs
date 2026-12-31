@@ -117,6 +117,7 @@ public class ExtraContentTests : IDisposable
         var gameOnly = await Snapshot();
         Assert.Equal(gameOnly.Combat!.EnemyMaxHit, gameOnly.Combat.EnemyMaxHitInclCrit);
         Assert.False(gameOnly.Combat.CanBeOneShot);
+        Assert.All(gameOnly.Combat.Stances, x => Assert.True(x.HitChance == null && x.Matchup == ""));
         Assert.Null(gameOnly.RanchingSummary.FeedSeconds);
         Assert.Null(gameOnly.RanchingSummary.CriticalRepair);
         Assert.Empty(gameOnly.Gains.Items);

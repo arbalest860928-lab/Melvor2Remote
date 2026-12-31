@@ -557,6 +557,18 @@ html, body {
 .silhouette { display: inline-flex; flex: 0 0 auto; border-radius: 4px; background: #6b6358; }
 .silhouette .game-icon { filter: brightness(0); background: none; }
 .icon-tile > .silhouette { width: 100%; height: 100%; }
+.fold-header { justify-content: flex-start; gap: 4px; }
+.fold-title, .fold-caret {
+  appearance: none;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.fold-title { flex: 1; padding: 6px 0; text-align: left; }
+.fold-caret { min-width: 36px; min-height: 36px; padding: 0; font-size: 13px; color: var(--text-muted); text-align: right; }
+
 .icon-tile:has(> .silhouette) { background: #6b6358; }
 .lock-icon { display: inline-flex; align-items: center; justify-content: center; font-size: 15px; }
 .lock-icon.sm { font-size: 12px; }
@@ -582,6 +594,8 @@ html, body {
 .pill-btn.on { background: var(--on); color: var(--on-text); }
 .pill-btn.sm { min-height: 36px; padding: 6px 12px; font-size: 13px; }
 .qty-quick-grid .pill-btn.sm { padding: 6px 9px; }
+/* Stacked at the edge of a slayer card: the same width whatever the text. */
+.pill-btn.slayer-side { flex: 0 0 auto; min-width: 88px; text-align: center; }
 .pill-btn.full { width: 100%; padding: 11px 16px; }
 .pill-btn.grow { min-height: 40px; }
 .pill-btn:disabled { opacity: 0.45; cursor: not-allowed; }
@@ -694,6 +708,8 @@ html, body {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
+.slayer-progress { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; font-size: 13px; }
+.slayer-progress > .row { gap: 6px; min-width: 0; }
 .hp-bar { position: relative; }
 .hp-track {
   height: 10px;
@@ -893,6 +909,15 @@ html, body {
   font-weight: 600;
   color: var(--text);
 }
+.stance-card > .stance-row:last-child { margin-bottom: 0; }
+.stance-matchup {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.stance-row.is-selected .stance-matchup > strong { color: inherit; }
 .stance-bonus {
   margin-top: 4px;
   font-size: 12px;
