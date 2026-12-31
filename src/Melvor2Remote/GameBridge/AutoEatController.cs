@@ -30,6 +30,13 @@ public static class AutoEatPlanner
 {
     public const double MinimumSafetyFloorRatio = 0.05;
 
+    /// <summary>
+    /// The enemy hit to plan for. The basic max hit misses special attacks that hit harder, and the game's own figure
+    /// is lower with resistance. The higher one never makes the player eat later than the basic max hit alone.
+    /// </summary>
+    public static int EnemyHitToPlanFor(int basicMaxHit, int? maxHitOverAllAttacks) =>
+        Math.Max(0, Math.Max(basicMaxHit, maxHitOverAllAttacks ?? 0));
+
     public static AutoEatPlan Compute(
         AutoEatMode mode,
         int customPercent,

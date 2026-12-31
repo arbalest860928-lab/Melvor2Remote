@@ -3525,7 +3525,10 @@ public sealed class MelvorGameBridge : IGameBridge
         critMult = 1.0;
         var st = combat.Enemy.Stats;
         if (st == null) return;
-        maxHit = Math.Max(0, st.MaxHit.Value);
+        int? overAllAttacks = null;
+        // Also runs on the thread that catches up offline, where the enemy can change in between. The basic hit still counts then.
+        try { overAllAttacks = CombatDetailsReader.ReadMaxHit(combat.Enemy); } catch { }
+        maxHit = AutoEatPlanner.EnemyHitToPlanFor(st.MaxHit.Value, overAllAttacks);
         critChance = Math.Max(0, st.CriticalHitChance.Value);
         critMult = Math.Max(1.0, st.CriticalHitMultiplier.Value);
     }
