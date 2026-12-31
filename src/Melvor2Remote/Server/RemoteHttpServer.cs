@@ -28,6 +28,8 @@ public sealed class RemoteHttpServer : IDisposable
     private CancellationTokenSource? _cts;
     private IPAddress? _allowedInterfaceIp;
     private int _port;
+    /// <summary>By local port; see <see cref="TailscaleServe"/>.</summary>
+    private IReadOnlyDictionary<int, string> _httpsUrls = new Dictionary<int, string>();
     private readonly object _stateLock = new();
 
     private readonly byte[] _indexHtml;
@@ -76,10 +78,29 @@ public sealed class RemoteHttpServer : IDisposable
         _appIcons["/apple-touch-icon.png"] = _appIcons["/app-icon-180.png"];
     }
 
-    public string GetPairingUrl()
+    /// <summary>
+    /// The address for the phone. With Tailscale chosen and "tailscale serve" set up, that is the HTTPS one:
+    /// only from there can the page keep a copy of itself and switch between devices.
+    /// </summary>
+    public string GetBaseUrl()
     {
-        string ip = BoundIp;
-        return $"http://{ip}:{Port}/?pair={_auth.CurrentPairingCode}";
+        lock (_stateLock)
+        {
+            if (_allowedInterfaceIp != null && NetworkDiscovery.IsTailscaleAddress(_allowedInterfaceIp) &&
+                _httpsUrls.TryGetValue(_port, out string? https)) return https;
+        }
+        return $"http://{BoundIp}:{Port}/";
+    }
+
+    public string GetPairingUrl() => $"{GetBaseUrl()}?pair={_auth.CurrentPairingCode}";
+
+    /// <summary>Looks up the HTTPS address again and raises <see cref="StateChanged"/> if it is another one.</summary>
+    public async Task CheckHttpsAddressAsync(Func<Task<IReadOnlyDictionary<int, string>>>? read = null)
+    {
+        string before = GetBaseUrl();
+        var urls = await Task.Run(read ?? TailscaleServe.ReadAsync).ConfigureAwait(false);
+        lock (_stateLock) _httpsUrls = urls;
+        if (GetBaseUrl() != before) StateChanged?.Invoke();
     }
 
     public void Start(string interfaceIp, int port = 17842)
