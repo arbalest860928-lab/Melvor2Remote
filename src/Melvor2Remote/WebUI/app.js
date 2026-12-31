@@ -1385,14 +1385,13 @@
     </div>`;
   }
 
-  // Several masters can ask for the same enemy, and one kill counts for each.
+  // On the left only: a count at the right edge reads like another health value. Several masters can ask for the same
+  // enemy, and one kill counts for each.
   function renderSlayerProgress(c) {
     if (!c.isFighting || !c.enemyId) return '';
-    return (c.slayerMasters || []).filter((m) => !m.isLocked && m.taskEnemyId === c.enemyId).map((m) => `
-        <div class="slayer-progress">
-          <span class="row">${imgTag(m.iconUrl, 'game-icon xs')}<span class="muted">${T('殺戮者任務', 'Slayer Task')}</span></span>
-          <span class="hp-value">${fmt(m.taskProgress)} / ${fmt(m.taskLength)}</span>
-        </div>`).join('');
+    const tasks = (c.slayerMasters || []).filter((m) => !m.isLocked && m.taskEnemyId === c.enemyId);
+    if (!tasks.length) return '';
+    return `<div class="slayer-progress muted">${T('殺戮者', 'Slayer')} ${tasks.map((m) => `(${fmt(m.taskProgress)}/${fmt(m.taskLength)})`).join(' ')}</div>`;
   }
 
   function renderPlayerHp(c, name) {
