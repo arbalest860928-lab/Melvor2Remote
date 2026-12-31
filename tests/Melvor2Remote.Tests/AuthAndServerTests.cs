@@ -160,6 +160,23 @@ public class AuthAndServerTests : IDisposable
     }
 
     [Fact]
+    public async Task Page_CarriesTheIdThatPageJsonAndSnapshotsReport()
+    {
+        var info = await _http.GetFromJsonAsync<JsonElement>("/page.json");
+        string id = info.GetProperty("id").GetString()!;
+        Assert.Contains($"<meta name=\"m2r-page\" content=\"{ModVersion.Current} {id}\" />", await _http.GetStringAsync("/"));
+        foreach (var file in info.GetProperty("files").EnumerateArray())
+            Assert.Equal(HttpStatusCode.OK, (await _http.GetAsync(file.GetString())).StatusCode);
+
+        string token = (await (await _http.PostAsJsonAsync("/api/auth/pair", new { code = _auth.CurrentPairingCode }))
+            .Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString()!;
+        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        var snapshot = await _http.GetFromJsonAsync<JsonElement>("/api/snapshot");
+        Assert.Equal(id, snapshot.GetProperty("pageId").GetString());
+        Assert.Equal(ModVersion.Current, snapshot.GetProperty("serverVersion").GetString());
+    }
+
+    [Fact]
     public async Task Ping_NeedsAPairedPhone()
     {
         Assert.Equal(HttpStatusCode.Unauthorized, (await _http.GetAsync("/api/ping")).StatusCode);
