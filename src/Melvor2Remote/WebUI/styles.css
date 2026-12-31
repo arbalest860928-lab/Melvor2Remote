@@ -1168,6 +1168,14 @@ html, body {
   overflow: hidden;
   padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
 }
+/* The on-screen keyboard covers part of the page: keep sheets and the pairing card in the rest (see syncKeyboard). */
+.keyboard-open .modal-backdrop, .keyboard-open .pair-screen {
+  padding-top: calc(var(--visible-top) + 8px);
+  padding-bottom: calc(var(--app-height) - var(--visible-bottom) + 8px);
+}
+.keyboard-open .modal-sheet { max-height: 100%; margin-bottom: 0; padding-bottom: 12px; }
+.keyboard-open .pair-screen { align-items: flex-start; overflow-y: auto; }
+.keyboard-open .pair-card { margin: auto; }
 .modal-header {
   display: flex;
   align-items: center;
