@@ -148,4 +148,36 @@ public class AutoEatMathTests
             }
         }
     }
+
+    [Theory]
+    [InlineData(48, 90, 90)]   // A special attack hits harder than the basic one.
+    [InlineData(48, 40, 48)]   // Resistance lowers the game's figure: keep the old, higher one.
+    [InlineData(48, null, 48)] // No target yet.
+    [InlineData(-5, null, 0)]
+    public void EnemyHitToPlanFor_IsTheHigherOne(int basic, int? overAllAttacks, int expected) =>
+        Assert.Equal(expected, AutoEatPlanner.EnemyHitToPlanFor(basic, overAllAttacks));
+
+    [Fact]
+    public void PlanningForAllAttacks_NeverEatsLaterThanTheBasicHitAlone()
+    {
+        var rnd = new Random(7);
+        int earlier = 0;
+        for (int i = 0; i < 20000; i++)
+        {
+            int maxHp = rnd.Next(10, 3000), hp = rnd.Next(1, maxHp + 1), basic = rnd.Next(0, 1500);
+            int? all = rnd.Next(5) == 0 ? null : rnd.Next(0, 1500);
+            double crit = rnd.Next(2) * 0.15, critMult = 1 + rnd.NextDouble();
+            int heal = rnd.Next(1, 500), custom = rnd.Next(5, 96);
+            foreach (var mode in new[] { AutoEatMode.Default, AutoEatMode.Optimal, AutoEatMode.Custom })
+            {
+                AutoEatPlan Plan(int hit) => AutoEatPlanner.Compute(mode, custom, hp, maxHp, hit, crit, critMult, heal, 0.25, 0.5, 1.0);
+                var before = Plan(basic);
+                var after = Plan(AutoEatPlanner.EnemyHitToPlanFor(basic, all));
+                Assert.True(after.TriggerHp >= before.TriggerHp && after.FoodsToEatNow >= before.FoodsToEatNow);
+                if (mode != AutoEatMode.Optimal) Assert.Equal(before.TriggerHp, after.TriggerHp);
+                if (after.TriggerHp > before.TriggerHp) earlier++;
+            }
+        }
+        Assert.True(earlier > 0);
+    }
 }

@@ -26,6 +26,9 @@ public sealed class CombatDetailsReader(Func<string, Godot.Texture2D?, string?> 
         return details;
     }
 
+    /// <summary>The biggest hit over every attack the side can use on its target. Null without a target.</summary>
+    public static int? ReadMaxHit(CharacterComponent side) => side.HasTarget ? ReadDamage(side)?.Max : null;
+
     private static CombatantDto ReadSide(CharacterComponent side)
     {
         var dto = new CombatantDto { TurnSeconds = side.Stats.AttackInterval.Value / 1000.0 };
@@ -46,8 +49,9 @@ public sealed class CombatDetailsReader(Func<string, Godot.Texture2D?, string?> 
     private static (int Min, int Max)? ReadDamage(CharacterComponent side)
     {
         int min = int.MaxValue, max = -1;
-        foreach (var attack in side.AvailableAttacks.Select(a => a.Attack))
+        foreach (var available in side.AvailableAttacks)
         {
+            var attack = available.Attack;
             var type = attack.DamageType ?? side.DamageType;
             foreach (var hit in attack.Hits)
             {
