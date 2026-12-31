@@ -1832,20 +1832,21 @@
   }
 
   // ---- TAB 3: 戰鬥 (Combat) ----
-  function foldHeader(id, title, canFold = true, extra = '') {
+  function foldHeader(id, title, canFold = true) {
     if (!canFold) return `<div class="section-label">${title}</div>`;
     const open = !state.folded.has(id);
     return `<div class="section-label fold-header">
-      <button type="button" class="fold-title" data-fold="${id}" aria-expanded="${open}">${title}</button>${extra}
+      <button type="button" class="fold-title" data-fold="${id}" aria-expanded="${open}">${title}</button>
       <button type="button" class="fold-caret" data-fold="${id}" tabindex="-1" aria-hidden="true">${open ? '▲' : '▼'}</button>
     </div>`;
   }
 
-  // This mod's own comparison: the game shows the chance to hit for the stance in use only.
-  function renderMatchup(st) {
-    if (st.hitChance == null || !showsExtra(EXTRA_INFO)) return '';
-    const mark = st.matchup === 'best' ? T('▲ 優勢', '▲ Best') : st.matchup === 'worst' ? T('▼ 劣勢', '▼ Worst') : '';
-    return `<div class="stance-matchup ${st.matchup === 'best' ? 'green' : st.matchup === 'worst' ? 'red' : 'muted'}">${mark ? `<strong>${mark}</strong>` : ''}<span>${T('命中機率', 'Chance to Hit')} ${st.hitChance}%</span></div>`;
+  // Left: this mod's own comparison, as the game shows the chance to hit for the stance in use only. Right: the game's bonus.
+  function renderStanceNotes(st) {
+    const hit = st.hitChance == null || !showsExtra(EXTRA_INFO) ? ''
+      : `${st.matchup === 'best' ? '<span class="green">▲</span> ' : st.matchup === 'worst' ? '<span class="red">▼</span> ' : ''}${T('命中率', 'Hit')} ${st.hitChance}%`;
+    const bonus = (st.bonusEffects || []).join(' · ');
+    return hit || bonus ? `<div class="stance-notes"><span class="stance-hit">${hit}</span><span class="stance-bonus">${esc(bonus)}</span></div>` : '';
   }
 
   function renderCombat(force) {
@@ -1867,19 +1868,21 @@
       // Folded, only the stance in use is left. Tapping it unfolds the list instead of choosing it again.
       const stances = c.stances || [];
       const stanceFolded = stances.length > 1 && state.folded.has('stance');
-      const autoStance = stances.length > 1 && showsExtra(EXTRA_FEATURES)
-        ? `<button type="button" class="pill-btn sm auto-stance ${c.isStanceAutomatic ? 'on' : ''}" data-stance-mode="${c.isStanceAutomatic ? 'manual' : 'optimal'}" aria-pressed="${!!c.isStanceAutomatic}">${WARN_ICON}${T('最佳化', 'Optimal')} ${c.isStanceAutomatic ? 'ON' : 'OFF'}</button>` : '';
-      html += foldHeader('stance', T('攻擊姿態', 'Stance'), stances.length > 1, autoStance) + '<div class="card stance-card">';
+      const hasAutoStance = stances.length > 1 && showsExtra(EXTRA_FEATURES);
+      const autoStance = hasAutoStance && c.isStanceAutomatic;
+      const autoName = `${WARN_ICON}${T('最佳化', 'Optimal')}`;
+      html += foldHeader('stance', T('攻擊姿態', 'Stance'), stances.length > 1) + '<div class="card stance-card">';
       for (const st of stanceFolded ? stances.filter((x) => x.isSelected) : stances) {
-        html += `<button type="button" class="stance-row ${st.isSelected ? 'is-selected' : ''}" ${stanceFolded ? 'data-fold="stance" aria-expanded="false"' : `data-stance="${esc(st.id)}"`}>
+        html += `<button type="button" class="stance-row ${!st.isSelected ? '' : autoStance && !stanceFolded ? 'is-in-use' : 'is-selected'}" ${stanceFolded ? 'data-fold="stance" aria-expanded="false"' : `data-stance="${esc(st.id)}"`}>
           <div class="stance-top">
-            <strong>${esc(st.name)}</strong>
+            <strong>${stanceFolded && autoStance ? `${autoName} · ` : ''}${esc(st.name)}</strong>
             <div class="stance-shares">${st.xpShares.map((xs) => `<span class="stance-share-chip">${imgTag(xs.iconUrl, 'game-icon xs')}${xs.percent}%</span>`).join('')}</div>
           </div>
-          ${renderMatchup(st)}
-          ${st.bonusEffects?.length ? `<div class="stance-bonus">${esc(st.bonusEffects.join(' · '))}</div>` : ''}
+          ${renderStanceNotes(st)}
         </button>`;
       }
+      // One more choice in the list: the mod picks the stance, and the one it picked keeps a coloured name.
+      if (hasAutoStance && !stanceFolded) html += `<button type="button" class="stance-row ${autoStance ? 'is-selected' : ''}" data-stance-auto><strong>${autoName}</strong></button>`;
       html += `</div>`;
 
       // Collapsible Combat Skill XP (trained by active stance first, with "再 OOO XP 升級")
@@ -1986,11 +1989,9 @@
     };
     el.querySelectorAll('[data-csub]').forEach((b) => on(b, 'click', () => showSub(b.dataset.csub)));
     el.querySelectorAll('[data-stance]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'select_stance', stanceId: b.dataset.stance })));
-    el.querySelectorAll('[data-stance-mode]').forEach((b) => on(b, 'click', async () => {
-      const mode = b.dataset.stanceMode;
-      if (!await sendCommand({ action: 'stance_mode', stanceMode: mode }, true)) return;
-      if (mode === 'optimal') showToast(T('非遊戲原有功能，會自動換姿態，獲得經驗的技能也會改變', 'Not a game feature; it changes your stance, and with it which skills gain XP'), false, 5000);
-      else showToast(T('已停用自動選擇姿態', 'Automatic stance is off'));
+    el.querySelectorAll('[data-stance-auto]').forEach((b) => on(b, 'click', async () => {
+      if (state.snapshot?.combat?.isStanceAutomatic) return;
+      if (await sendCommand({ action: 'stance_mode', stanceMode: 'optimal' }, true)) showToast(T('非遊戲原有功能，會自動換姿態，獲得經驗的技能也會改變', 'Not a game feature; it changes your stance, and with it which skills gain XP'), false, 5000);
     }));
     el.querySelectorAll('[data-fold]').forEach((b) => on(b, 'click', () => {
       const id = b.dataset.fold;
