@@ -38,6 +38,8 @@ Clean-room, MIT-licensed mobile browser remote control mod for **Melvor Idle 2**
 
 **Updating:** close the game and extract the new zip over the old files. Your settings are stored separately in `remote-config.json` and are kept. Paired phones are also kept if `Keep controls & paired phones on restart` is on.
 
+**Urgent updates:** a version whose third number is above 0 (such as `v1.3.1`) fixes something that can cost you items or your character. If one newer than yours is out, the mod says so on the phone, in the `F4` window and, if set up, on Discord. Regular updates (such as `v1.4.0`) are not announced. To find out, the mod reads this repository's public release list from GitHub one minute after launch and every 6 hours. It sends nothing about you or your game (like any website, GitHub sees your IP address), never downloads or installs anything, and stays silent when offline.
+
 ## Building from Source
 
 Requires **.NET 10 SDK**. No proprietary game DLLs or `MelvorModLoader.dll` are committed to this repo.

@@ -588,6 +588,7 @@ html, body {
   white-space: nowrap;
   cursor: pointer;
 }
+a.pill-btn { flex: none; display: inline-flex; align-items: center; text-decoration: none; }
 .pill-btn:active { transform: scale(0.97); }
 .pill-btn.go { background: var(--go); color: var(--go-text); }
 .pill-btn.danger { background: var(--stop); color: var(--stop-text); }

@@ -80,6 +80,7 @@ public sealed class MelvorGameBridge : IGameBridge
     private readonly IconCache _icons;
     private readonly CombatDetailsReader _combatDetails;
     private readonly DiscordAlertNotifier _discord;
+    private readonly UpdateChecker? _updates;
 
     private Game? _boundGame;
     private BankEntity? _bank;
@@ -110,7 +111,8 @@ public sealed class MelvorGameBridge : IGameBridge
         Func<Game?> getGame,
         Func<bool> isComputingOffline,
         Action<string> log,
-        DiscordAlertNotifier? discord = null)
+        DiscordAlertNotifier? discord = null,
+        UpdateChecker? updates = null)
     {
         _dispatcher = dispatcher;
         _config = config;
@@ -120,6 +122,7 @@ public sealed class MelvorGameBridge : IGameBridge
         _icons = new IconCache(log);
         _combatDetails = new CombatDetailsReader((key, icon) => _icons.Register(key, icon), ExtractModifierValues);
         _discord = discord ?? new DiscordAlertNotifier(config, log: log);
+        _updates = updates;
     }
 
     /// <summary>True while a loaded save is in use.</summary>
@@ -420,6 +423,8 @@ public sealed class MelvorGameBridge : IGameBridge
             {
                 alerts.Add(new AlertDto { Id = "crops_ready", Severity = "info", Title = zh ? $"可收穫的田地 ×{farm.ReadyCount}" : $"{farm.ReadyCount} plots ready", Detail = zh ? "前往農耕收穫" : "Open Farming to harvest", ActionTab = "skills", ActionCommand = "farm_harvest_all" });
             }
+
+            if (_updates?.Available is { } update) alerts.Add(UpdateChecker.ToAlert(update, zh));
 
             _discord.EvaluateAndEnqueue(
                 string.IsNullOrWhiteSpace(game.CharacterName) ? "Melvor2" : game.CharacterName,

@@ -125,6 +125,8 @@ public sealed class AlertDto
     public string Detail { get; set; } = "";
     public string ActionTab { get; set; } = "";
     public string ActionCommand { get; set; } = "";
+    /// <summary>A web page to open, instead of a tab.</summary>
+    public string Url { get; set; } = "";
 }
 
 public sealed class ActiveActivityDto
