@@ -184,6 +184,8 @@ public sealed class CombatSnapshotDto
     public int EnemyMaxHp { get; set; }
     public int EnemyMaxHit { get; set; }
     public int EnemyMaxHitInclCrit { get; set; }
+    /// <summary>Both sides' numbers from the game's combat screen. Null when not fighting.</summary>
+    public CombatDetailsDto? Details { get; set; }
     public bool EnemyCanCrit { get; set; }
 
     public int PlayerHp { get; set; }
@@ -206,6 +208,43 @@ public sealed class CombatSnapshotDto
     public List<BuffGroupDto> BuffGroups { get; set; } = new();
     public List<SlayerMasterDto> SlayerMasters { get; set; } = new();
     public List<CombatAreaCategoryDto> AreaCategories { get; set; } = new();
+}
+
+public sealed class CombatDetailsDto
+{
+    public CombatantDto Player { get; set; } = new();
+    public CombatantDto Enemy { get; set; } = new();
+    /// <summary>Only the pairs the game gives a bonus or a penalty.</summary>
+    public List<CombatMatchupDto> Matchups { get; set; } = new();
+
+    /// <summary>Resistance is left out when neither side has any.</summary>
+    public static void HideWithoutEffect(CombatDetailsDto details)
+    {
+        if (details.Player.Resistance is > 0 || details.Enemy.Resistance is > 0) return;
+        details.Player.Resistance = details.Enemy.Resistance = null;
+    }
+}
+
+public sealed class CombatantDto
+{
+    /// <summary>In percent. Null until both sides face each other, like the damage and the resistance.</summary>
+    public double? HitChance { get; set; }
+    public int? MinHit { get; set; }
+    public int? MaxHit { get; set; }
+    public double TurnSeconds { get; set; }
+    public double? Resistance { get; set; }
+}
+
+public sealed class CombatMatchupDto
+{
+    public string Kind { get; set; } = ""; // style | element
+    public string PlayerName { get; set; } = "";
+    public string? PlayerIconUrl { get; set; }
+    public string EnemyName { get; set; } = "";
+    public string? EnemyIconUrl { get; set; }
+    public string Advantage { get; set; } = ""; // player | enemy | ""
+    /// <summary>What it changes for the player, in the game's words.</summary>
+    public List<string> Effects { get; set; } = new();
 }
 
 public sealed class AutoEatStatusDto

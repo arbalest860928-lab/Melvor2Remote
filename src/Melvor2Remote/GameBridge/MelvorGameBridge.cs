@@ -76,7 +76,9 @@ public sealed class MelvorGameBridge : IGameBridge
     private readonly AutoEatController _autoEat = new();
     private readonly StanceController _stances = new();
     private string _lastStanceError = "";
+    private string _lastDetailsError = "";
     private readonly IconCache _icons;
+    private readonly CombatDetailsReader _combatDetails;
     private readonly DiscordAlertNotifier _discord;
 
     private Game? _boundGame;
@@ -116,6 +118,7 @@ public sealed class MelvorGameBridge : IGameBridge
         _isComputingOffline = isComputingOffline;
         _log = log;
         _icons = new IconCache(log);
+        _combatDetails = new CombatDetailsReader((key, icon) => _icons.Register(key, icon), ExtractModifierValues);
         _discord = discord ?? new DiscordAlertNotifier(config, log: log);
     }
 
@@ -2327,6 +2330,17 @@ public sealed class MelvorGameBridge : IGameBridge
         }
     }
 
+    private CombatDetailsDto? ReadCombatDetails()
+    {
+        try { return _combatDetails.Read(_combat!); }
+        catch (Exception ex)
+        {
+            if (ex.Message != _lastDetailsError) _log($"Combat details skipped: {ex.Message}");
+            _lastDetailsError = ex.Message;
+            return null;
+        }
+    }
+
     private CombatSnapshotDto? BuildCombatSnapshot(Game game, bool zh)
     {
         if (_combat == null) return null;
@@ -2347,7 +2361,10 @@ public sealed class MelvorGameBridge : IGameBridge
 
         ReadEnemyDamageProfile(_combat, out int enemyMaxHit, out double critChance, out double critMult);
         bool canCrit = critChance > 0.0001 && critMult > 1.0001;
-        int enemyMaxHitInclCrit = canCrit ? (int)Math.Ceiling(enemyMaxHit * critMult) : enemyMaxHit;
+        // The number on the player's bar is the one the game marks there: after resistance, over all of the enemy's attacks.
+        var details = ReadCombatDetails();
+        int shownMaxHit = details?.Enemy.MaxHit ?? enemyMaxHit;
+        int enemyMaxHitInclCrit = canCrit ? (int)Math.Ceiling(shownMaxHit * critMult) : shownMaxHit;
 
         var foods = BuildFoods(_combat.Food, out var selectedFood);
 
@@ -2381,7 +2398,8 @@ public sealed class MelvorGameBridge : IGameBridge
             EnemyIconUrl = (!spawning && enemyData != null) ? RegisterEnemyIcon(enemyData) : null,
             EnemyHp = enemyHp,
             EnemyMaxHp = Math.Max(1, enemyMaxHp),
-            EnemyMaxHit = enemyMaxHit,
+            EnemyMaxHit = shownMaxHit,
+            Details = details,
             EnemyMaxHitInclCrit = enemyMaxHitInclCrit,
             EnemyCanCrit = canCrit,
             PlayerHp = playerHp,
@@ -2390,7 +2408,7 @@ public sealed class MelvorGameBridge : IGameBridge
             AutoEatThresholdHp = plan.TriggerHp,
             AutoEatThresholdPercent = Math.Round(plan.TriggerPercent, 1),
             IsAutoEatRisky = fighting && enemyMaxHitInclCrit > plan.TriggerHp,
-            CanBeOneShot = fighting && plan.OneShotWarning,
+            CanBeOneShot = fighting && enemyMaxHitInclCrit >= playerMaxHp,
             AutoEat = new AutoEatStatusDto
             {
                 Mode = cfg.AutoEatMode,

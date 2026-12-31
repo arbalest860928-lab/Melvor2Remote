@@ -29,6 +29,23 @@ public sealed class MockGameBridge : IGameBridge
     private const int PlayerMaxHp = 400;
     private int _enemyHp = 185;
     private const int EnemyMaxHp = 240;
+    /// <summary>Whether the fight has a pairing with a bonus, and resistance.</summary>
+    public bool HasMatchups { get; set; } = true;
+
+    private CombatDetailsDto BuildDetails()
+    {
+        var details = new CombatDetailsDto
+        {
+            Player = new() { HitChance = _selectedStance == "slash" ? 82.4 : 61, MinHit = 6, MaxHit = 64, TurnSeconds = 2.4, Resistance = HasMatchups ? 12 : 0 },
+            Enemy = new() { HitChance = 45, MinHit = 1, MaxHit = EnemyMaxHit, TurnSeconds = 2.8, Resistance = HasMatchups ? 8 : 0 }
+        };
+        CombatDetailsDto.HideWithoutEffect(details);
+        if (!HasMatchups) return details;
+        details.Matchups.Add(new() { Kind = "style", PlayerName = "近戰", EnemyName = "遠程", Advantage = "player", Effects = { "傷害上限+10%", "抗性+15%" } });
+        details.Matchups.Add(new() { Kind = "element", PlayerName = "蒼空", EnemyName = "烈火", Advantage = "enemy", Effects = { "傷害上限-15%" } });
+        return details;
+    }
+
     private const int EnemyMaxHit = 48;
     private const double EnemyCritChance = 0.15;
     private const double EnemyCritMult = 1.5;
@@ -268,6 +285,7 @@ public sealed class MockGameBridge : IGameBridge
             EnemyMaxHit = EnemyMaxHit,
             EnemyMaxHitInclCrit = (int)Math.Ceiling(EnemyMaxHit * EnemyCritMult),
             EnemyCanCrit = true,
+            Details = BuildDetails(),
             PlayerHp = _playerHp,
             PlayerMaxHp = PlayerMaxHp,
             PlayerMaxHit = 64,

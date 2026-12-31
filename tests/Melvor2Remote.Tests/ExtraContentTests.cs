@@ -191,4 +191,24 @@ public class ExtraContentTests : IDisposable
         ExtraContent.Apply(snap, ExtraContent.Information);
         Assert.Equal(5, snap.Alerts.Count);
     }
+
+    [Theory]
+    [InlineData(0.0, 0.0, false)]
+    [InlineData(12.0, 0.0, true)]
+    [InlineData(0.0, 8.0, true)]
+    public void CombatDetails_ResistanceOnlyWhenASideHasSome(double mine, double theirs, bool shown)
+    {
+        var details = new CombatDetailsDto { Player = new() { Resistance = mine }, Enemy = new() { Resistance = theirs } };
+        CombatDetailsDto.HideWithoutEffect(details);
+        Assert.Equal(shown ? mine : null, details.Player.Resistance);
+        Assert.Equal(shown ? theirs : null, details.Enemy.Resistance);
+    }
+
+    [Fact]
+    public void CombatDetails_AreGameContent_AndStayAtLevelZero()
+    {
+        var snap = new RemoteSnapshot { Combat = new CombatSnapshotDto { Details = new() { Matchups = { new() { Kind = "style" } } } } };
+        ExtraContent.Apply(snap, ExtraContent.GameOnly);
+        Assert.Single(snap.Combat!.Details!.Matchups);
+    }
 }
