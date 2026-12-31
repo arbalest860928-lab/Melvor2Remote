@@ -1054,7 +1054,7 @@ html, body {
 .card-drawer.versus { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 7px 12px; font-size: 14px; }
 .versus > * { min-width: 0; }
 .versus strong { font-variant-numeric: tabular-nums; }
-.versus .drawer-label + strong { text-align: right; }
+.versus .theirs { text-align: right; }
 .versus .drawer-label { text-align: center; }
 .versus .drawer-label:first-child { text-align: left; }
 .versus .drawer-label:nth-child(3) { text-align: right; }

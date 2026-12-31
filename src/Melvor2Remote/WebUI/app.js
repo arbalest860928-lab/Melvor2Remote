@@ -1334,7 +1334,7 @@
     const pct = (n) => (n == null ? '-' : `${n}%`);
     const damage = (x) => (x.maxHit == null ? '-' : x.minHit < x.maxHit ? `${fmt(x.minHit)}–${fmt(x.maxHit)}` : fmt(x.maxHit));
     const row = (label, mine, theirs, mineCls = '', theirsCls = '') =>
-      `<strong class="${mineCls}">${mine}</strong><span class="drawer-label">${label}</span><strong class="${theirsCls}">${theirs}</strong>`;
+      `<strong class="${mineCls}">${mine}</strong><span class="drawer-label">${label}</span><strong class="theirs ${theirsCls}">${theirs}</strong>`;
     const named = (icon, name) => `${icon ? imgTag(icon, 'game-icon xs') : ''}${esc(name)}`;
     const both = (label, f) => row(label, f(d.player), f(d.enemy));
     const side = (m, who) => (!m.advantage ? '' : m.advantage === who ? 'green' : 'red');
