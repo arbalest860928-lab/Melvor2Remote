@@ -136,6 +136,40 @@ public class AuthAndServerTests : IDisposable
         Assert.Equal(HttpStatusCode.Unauthorized, afterRevoke2.StatusCode);
     }
 
+    [Theory]
+    [InlineData("https://desktop.tail1a2b.ts.net", "laptop.tail1a2b.ts.net", true)]
+    [InlineData("https://desktop.tail1a2b.ts.net", "LAPTOP.tail1a2b.ts.net:443", true)]
+    [InlineData("http://desktop.tail1a2b.ts.net", "laptop.tail1a2b.ts.net", false)]
+    [InlineData("https://desktop.other.ts.net", "laptop.tail1a2b.ts.net", false)]
+    [InlineData("https://tail1a2b.ts.net.evil.com", "laptop.tail1a2b.ts.net", false)]
+    [InlineData("https://evil.com", "laptop.tail1a2b.ts.net", false)]
+    [InlineData("https://evil.com", "100.100.1.5:17842", false)]
+    [InlineData("null", "laptop.tail1a2b.ts.net", false)]
+    [InlineData(null, "laptop.tail1a2b.ts.net", false)]
+    public async Task OnlyAnotherComputerOfTheSameTailnet_MayReadResponses(string? origin, string host, bool allowed)
+    {
+        foreach (var method in new[] { HttpMethod.Options, HttpMethod.Get })
+        {
+            var req = new HttpRequestMessage(method, "/api/ping");
+            req.Headers.Host = host;
+            if (origin != null) req.Headers.TryAddWithoutValidation("Origin", origin);
+            var res = await _http.SendAsync(req);
+            Assert.Equal(allowed, res.Headers.TryGetValues("Access-Control-Allow-Origin", out var value));
+            if (allowed) Assert.Equal(origin, value!.Single());
+        }
+    }
+
+    [Fact]
+    public async Task Ping_NeedsAPairedPhone()
+    {
+        Assert.Equal(HttpStatusCode.Unauthorized, (await _http.GetAsync("/api/ping")).StatusCode);
+        string token = (await (await _http.PostAsJsonAsync("/api/auth/pair", new { code = _auth.CurrentPairingCode }))
+            .Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString()!;
+        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        var body = await _http.GetFromJsonAsync<JsonElement>("/api/ping");
+        Assert.Equal(Environment.MachineName, body.GetProperty("computerName").GetString());
+    }
+
     [Fact]
     public async Task ReadOnlyMode_BlocksGameplayMutationsWith403()
     {

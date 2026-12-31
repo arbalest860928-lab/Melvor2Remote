@@ -3,7 +3,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <AssemblyName>Melvor2Remote</AssemblyName>
     <RootNamespace>Melvor2Remote</RootNamespace>
-    <Version>1.3.0</Version>
+    <Version>1.3.1</Version>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <DebugType>none</DebugType>
@@ -55,6 +55,7 @@
     <EmbeddedResource Include="WebUI\index.html" LogicalName="Melvor2Remote.WebUI.index.html" />
     <EmbeddedResource Include="WebUI\styles.css" LogicalName="Melvor2Remote.WebUI.styles.css" />
     <EmbeddedResource Include="WebUI\app.js" LogicalName="Melvor2Remote.WebUI.app.js" />
+    <EmbeddedResource Include="WebUI\sw.js" LogicalName="Melvor2Remote.WebUI.sw.js" />
     <EmbeddedResource Include="WebUI\icons\*.png" LogicalName="Melvor2Remote.WebUI.icons.%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

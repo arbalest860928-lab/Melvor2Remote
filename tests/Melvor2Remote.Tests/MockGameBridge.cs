@@ -24,9 +24,28 @@ public sealed class MockGameBridge : IGameBridge
     private bool _bonusActivated;
     private readonly Dictionary<string, string?> _priority = new() { ["sardine_shoal"] = "raw_sardine" };
     private int _playerHp = 260;
+    /// <summary>The moment between two enemies.</summary>
+    public bool IsSpawning { get; set; }
     private const int PlayerMaxHp = 400;
     private int _enemyHp = 185;
     private const int EnemyMaxHp = 240;
+    /// <summary>Whether the fight has a pairing with a bonus, and resistance.</summary>
+    public bool HasMatchups { get; set; } = true;
+
+    private CombatDetailsDto BuildDetails()
+    {
+        var details = new CombatDetailsDto
+        {
+            Player = new() { HitChance = _selectedStance == "slash" ? 82.4 : 61, MinHit = 6, MaxHit = 64, TurnSeconds = 2.4, Resistance = HasMatchups ? 12 : 0 },
+            Enemy = new() { HitChance = 45, MinHit = 1, MaxHit = EnemyMaxHit, TurnSeconds = 2.8, Resistance = HasMatchups ? 8 : 0 }
+        };
+        CombatDetailsDto.HideWithoutEffect(details);
+        if (!HasMatchups) return details;
+        details.Matchups.Add(new() { Kind = "style", PlayerName = "近戰", EnemyName = "遠程", Advantage = "player", Effects = { "傷害上限+10%", "抗性+15%" } });
+        details.Matchups.Add(new() { Kind = "element", PlayerName = "蒼空", EnemyName = "烈火", Advantage = "enemy", Effects = { "傷害上限-15%" } });
+        return details;
+    }
+
     private const int EnemyMaxHit = 48;
     private const double EnemyCritChance = 0.15;
     private const double EnemyCritMult = 1.5;
@@ -253,17 +272,20 @@ public sealed class MockGameBridge : IGameBridge
         return new CombatSnapshotDto
         {
             IsFighting = true,
-            StateLabel = "戰鬥中",
+            IsSpawning = IsSpawning,
+            IsStanceAutomatic = Config != null && ExtraContent.PicksStance(Config.Snapshot()),
+            StateLabel = IsSpawning ? "正在生成……" : "戰鬥中",
             AreaId = "frost_woods",
             AreaName = "霜雪森林",
             EnemyId = "frost_wolf",
-            EnemyName = "霜狼",
+            EnemyName = IsSpawning ? "正在生成……" : "霜狼",
             EnemyIconUrl = "/api/icon/enemy_wolf",
             EnemyHp = _enemyHp,
             EnemyMaxHp = EnemyMaxHp,
             EnemyMaxHit = EnemyMaxHit,
             EnemyMaxHitInclCrit = (int)Math.Ceiling(EnemyMaxHit * EnemyCritMult),
             EnemyCanCrit = true,
+            Details = BuildDetails(),
             PlayerHp = _playerHp,
             PlayerMaxHp = PlayerMaxHp,
             PlayerMaxHit = 64,
@@ -292,6 +314,8 @@ public sealed class MockGameBridge : IGameBridge
                     Id = "slash",
                     Name = "斬擊 (Slash)",
                     IsSelected = _selectedStance == "slash",
+                    HitChance = 82.4,
+                    Matchup = "best",
                     XpShares = new()
                     {
                         new StanceXpShareDto { SkillId = "attack", SkillName = "攻擊", Percent = 50 },
@@ -304,6 +328,8 @@ public sealed class MockGameBridge : IGameBridge
                     Id = "block",
                     Name = "格擋 (Block)",
                     IsSelected = _selectedStance == "block",
+                    HitChance = 61,
+                    Matchup = "worst",
                     XpShares = new()
                     {
                         new StanceXpShareDto { SkillId = "defence", SkillName = "防禦", Percent = 70 },
@@ -314,10 +340,10 @@ public sealed class MockGameBridge : IGameBridge
             },
             CombatSkills = new()
             {
-                new CombatSkillXpDto { Id = "attack", Name = "攻擊", Level = 40, LevelCap = 99, Progress = 0.72, XpToNext = 12300, IsTrainedByStance = trained.Contains("attack") },
-                new CombatSkillXpDto { Id = "strength", Name = "力量", Level = 38, LevelCap = 99, Progress = 0.40, XpToNext = 18500, IsTrainedByStance = trained.Contains("strength") },
-                new CombatSkillXpDto { Id = "defence", Name = "防禦", Level = 35, LevelCap = 99, Progress = 0.25, XpToNext = 21100, IsTrainedByStance = trained.Contains("defence") },
-                new CombatSkillXpDto { Id = "hitpoints", Name = "生命", Level = 42, LevelCap = 99, Progress = 0.88, XpToNext = 5200, IsTrainedByStance = trained.Contains("hitpoints") }
+                new CombatSkillXpDto { Id = "attack", Name = "攻擊", Level = 40, LevelCap = 99, Progress = 0.72, XpToNext = 12300, IsTrainedByStance = trained.Contains("attack"), IsGaining = trained.Contains("attack") },
+                new CombatSkillXpDto { Id = "strength", Name = "力量", Level = 38, LevelCap = 99, Progress = 0.40, XpToNext = 18500, IsTrainedByStance = trained.Contains("strength"), IsGaining = trained.Contains("strength") },
+                new CombatSkillXpDto { Id = "defence", Name = "防禦", Level = 35, LevelCap = 99, Progress = 0.25, XpToNext = 21100, IsTrainedByStance = trained.Contains("defence"), IsGaining = trained.Contains("defence") },
+                new CombatSkillXpDto { Id = "hitpoints", Name = "生命", Level = 42, LevelCap = 99, Progress = 0.88, XpToNext = 5200, IsTrainedByStance = trained.Contains("hitpoints"), IsGaining = trained.Contains("hitpoints") }
             },
             Loadouts = new()
             {
@@ -356,7 +382,7 @@ public sealed class MockGameBridge : IGameBridge
                     TaskEnemyId = "frost_wolf",
                     TaskEnemyName = "霜狼",
                     TaskAreaId = "frost_woods",
-                    KillsRemaining = 14,
+                    TaskProgress = 16,
                     TaskLength = 30,
                     RerollCostText = "100",
                     ExtendCostText = "250",
@@ -1471,7 +1497,12 @@ public sealed class MockGameBridge : IGameBridge
                 case "select_stance":
                 case "set_stance":
                     if (!string.IsNullOrEmpty(req.StanceId)) _selectedStance = req.StanceId;
+                    Config?.Update(c => c.AutoStance = false);
                     return CommandResult.Success("已切換戰鬥姿態");
+                case "stance_mode":
+                    Config?.Update(c => c.AutoStance = req.StanceMode == "optimal");
+                    if (req.StanceMode == "optimal") _selectedStance = "slash";
+                    return CommandResult.Success("OK");
                 case "toggle_buff":
                     if (!string.IsNullOrEmpty(req.BuffId) && _activePrayers.ContainsKey(req.BuffId))
                         _activePrayers[req.BuffId] = !_activePrayers[req.BuffId];

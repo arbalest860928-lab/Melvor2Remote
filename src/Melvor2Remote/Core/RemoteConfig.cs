@@ -20,6 +20,8 @@ public sealed class RemoteConfigData
     public int CustomAutoEatPercent { get; set; } = 25;
     /// <summary>The eating strategy to return to when the level allows it again. Empty: none was switched off.</summary>
     public string PausedAutoEatMode { get; set; } = "";
+    /// <summary>Kept while the level is too low for it; see <see cref="ExtraContent.PicksStance"/>.</summary>
+    public bool AutoStance { get; set; }
     public int GainsWindowMinutes { get; set; } = 60;
     /// <summary>See <see cref="ExtraContent"/>. Null only while loading a file from before levels existed.</summary>
     public int? ExtraContentLevel { get; set; }
@@ -117,6 +119,7 @@ public sealed class RemoteConfig
                 AutoEatMode = _data.AutoEatMode,
                 CustomAutoEatPercent = _data.CustomAutoEatPercent,
                 PausedAutoEatMode = _data.PausedAutoEatMode,
+                AutoStance = _data.AutoStance,
                 GainsWindowMinutes = _data.GainsWindowMinutes,
                 ExtraContentLevel = _data.ExtraContentLevel,
                 DiscordEnabled = _data.DiscordEnabled,
@@ -160,6 +163,7 @@ public sealed class RemoteConfig
             AutoEatMode = _data.AutoEatMode,
             CustomAutoEatPercent = _data.CustomAutoEatPercent,
             PausedAutoEatMode = _data.PausedAutoEatMode,
+            AutoStance = _data.AutoStance,
             GainsWindowMinutes = _data.GainsWindowMinutes,
             ExtraContentLevel = _data.ExtraContentLevel,
             DiscordEnabled = _data.DiscordEnabled,

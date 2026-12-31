@@ -28,8 +28,12 @@ public static class ExtraContent
     {
         "farm_harvest_all" or "ranch_repair_critical" or "equip_required" => true,
         "eat_mode" => !string.Equals(req.EatMode ?? "default", "default", StringComparison.OrdinalIgnoreCase),
+        "stance_mode" => string.Equals(req.StanceMode, "optimal", StringComparison.OrdinalIgnoreCase),
         _ => false
     };
+
+    /// <summary>True while the mod itself picks the stance.</summary>
+    public static bool PicksStance(RemoteConfigData config) => config.AutoStance && config.ExtraContentLevel >= Features;
 
     /// <summary>True when going to this level switches off an eating strategy that is in use.</summary>
     public static bool StopsEatingStrategy(RemoteConfigData config, int level) =>
@@ -46,11 +50,14 @@ public static class ExtraContent
         if (!confirmed && StopsEatingStrategy(config.Snapshot(), level))
             return CommandResult.Fail(zh ? "進食策略使用中，請確認後再切換" : "An eating strategy is in use. Please confirm first.");
         string before = config.Snapshot().AutoEatMode;
+        bool pickedStance = PicksStance(config.Snapshot());
         config.Update(c => c.ExtraContentLevel = level);
         var now = config.Snapshot();
         string restored = level < Features || now.AutoEatMode == before ? "" : now.AutoEatMode == "custom"
             ? (zh ? $"，已恢復進食策略：自訂百分比 {now.CustomAutoEatPercent}%" : $". Eating strategy restored: Custom {now.CustomAutoEatPercent}%")
             : (zh ? "，已恢復進食策略：最佳化" : ". Eating strategy restored: Optimal");
+        if (PicksStance(now) != pickedStance)
+            restored += pickedStance ? (zh ? "，已停用自動選擇姿態" : ". Automatic stance is off") : (zh ? "，已恢復自動選擇姿態" : ". Automatic stance is on again");
         return CommandResult.Success((zh ? $"模組額外內容：Lv.{level}" : $"Extra mod content: Lv.{level}") + restored);
     }
 
@@ -79,6 +86,11 @@ public static class ExtraContent
             combat.EnemyMaxHitInclCrit = combat.EnemyMaxHit;
             combat.IsAutoEatRisky = false;
             combat.CanBeOneShot = false;
+            foreach (var stance in combat.Stances)
+            {
+                stance.HitChance = null;
+                stance.Matchup = "";
+            }
         }
         foreach (var activity in snap.ActiveActivities)
             if (activity.ItemInfo != null) activity.ItemInfo.CraftableTimes = null;

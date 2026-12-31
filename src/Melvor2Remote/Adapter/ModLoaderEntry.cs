@@ -14,7 +14,7 @@ namespace Melvor2Remote.Adapter;
 /// </summary>
 public sealed class ModLoaderEntry : IMod
 {
-    private sealed record Services(MelvorGameBridge Bridge, RemoteHttpServer Server, ControlPanelWindow Panel);
+    private sealed record Services(MelvorGameBridge Bridge, RemoteHttpServer Server, ControlPanelWindow Panel, UpdateChecker Updates);
 
     private Task<Services>? _setup;
 
@@ -63,6 +63,7 @@ public sealed class ModLoaderEntry : IMod
             try { _setup.Wait(); } catch (AggregateException) { return; }
             Ready().Bridge.Shutdown();
             Ready().Server.Dispose();
+            Ready().Updates.Dispose();
         };
 
         cost.AddLoad(Stopwatch.GetElapsedTime(began).TotalMilliseconds);
@@ -76,6 +77,7 @@ public sealed class ModLoaderEntry : IMod
         var config = new RemoteConfig(directory);
         var auth = new AuthManager(config);
         var discord = new DiscordAlertNotifier(config, log: log);
+        var updates = new UpdateChecker(ModVersion.Current, log);
 
         var bridge = new MelvorGameBridge(
             new MainThreadDispatcher(log),
@@ -83,16 +85,18 @@ public sealed class ModLoaderEntry : IMod
             () => GameAccess.CurrentGame,
             () => GameAccess.IsComputingOffline,
             log,
-            discord);
+            discord,
+            updates);
 
-        var server = new RemoteHttpServer(bridge, auth, config, log, discord);
-        var panel = new ControlPanelWindow(tree, config, auth, server, log, discord);
+        var server = new RemoteHttpServer(bridge, auth, config, log, discord, updates);
+        var panel = new ControlPanelWindow(tree, config, auth, server, log, discord, updates);
         panel.AutoStartIfEnabled();
+        updates.Start();
 
         using var process = Process.GetCurrentProcess();
         double sinceLaunch = (DateTime.Now - process.StartTime).TotalSeconds;
         log(FormattableString.Invariant(
             $"Melvor2Remote v{ModVersion.Current} ready (loader {Loader.Version}), {sinceLaunch:0.0} s after the game was launched; set up in {Stopwatch.GetElapsedTime(began).TotalMilliseconds:0} ms in the background."));
-        return new Services(bridge, server, panel);
+        return new Services(bridge, server, panel, updates);
     }
 }

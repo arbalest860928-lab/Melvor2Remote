@@ -71,6 +71,7 @@ public sealed class CommandRequest
     public int Quantity { get; set; }
     public bool Flag { get; set; }
     public string? EatMode { get; set; }
+    public string? StanceMode { get; set; } // manual | optimal
     public int CustomPercent { get; set; } = 25;
     public int WindowMinutes { get; set; } = 60;
     public int Level { get; set; } = -1; // For "extra_level".
@@ -101,6 +102,7 @@ public sealed class RemoteSnapshot
     public string CharacterName { get; set; } = "";
     public bool AllowControls { get; set; }
     public string ServerVersion { get; set; } = ModVersion.Current;
+    public string ComputerName { get; set; } = "";
     public long ServerTimeMs { get; set; }
     public List<AlertDto> Alerts { get; set; } = new();
     public List<ActiveActivityDto> ActiveActivities { get; set; } = new();
@@ -123,6 +125,8 @@ public sealed class AlertDto
     public string Detail { get; set; } = "";
     public string ActionTab { get; set; } = "";
     public string ActionCommand { get; set; } = "";
+    /// <summary>A web page to open, instead of a tab.</summary>
+    public string Url { get; set; } = "";
 }
 
 public sealed class ActiveActivityDto
@@ -183,6 +187,8 @@ public sealed class CombatSnapshotDto
     public int EnemyMaxHp { get; set; }
     public int EnemyMaxHit { get; set; }
     public int EnemyMaxHitInclCrit { get; set; }
+    /// <summary>Both sides' numbers from the game's combat screen. Null when not fighting.</summary>
+    public CombatDetailsDto? Details { get; set; }
     public bool EnemyCanCrit { get; set; }
 
     public int PlayerHp { get; set; }
@@ -197,12 +203,51 @@ public sealed class CombatSnapshotDto
     public FoodSlotDto? SelectedFood { get; set; }
     public List<FoodSlotDto> AvailableFoods { get; set; } = new();
     public List<StanceDto> Stances { get; set; } = new();
+    /// <summary>The mod picks the stance with the best chance to hit each enemy.</summary>
+    public bool IsStanceAutomatic { get; set; }
     public List<CombatSkillXpDto> CombatSkills { get; set; } = new();
     public List<LoadoutDto> Loadouts { get; set; } = new();
     public List<EquipmentSlotSummaryDto> EquipmentSlots { get; set; } = new();
     public List<BuffGroupDto> BuffGroups { get; set; } = new();
     public List<SlayerMasterDto> SlayerMasters { get; set; } = new();
     public List<CombatAreaCategoryDto> AreaCategories { get; set; } = new();
+}
+
+public sealed class CombatDetailsDto
+{
+    public CombatantDto Player { get; set; } = new();
+    public CombatantDto Enemy { get; set; } = new();
+    /// <summary>Only the pairs the game gives a bonus or a penalty.</summary>
+    public List<CombatMatchupDto> Matchups { get; set; } = new();
+
+    /// <summary>Resistance is left out when neither side has any.</summary>
+    public static void HideWithoutEffect(CombatDetailsDto details)
+    {
+        if (details.Player.Resistance is > 0 || details.Enemy.Resistance is > 0) return;
+        details.Player.Resistance = details.Enemy.Resistance = null;
+    }
+}
+
+public sealed class CombatantDto
+{
+    /// <summary>In percent. Null until both sides face each other, like the damage and the resistance.</summary>
+    public double? HitChance { get; set; }
+    public int? MinHit { get; set; }
+    public int? MaxHit { get; set; }
+    public double TurnSeconds { get; set; }
+    public double? Resistance { get; set; }
+}
+
+public sealed class CombatMatchupDto
+{
+    public string Kind { get; set; } = ""; // style | element
+    public string PlayerName { get; set; } = "";
+    public string? PlayerIconUrl { get; set; }
+    public string EnemyName { get; set; } = "";
+    public string? EnemyIconUrl { get; set; }
+    public string Advantage { get; set; } = ""; // player | enemy | ""
+    /// <summary>What it changes for the player, in the game's words.</summary>
+    public List<string> Effects { get; set; } = new();
 }
 
 public sealed class AutoEatStatusDto
@@ -237,6 +282,9 @@ public sealed class StanceDto
     public bool IsSelected { get; set; }
     public List<StanceXpShareDto> XpShares { get; set; } = new();
     public List<string> BonusEffects { get; set; } = new();
+    /// <summary>Against the current enemy, in percent. Null without one.</summary>
+    public double? HitChance { get; set; }
+    public string Matchup { get; set; } = ""; // best | worst | ""
 }
 
 public sealed class StanceXpShareDto
@@ -257,6 +305,8 @@ public sealed class CombatSkillXpDto
     public double Progress { get; set; } // 0..1
     public long XpToNext { get; set; }
     public bool IsTrainedByStance { get; set; }
+    /// <summary>Gains experience from the current fight: by the stance, a slayer task or a prayer in use.</summary>
+    public bool IsGaining { get; set; }
 }
 
 public sealed class LoadoutDto
@@ -355,7 +405,7 @@ public sealed class SlayerMasterDto
     public string? TaskEnemyName { get; set; }
     public string? TaskEnemyIconUrl { get; set; }
     public string? TaskAreaId { get; set; }
-    public int KillsRemaining { get; set; }
+    public int TaskProgress { get; set; } // Kills done, counting up as in the game.
     public int TaskLength { get; set; }
     public bool IsExtended { get; set; }
     public string RerollCostText { get; set; } = "";

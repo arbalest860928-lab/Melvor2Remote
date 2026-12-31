@@ -6,8 +6,39 @@
   const STORAGE_SOUND = 'm2r_sound';
   const STORAGE_HUB_SUB = 'm2r_hub_sub';
   const STORAGE_COMBAT_SUB = 'm2r_combat_sub';
+  const STORAGE_FOLDED = 'm2r_folded';
+
+  const STORAGE_TICKET = 'm2r_ticket';
+  const STORAGE_LOCALE = 'm2r_locale';
+  const STORAGE_HOME_NAME = 'm2r_home_name';
+  const STORAGE_COMPUTERS = 'm2r_computers';
+  const SESSION_OPEN = 'm2r_open';
+
+  // ---- Computers this phone is paired with ----
+  // The one that serves this page has url ''. The others are { url, name, token }, kept only on this phone.
+  const otherComputers = () => {
+    try { return JSON.parse(localStorage.getItem(STORAGE_COMPUTERS)) || []; } catch { return []; }
+  };
+  const allComputers = () => [{
+    url: '',
+    name: localStorage.getItem(STORAGE_HOME_NAME) || '',
+    token: localStorage.getItem(STORAGE_TOKEN) || '',
+  }, ...otherComputers()];
+  function saveComputer(url, changes) {
+    if (!url) {
+      if (changes.token != null) localStorage.setItem(STORAGE_TOKEN, changes.token);
+      if (changes.name != null) localStorage.setItem(STORAGE_HOME_NAME, changes.name);
+      return;
+    }
+    const list = otherComputers();
+    const known = list.find((c) => c.url === url);
+    if (known) Object.assign(known, changes);
+    else list.push(Object.assign({ url, name: '', token: '' }, changes));
+    localStorage.setItem(STORAGE_COMPUTERS, JSON.stringify(list));
+  }
 
   const state = {
+    computerUrl: '',
     token: localStorage.getItem(STORAGE_TOKEN) || '',
     tab: 'overview',
     hubSub: localStorage.getItem(STORAGE_HUB_SUB) || 'bank',
@@ -21,7 +52,7 @@
     selectedShopCatId: '',
     bankSearch: '',
     gainsWindow: 60,
-    xpCollapsed: false,
+    folded: new Set((localStorage.getItem(STORAGE_FOLDED) || '').split(',').filter(Boolean)), // Combat sections: stance, xp.
     lockedQuestsOpen: false,
     completedQuestsOpen: false,
     expandedCompCats: {},
@@ -46,7 +77,7 @@
     scrollTimer: 0,
     toastTimer: 0,
     lastAlertKey: '',
-    locale: 'zh-Hant',
+    locale: localStorage.getItem(STORAGE_LOCALE) || 'zh-Hant',
   };
 
   const isStandalone = () =>
@@ -77,7 +108,7 @@
   const ICON_RETRY_MS = [1500, 5000, 15000];
   const iconSrc = (url) => {
     if (!url) return '';
-    return url + (url.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(state.token);
+    return state.computerUrl + url + (url.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(state.token);
   };
   const imgTag = (url, cls = 'game-icon') =>
     url ? `<img class="${cls}" src="${esc(iconSrc(url))}" alt="" loading="lazy" />` : `<span class="${cls}"></span>`;
@@ -216,18 +247,25 @@
   // With a translucent status bar, iOS lays the page out in a viewport that is shorter than the screen
   // by the top safe area, although it paints the whole screen. dvh / svh / 100% / bottom:0 all inherit
   // that, so everything docked to the bottom floated above it by the notch height.
+  // Without it (icons added since the status bar changed), the page starts below the status bar and the top safe
+  // area is 0, but vh may still count the status bar, so take the height of the viewport itself.
   function syncAppHeight() {
     if (window.navigator.standalone !== true) return;
     const probe = document.createElement('div');
     probe.style.cssText = 'position:fixed;visibility:hidden;padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px)';
     document.body.appendChild(probe);
     const insets = probe.offsetHeight;
+    const topInset = parseFloat(getComputedStyle(probe).paddingTop);
     probe.remove();
     const portrait = window.matchMedia('(orientation: portrait)').matches;
     const { width, height } = window.screen; // iOS reports portrait dimensions in both orientations.
     const full = portrait ? Math.max(width, height) : Math.min(width, height);
     const gap = full - window.innerHeight;
     const root = document.documentElement.style;
+    if (portrait && !topInset) {
+      root.setProperty('--app-height', document.documentElement.clientHeight + 'px');
+      return;
+    }
     // A larger gap means the app really is in a smaller window (iPad Split View / Stage Manager).
     if (gap >= 0 && gap <= insets + 1) root.setProperty('--app-height', full + 'px');
     else root.removeProperty('--app-height');
@@ -235,20 +273,47 @@
   syncAppHeight();
   window.addEventListener('resize', syncAppHeight);
   window.addEventListener('pageshow', syncAppHeight);
-  // iOS can leave the page shifted up after the on-screen keyboard closes.
-  document.addEventListener('focusout', () => setTimeout(() => window.scrollTo(0, 0), 50));
+
+  // ---- On-screen keyboard ----
+  // iOS lays the keyboard over the page without making the page any smaller, so a sheet docked to the bottom
+  // ends up behind it. Only visualViewport tells what is left to see; the CSS keeps sheets inside that part.
+  const isTyping = () => !!document.activeElement?.matches('input:not([type="checkbox"]):not([type="range"]), textarea');
+  function syncKeyboard() {
+    const view = window.visualViewport;
+    if (!view) return;
+    const root = document.documentElement;
+    // The smaller gaps are browser bars, or iOS 26 leaving the view a little short after the keyboard closes.
+    const open = isTyping() && Math.abs(view.scale - 1) < 0.01 && root.clientHeight - view.height > 120;
+    const opened = open && !root.classList.contains('keyboard-open');
+    root.classList.toggle('keyboard-open', open);
+    if (!open) return;
+    root.style.setProperty('--visible-top', view.offsetTop + 'px');
+    root.style.setProperty('--visible-bottom', view.offsetTop + view.height + 'px');
+    if (opened) document.activeElement.scrollIntoView({ block: 'nearest' });
+  }
+  // iOS can report the old offset while the keyboard is still moving (WebKit bug 237851), so look again later.
+  const syncKeyboardSoon = () => [0, 100, 350].forEach((ms) => setTimeout(syncKeyboard, ms));
+  window.visualViewport?.addEventListener('resize', syncKeyboardSoon);
+  window.visualViewport?.addEventListener('scroll', syncKeyboard);
+  document.addEventListener('focusin', syncKeyboardSoon);
+  document.addEventListener('focusout', () => setTimeout(() => {
+    syncKeyboard();
+    // iOS can leave the page shifted up after the keyboard closes. Going from one field to the next also ends up
+    // here, and moving the page back then would hide the field iOS has just brought into view.
+    if (!isTyping()) window.scrollTo(0, 0);
+  }, 50));
 
   // ---- API Helper ----
   async function apiFetch(url, opts = {}) {
     const headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
     if (state.token) headers.Authorization = 'Bearer ' + state.token;
-    const res = await fetch(url, Object.assign({}, opts, { headers }));
+    const res = await fetch(state.computerUrl + url, Object.assign({}, opts, { headers }));
     if (res.status === 401) {
       state.token = '';
-      localStorage.removeItem(STORAGE_TOKEN);
+      saveComputer(state.computerUrl, { token: '' });
       showPairScreen(isStandalone()
-        ? T('配對已失效，請輸入電腦視窗中的 6 碼配對碼', 'Pairing expired. Enter the 6-character code from PC.')
-        : T('請輸入電腦視窗中的 6 碼配對碼', 'Enter the 6-character pairing code from PC.'));
+        ? T('配對已失效，請輸入遊戲 F4 視窗中的 6 碼配對碼', 'Pairing expired. Enter the 6-character code from the F4 window in the game.')
+        : T('請輸入遊戲 F4 視窗中的 6 碼配對碼', 'Enter the 6-character pairing code from the F4 window in the game.'));
       throw new Error('Unauthorized');
     }
     state.lastConnectedOk = true;
@@ -315,6 +380,13 @@
     document.getElementById('app-shell').classList.add('hidden');
     document.getElementById('pair-screen').classList.remove('hidden');
     if (desc) document.getElementById('pair-desc').textContent = desc;
+    const several = otherComputers().length > 0;
+    const back = document.getElementById('pair-back');
+    back.classList.toggle('hidden', !several);
+    back.textContent = T('選擇其他設備', 'Choose another device');
+    const which = document.getElementById('pair-computer');
+    which.classList.toggle('hidden', !several);
+    which.textContent = computerLabel(allComputers().find((c) => c.url === state.computerUrl) || { url: '' });
   }
 
   function showAppShell() {
@@ -327,29 +399,35 @@
     const pwaTicket = params.get('pwa_ticket');
     const pairCode = params.get('pair');
 
-    if (pwaTicket) {
+    // iOS opens the Home Screen app with the same ticket every time, but it works only once.
+    if (pwaTicket && pwaTicket !== localStorage.getItem(STORAGE_TICKET)) {
       try {
         const res = await fetch('/api/auth/pwa-exchange', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ ticket: pwaTicket }),
+          signal: AbortSignal.timeout?.(5000),
         });
         const data = await res.json();
+        localStorage.setItem(STORAGE_TICKET, pwaTicket);
         if (data.ok && data.token) {
           state.token = data.token;
-          localStorage.setItem(STORAGE_TOKEN, state.token);
-          history.replaceState(null, '', '/');
-          showAppShell();
-          return true;
+          saveComputer('', { token: state.token });
         }
       } catch { }
-      history.replaceState(null, '', '/');
     }
+    if (pwaTicket) history.replaceState(null, '', '/');
 
     if (pairCode) {
       const ok = await submitPairCode(pairCode);
       history.replaceState(null, '', '/');
       if (ok) return true;
+    }
+
+    if (otherComputers().length > 0) {
+      const computer = await chooseComputer();
+      state.computerUrl = computer.url;
+      state.token = computer.token;
     }
 
     if (state.token) {
@@ -358,8 +436,8 @@
     }
 
     showPairScreen(isStandalone()
-      ? T('此主畫面 App 尚未配對，請輸入電腦視窗中的 6 碼配對碼', 'Enter the 6-character code from PC to pair this app.')
-      : T('請輸入電腦遊戲視窗中顯示的 6 碼配對碼', 'Enter the 6-character pairing code shown on PC.'));
+      ? T('此主畫面 App 尚未配對，請輸入遊戲 F4 視窗中的 6 碼配對碼', 'Enter the 6-character code from the F4 window in the game to pair this app.')
+      : T('請輸入遊戲 F4 視窗中的 6 碼配對碼', 'Enter the 6-character pairing code from the F4 window in the game.'));
     return false;
   }
 
@@ -367,7 +445,7 @@
     const errEl = document.getElementById('pair-error');
     errEl.textContent = '';
     try {
-      const res = await fetch('/api/auth/pair', {
+      const res = await fetch(state.computerUrl + '/api/auth/pair', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ code: (code || '').trim().toUpperCase(), label: isStandalone() ? 'Home Screen App' : 'Mobile Browser' }),
@@ -378,7 +456,7 @@
         return false;
       }
       state.token = data.token;
-      localStorage.setItem(STORAGE_TOKEN, state.token);
+      saveComputer(state.computerUrl, { token: state.token });
       showAppShell();
       await refreshAll(true);
       return true;
@@ -392,6 +470,217 @@
     e.preventDefault();
     submitPairCode(document.getElementById('pair-code-input').value);
   });
+
+  document.getElementById('pair-back').addEventListener('click', () => reopen('choose'));
+
+  // ---- Choosing and adding computers ----
+  const COMPUTER_ICON = '<svg viewBox="0 0 24 24" class="nav-svg" aria-hidden="true"><path d="M4 4.500h16v11H4zM9 19.500h6M12 15.500v4"/></svg>';
+  const computerLabel = (c) => c.name || (c.url ? new URL(c.url).hostname.split('.')[0] : T('目前的設備', 'This device'));
+  // Another computer can be reached only between Tailscale HTTPS addresses (see CrossComputerOrigin on the server).
+  const tailnet = () => {
+    const parts = location.hostname.split('.');
+    return location.protocol === 'https:' && parts.length === 4 && location.hostname.endsWith('.ts.net') ? parts.slice(1).join('.') : '';
+  };
+
+  // Restarts the page, so nothing of the previous computer stays on screen.
+  function reopen(what) {
+    sessionStorage.setItem(SESSION_OPEN, what);
+    location.reload();
+  }
+
+  async function pingComputer(c) {
+    try {
+      const res = await fetch(c.url + '/api/ping', {
+        headers: { Authorization: 'Bearer ' + c.token },
+        signal: AbortSignal.timeout?.(4000),
+      });
+      // With the game closed, Tailscale answers for it with an error.
+      return res.status === 401 ? 'unpaired' : res.ok ? 'on' : 'off';
+    } catch {
+      return 'off';
+    }
+  }
+
+  // Shows the list and resolves with the computer to use. When only one is on there is nothing to choose, so it
+  // opens by itself, unless the player came here to choose.
+  function chooseComputer() {
+    const wanted = sessionStorage.getItem(SESSION_OPEN);
+    sessionStorage.removeItem(SESSION_OPEN);
+    const computers = allComputers();
+    const same = wanted?.startsWith('stay:') && computers.find((c) => 'stay:' + c.url === wanted);
+    if (same) return Promise.resolve(same);
+
+    const screen = document.getElementById('computer-screen');
+    const list = document.getElementById('computer-list');
+    const status = computers.map(() => 'checking');
+    document.getElementById('computer-title').textContent = T('選擇設備', 'Choose a device');
+    const LABELS = {
+      checking: ['warn', T('檢查中', 'Checking')],
+      on: ['ok', T('可連線', 'Online')],
+      unpaired: ['warn', T('需要重新配對', 'Pair again')],
+      off: ['err', T('沒有回應', 'No answer')],
+    };
+
+    return new Promise((resolve) => {
+      let done = false;
+      let timer = 0;
+      const pick = (i) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        screen.classList.add('hidden');
+        resolve(computers[i]);
+      };
+      const render = () => {
+        patchHtml(list, computers.map((c, i) => `
+          <button type="button" class="computer-row" data-computer="${i}" ${status[i] === 'off' ? 'disabled' : ''}>
+            ${COMPUTER_ICON}
+            <span class="computer-name">${esc(computerLabel(c))}</span>
+            <span class="computer-status"><span class="status-dot ${LABELS[status[i]][0]}"></span>${LABELS[status[i]][1]}</span>
+          </button>`).join(''));
+        list.querySelectorAll('[data-computer]').forEach((b) => on(b, 'click', () => pick(Number(b.dataset.computer))));
+        // Both answers mean the game is running there. Steam keeps one cloud save for all of them.
+        const conflict = status.filter((s) => s === 'on' || s === 'unpaired').length > 1;
+        const hint = document.getElementById('computer-hint');
+        hint.classList.toggle('is-warning', conflict);
+        hint.textContent = conflict
+          ? T('遊戲同時在不同設備上執行，Steam 雲端存檔可能衝突。請只保留要使用的設備，關閉其他設備上的遊戲。', 'The game is running on more than one device, so the Steam cloud save may conflict. Close it on every device except the one you use.')
+          : status.every((s) => s === 'off')
+            ? T('請確認遊戲已開啟，且手機的 Tailscale 已連線。會自動重試。', 'Check that the game is running and Tailscale is connected on this phone. Retrying automatically.')
+            : '';
+      };
+      const check = async () => {
+        await Promise.all(computers.map(async (c, i) => {
+          status[i] = await pingComputer(c);
+          if (!done) render();
+        }));
+        if (done) return;
+        const answering = status.flatMap((s, i) => (s === 'off' ? [] : [i]));
+        if (answering.length === 1 && wanted !== 'choose') pick(answering[0]);
+        else timer = setTimeout(check, 3000);
+      };
+      render();
+      screen.classList.remove('hidden');
+      check();
+    });
+  }
+
+  function computersCardHtml() {
+    const title = `<div class="row" style="gap:8px">${COMPUTER_ICON}<strong>${T('我的設備', 'My Devices')}</strong></div>`;
+    if (!tailnet()) {
+      return `
+        <div class="card">
+          ${title}
+          <div class="small muted" style="margin:6px 0 10px">${T('把所有執行遊戲的設備放進同一個主畫面 App，開啟時選擇要連線的設備。', 'Keep every device that runs the game in one Home Screen app and choose one when it opens.')}</div>
+          <button type="button" class="pill-btn full" id="computers-setup-btn">${T('查看設定方式', 'How to Set Up')}</button>
+        </div>`;
+    }
+    const several = otherComputers().length > 0;
+    return `
+      <div class="card">
+        ${title}
+        <div style="margin:4px 0 12px">${allComputers().map((c, i) => `
+          <div class="computer-line">
+            <span class="computer-name">${esc(computerLabel(c))}</span>
+            ${several && c.url === state.computerUrl ? `<span class="computer-status"><span class="status-dot ${state.lastConnectedOk ? 'ok' : 'err'}"></span>${T('使用中', 'In use')}</span>` : ''}
+            <button type="button" class="pill-btn sm" data-edit-computer="${i}">${T('編輯', 'Edit')}</button>
+          </div>`).join('')}
+        </div>
+        <div class="row" style="gap:8px">
+          ${several ? `<button type="button" class="pill-btn grow" id="computer-switch-btn">${T('切換設備', 'Switch Device')}</button>` : ''}
+          <button type="button" class="pill-btn grow" id="computer-add-btn">${T('加入設備', 'Add Device')}</button>
+        </div>
+      </div>`;
+  }
+
+  function wireComputersCard() {
+    const wire = (id, handler) => {
+      const el = document.getElementById(id);
+      if (el) on(el, 'click', handler);
+    };
+    wire('computers-setup-btn', openComputersSetup);
+    wire('computer-switch-btn', () => reopen('choose'));
+    wire('computer-add-btn', openAddComputer);
+    document.querySelectorAll('[data-edit-computer]').forEach((b) =>
+      on(b, 'click', () => openEditComputer(allComputers()[Number(b.dataset.editComputer)])));
+  }
+
+  function openComputersSetup() {
+    openModal(T('所有設備共用一個 App', 'All Devices in One App'), `
+      <ol style="margin:0;padding-left:18px;line-height:1.8">
+        <li>${T('所有執行遊戲的設備都安裝 Tailscale 與這一版模組，手機也要安裝 Tailscale。', 'Install Tailscale and this version of the mod on every device that runs the game, and Tailscale on this phone.')}</li>
+        <li>${T('在這些設備的命令提示字元分別執行一次：', 'Run this once in Command Prompt on each of those devices:')}
+          <div><code class="command">tailscale serve --bg ${esc(location.port || '17842')}</code></div>
+          ${T('第一次會給一個網址，請打開它同意啟用 HTTPS。設備的 Tailscale 名稱會列入公開的憑證紀錄。', 'The first time it gives a link where you allow HTTPS. The device\'s Tailscale name then appears in the public certificate log.')}</li>
+        <li>${T('用 Safari 開啟它顯示的 https://….ts.net 網址，配對後從「更多」加入主畫面。', 'Open the https://….ts.net address it shows in Safari, pair, then add it to the Home Screen from More.')}</li>
+        <li>${T('從新的主畫面 App 進入「更多」→「加入設備」。', 'In the new Home Screen app, open More, then Add Device.')}</li>
+      </ol>`);
+  }
+
+  function openAddComputer() {
+    openModal(T('加入設備', 'Add Device'), `
+      <label class="field">${T('設備的 Tailscale 名稱', 'Tailscale name of the device')}
+        <input id="computer-host" class="field-input" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="laptop" />
+      </label>
+      <label class="field">${T('配對碼（在遊戲中按 F4 查看）', 'Pairing code (press F4 in the game)')}
+        <input id="computer-code" class="field-input" type="text" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXXXX" />
+      </label>
+      <p id="computer-error" class="pair-error" style="text-align:left"></p>`,
+      `<button type="button" class="pill-btn go full" id="computer-save">${T('加入', 'Add')}</button>`);
+    const button = document.getElementById('computer-save');
+    button.addEventListener('click', async () => {
+      const showError = (text) => { document.getElementById('computer-error').textContent = text; };
+      const typed = document.getElementById('computer-host').value.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/[/:].*$/, '');
+      const host = typed.includes('.') ? typed : `${typed}.${tailnet()}`;
+      if (!/^[a-z0-9-]+$/.test(host.split('.')[0]) || !host.endsWith('.' + tailnet())) {
+        return showError(T('請輸入同一個 Tailscale 網路中的設備名稱。', 'Enter the name of a device in the same Tailscale network.'));
+      }
+      if (host === location.hostname) return showError(T('這就是目前的設備。', 'That is this device.'));
+      button.disabled = true;
+      showError('');
+      const url = 'https://' + host;
+      try {
+        const res = await fetch(url + '/api/auth/pair', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code: document.getElementById('computer-code').value.trim().toUpperCase(), label: 'Home Screen App' }),
+          signal: AbortSignal.timeout?.(10000),
+        });
+        const data = await res.json();
+        if (!data.ok || !data.token) return showError(T('配對碼無效或已過期', 'Invalid or expired code.'));
+        const known = otherComputers().find((c) => c.url === url);
+        saveComputer(url, { token: data.token, name: known?.name || data.computerName || '' });
+        closeModal();
+        renderMore();
+        showToast(T('已加入設備', 'Device added'), false);
+      } catch {
+        showError(T('連不到這個設備。請確認遊戲已開啟、模組是同一版，且已執行過 tailscale serve 指令。', 'Cannot reach it. Check that the game is running there with the same mod version, and that the tailscale serve command was run.'));
+      } finally {
+        button.disabled = false;
+      }
+    });
+  }
+
+  function openEditComputer(computer) {
+    openModal(T('編輯設備', 'Edit Device'), `
+      <label class="field">${T('顯示名稱', 'Name')}
+        <input id="computer-name" class="field-input" type="text" maxlength="24" autocomplete="off" value="${esc(computerLabel(computer))}" />
+      </label>`,
+      `${computer.url ? `<button type="button" class="pill-btn danger grow" id="computer-remove">${T('移除', 'Remove')}</button>` : ''}
+       <button type="button" class="pill-btn go grow" id="computer-save">${T('儲存', 'Save')}</button>`);
+    document.getElementById('computer-save').addEventListener('click', () => {
+      const name = document.getElementById('computer-name').value.trim();
+      if (name) saveComputer(computer.url, { name });
+      closeModal();
+      renderMore();
+    });
+    document.getElementById('computer-remove')?.addEventListener('click', () => {
+      localStorage.setItem(STORAGE_COMPUTERS, JSON.stringify(otherComputers().filter((c) => c.url !== computer.url)));
+      if (computer.url === state.computerUrl) return reopen('choose');
+      closeModal();
+      renderMore();
+    });
+  }
 
   // ---- Modal Helper ----
   function openModal(title, bodyHtml, footerHtml = '') {
@@ -508,6 +797,9 @@
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
   });
 
+  const alertLink = (a) => (/^https:/.test(a.url || '')
+    ? `<a class="pill-btn sm" href="${esc(a.url)}" target="_blank" rel="noopener">${T('查看', 'View')}</a>` : '');
+
   document.getElementById('bell-btn').addEventListener('click', () => {
     const alerts = state.snapshot?.alerts || [];
     const html = alerts.length === 0
@@ -515,8 +807,8 @@
       : alerts.map((a) => `
           <div class="card">
             <div class="row-between">
-              <strong class="${a.severity === 'danger' ? 'red' : a.severity === 'warn' ? 'gold' : ''}">${esc(a.title)}</strong>
-              ${a.actionTab ? `<button class="pill-btn sm" data-alert-tab="${esc(a.actionTab)}" data-alert-cmd="${esc(a.actionCommand || '')}">${T('處理', 'Go')}</button>` : ''}
+              <strong class="${a.severity === 'danger' ? 'red' : a.severity === 'warn' ? 'amber' : ''}">${esc(a.title)}</strong>
+              ${a.actionTab ? `<button class="pill-btn sm" data-alert-tab="${esc(a.actionTab)}" data-alert-cmd="${esc(a.actionCommand || '')}">${T('處理', 'Go')}</button>` : alertLink(a)}
             </div>
             <div class="small muted">${esc(a.detail)}</div>
           </div>`).join('');
@@ -575,7 +867,13 @@
     if (age > 0 && age < 30000) return;
     if (state.snapshot && state.snapshot.extraContentLevel !== snap.extraContentLevel) state.bank = null; // Sorted differently per level.
     state.snapshot = snap;
-    if (snap.locale) state.locale = snap.locale;
+    if (snap.locale && snap.locale !== state.locale) {
+      state.locale = snap.locale;
+      localStorage.setItem(STORAGE_LOCALE, snap.locale);
+    }
+    if (snap.computerName && !allComputers().find((c) => c.url === state.computerUrl)?.name) {
+      saveComputer(state.computerUrl, { name: snap.computerName });
+    }
     state.gainsWindow = snap.gains?.windowMinutes || state.gainsWindow;
 
     const key = (snap.alerts || []).map((a) => a.id).join(',');
@@ -761,7 +1059,7 @@
   const fmtSec = (sec) => (sec >= 60 ? fmtTime(sec) : `${sec >= 10 ? Math.round(sec * 10) / 10 : Math.round(sec * 100) / 100}${T(' 秒', 's')}`);
   const fmtXp = (xp) => (xp < 100 ? String(Math.round(xp * 10) / 10) : fmt(xp));
   // Same limits as the game: green is certain, red is below half.
-  const chanceColor = (chance) => (chance >= 1 ? 'green' : chance < 0.5 ? 'red' : 'gold');
+  const chanceColor = (chance) => (chance >= 1 ? 'green' : chance < 0.5 ? 'red' : 'amber');
   // Rounding up to 100% would look certain when it is not.
   const fmtSuccess = (chance) => (chance < 1 && chance >= 0.999 ? '99.9%' : fmtChance(chance));
 
@@ -828,7 +1126,7 @@
     ])
       + (showsExtra(EXTRA_INFO) && path.successChance < 1 && path.maxDamage >= course.playerHp ? `<div class="tiny red course-note">${T(`目前 HP ${fmt(course.playerHp)}，失敗一次就可能死亡`, `HP is ${fmt(course.playerHp)}: one fail can kill you`)}</div>` : '')
       + (rows ? `<div class="recipe-info"><div class="need-grid">${rows}</div></div>` : '')
-      + (running && running !== path ? `<div class="tiny gold course-note">${T(`正在跑「${esc(running.name)}」，停止後再開始才會換路徑`, `Running "${esc(running.name)}". Stop and start again to switch.`)}</div>` : '')
+      + (running && running !== path ? `<div class="tiny amber course-note">${T(`正在跑「${esc(running.name)}」，停止後再開始才會換路徑`, `Running "${esc(running.name)}". Stop and start again to switch.`)}</div>` : '')
       + picker;
   }
 
@@ -876,7 +1174,7 @@
     const data = open.data;
     const list = !data ? `<div class="muted tiny">${T('載入中...', 'Loading...')}</div>`
       : (minor && data.perMinorNodeEffects.length
-        ? `<div class="node-extra tiny"><span class="muted">${T('每解鎖一個次要節點獲得的額外加成：', 'Additional bonuses per Minor Node unlocked:')}</span> <span class="gold">${esc(data.perMinorNodeEffects.join(' · '))}</span></div>` : '')
+        ? `<div class="node-extra tiny"><span class="muted">${T('每解鎖一個次要節點獲得的額外加成：', 'Additional bonuses per Minor Node unlocked:')}</span> <span>${esc(data.perMinorNodeEffects.join(' · '))}</span></div>` : '')
         + groupNodes(minor ? data.minorNodes : data.majorNodes).map((g) => renderNodeGroup(rec, g)).join('');
     return `<div class="node-panel is-open">${tabs}${list}</div>`;
   }
@@ -897,7 +1195,7 @@
     const [first] = nodes;
     const rows = nodes.map((n) => `<div class="node-row ${n.isUnlocked ? 'is-unlocked' : ''}"><span class="node-name">${esc(n.name)}</span>${
       n.isUnlocked ? `<span class="green">✓ ${T('已解鎖', 'Unlocked')}</span>`
-        : n.canUnlock ? `<button type="button" class="pill-btn sm primary" data-node-unlock="${esc(n.id)}" data-node-rec="${esc(rec.id)}" aria-label="${T('解鎖', 'Unlock')} ${esc(n.name)}">${T('解鎖', 'Unlock')}</button>`
+        : n.canUnlock ? `<button type="button" class="pill-btn sm go" data-node-unlock="${esc(n.id)}" data-node-rec="${esc(rec.id)}" aria-label="${T('解鎖', 'Unlock')} ${esc(n.name)}">${T('解鎖', 'Unlock')}</button>`
         : `<span class="node-needs">${n.unlockConditions.length ? `🔒 ${esc(n.unlockConditions.join(' · '))}` : T('未解鎖', 'Locked')}</span>`}</div>`).join('');
     const bonus = first.effects.map((e) => `<div class="node-effect">${esc(e)}</div>`).join('')
       + (first.description ? `<div class="tiny node-desc">${esc(first.description)}</div>` : '');
@@ -930,7 +1228,7 @@
     // The bonuses are on the card right behind this window, so it only names the node.
     openModal(minor ? T('解鎖次要節點', 'Unlock minor node') : T('解鎖主要節點', 'Unlock major node'), `
       <div class="row-between"><strong class="grow">${esc(node.name)}</strong><span class="small muted">${esc(rec.name)}</span></div>`,
-    `<button type="button" class="pill-btn grow" id="node-cancel">${T('取消', 'Cancel')}</button><button type="button" class="pill-btn primary grow" id="node-ok" ${left > 0 ? '' : 'disabled'}>${T('解鎖', 'Unlock')}</button>`);
+    `<button type="button" class="pill-btn grow" id="node-cancel">${T('取消', 'Cancel')}</button><button type="button" class="pill-btn go grow" id="node-ok" ${left > 0 ? '' : 'disabled'}>${T('解鎖', 'Unlock')}</button>`);
     on(document.getElementById('node-cancel'), 'click', closeModal);
     on(document.getElementById('node-ok'), 'click', async () => {
       closeModal();
@@ -949,16 +1247,16 @@
   }
 
   function renderAstrologyBonus(bonus) {
-    return `<div class="card ${bonus.isActivated ? 'is-active-border' : ''}" data-key="astrology-bonus">
+    return `<div class="card" data-key="astrology-bonus">
       <div class="recipe-row">
         <div class="row grow"><span class="icon-tile md">${imgTag(bonus.iconUrl)}</span><div class="grow">
           <div class="bold">${esc(bonus.name)}</div>
-          <div class="recipe-info">${bonus.effects.map((e) => `<div class="gold">${esc(e)}</div>`).join('')}
+          <div class="recipe-info">${bonus.effects.map((e) => `<div class="effect">${esc(e)}</div>`).join('')}
             <div>${T('剩餘總次數', 'Total Charges Left')} <strong>${fmt(bonus.chargesLeft)}</strong></div>
           </div>
         </div></div>
         ${bonus.isActivated ? `<span class="tiny green blocked-note">${T('已啟用', 'Activated')}</span>`
-          : `<button type="button" class="pill-btn sm primary" data-astro-activate="${esc(bonus.id)}">${T('啟用', 'Activate')}</button>`}
+          : `<button type="button" class="pill-btn sm go" data-astro-activate="${esc(bonus.id)}">${T('啟用', 'Activate')}</button>`}
       </div>
     </div>`;
   }
@@ -1023,12 +1321,46 @@
     return `
       <div class="hp-block">
         <div class="hp-head">
-          <span class="muted hp-name">${esc([enemyName, c.stateLabel].filter(Boolean).join(' · '))}</span>
+          <span class="muted hp-name">${esc([enemyName, c.isSpawning ? '' : c.stateLabel].filter(Boolean).join(' · '))}</span>
           <span class="hp-value">${esc(enemyText)}</span>
         </div>
         <div class="hp-bar"><div class="hp-track"><div class="hp-fill enemy" style="width:${ePct}%"></div></div></div>
+        ${renderSlayerProgress(c)}
       </div>
       ${renderPlayerHp(c, T('我方', 'You'))}`;
+  }
+
+  // The drawer under the main fight card: both sides' numbers from the game's own combat screen, in its words and colours.
+  // The mod sends a pairing or a resistance only when it changes something in this fight.
+  const COMBAT_DRAWER = '@combat';
+  function renderCombatDetails(d) {
+    const pct = (n) => (n == null ? '-' : `${n}%`);
+    const damage = (x) => (x.maxHit == null ? '-' : x.minHit < x.maxHit ? `${fmt(x.minHit)}–${fmt(x.maxHit)}` : fmt(x.maxHit));
+    const row = (label, mine, theirs, mineCls = '', theirsCls = '') =>
+      `<strong class="${mineCls}">${mine}</strong><span class="drawer-label">${label}</span><strong class="theirs ${theirsCls}">${theirs}</strong>`;
+    const named = (icon, name) => `${icon ? imgTag(icon, 'game-icon xs') : ''}${esc(name)}`;
+    const both = (label, f) => row(label, f(d.player), f(d.enemy));
+    const side = (m, who) => (!m.advantage ? '' : m.advantage === who ? 'green' : 'red');
+    return `<div class="card-drawer versus" data-key="drawer:combat">
+      <span class="drawer-label">${T('我方', 'You')}</span><span></span><span class="drawer-label">${T('敵人', 'Enemy')}</span>
+      ${both(T('命中機率', 'Chance to Hit'), (x) => pct(x.hitChance))}
+      ${both(T('傷害', 'Damage'), damage)}
+      ${both(T('回合間隔', 'Turn Interval'), (x) => `${x.turnSeconds.toFixed(2)}s`)}
+      ${d.player.resistance != null || d.enemy.resistance != null ? both(T('抗性', 'Resistance'), (x) => pct(x.resistance)) : ''}
+      ${d.matchups.map((m) => row(m.kind === 'element' ? T('元素', 'Element') : T('戰鬥風格', 'Combat Style'),
+        named(m.playerIconUrl, m.playerName), named(m.enemyIconUrl, m.enemyName), side(m, 'player'), side(m, 'enemy'))
+        + (m.effects.length ? `<span class="versus-effects">${m.effects.map((e) => `<span>${esc(e)}</span>`).join('')}</span>` : '')).join('')}
+    </div>`;
+  }
+
+  // Several masters can ask for the same enemy, and one kill counts for each.
+  function renderSlayerProgress(c) {
+    if (!c.isFighting || !c.enemyId) return '';
+    return (c.slayerMasters || []).filter((m) => !m.isLocked && m.taskEnemyId === c.enemyId).map((m) => `
+        <div class="slayer-progress">
+          <span class="row">${imgTag(m.iconUrl, 'game-icon xs')}<span class="muted">${T('殺戮者任務', 'Slayer Task')}</span></span>
+          <span class="hp-value">${fmt(m.taskProgress)} / ${fmt(m.taskLength)}</span>
+        </div>`).join('');
   }
 
   function renderPlayerHp(c, name) {
@@ -1057,7 +1389,7 @@
     return `<div class="card skill-food">
       <div data-live-skill-hp="${esc(skill.id)}">${renderSkillHp(food)}</div>
       ${renderEatGroup(food.selected, skill.id)}
-      ${food.selected?.quantity > 0 ? '' : `<div class="tiny gold course-note">${T('未選擇食物', 'No food selected')}</div>`}
+      ${food.selected?.quantity > 0 ? '' : `<div class="tiny amber course-note">${T('未選擇食物', 'No food selected')}</div>`}
     </div>`;
   }
 
@@ -1184,9 +1516,9 @@
       html += alerts.map((a) => `
         <div class="card" style="padding:14px 16px">
           <div class="row-between">
-            <strong class="${a.severity === 'danger' ? 'red' : a.severity === 'warn' ? 'gold' : ''}">${esc(a.title)}</strong>
-            ${a.actionCommand ? `<button type="button" class="pill-btn sm good" data-cmd="${esc(a.actionCommand)}">${T('全部收穫', 'Harvest All')}</button>`
-              : a.actionTab ? `<button type="button" class="pill-btn sm" data-goto="${esc(a.actionTab)}">${T('前往', 'Open')}</button>` : ''}
+            <strong class="${a.severity === 'danger' ? 'red' : a.severity === 'warn' ? 'amber' : ''}">${esc(a.title)}</strong>
+            ${a.actionCommand ? `<button type="button" class="pill-btn sm go" data-cmd="${esc(a.actionCommand)}">${T('全部收穫', 'Harvest All')}</button>`
+              : a.actionTab ? `<button type="button" class="pill-btn sm" data-goto="${esc(a.actionTab)}">${T('前往', 'Open')}</button>` : alertLink(a)}
           </div>
           <div class="small muted" style="margin-top:2px">${esc(a.detail)}</div>
         </div>`).join('');
@@ -1197,13 +1529,13 @@
     } else {
       for (const act of s.activeActivities) {
         if (act.kind === 'combat' && s.combat) {
-          html += `<div class="card is-active-border">
+          html += `<div class="card">
             <div class="row-between" style="margin-bottom:12px">
               <div class="row" style="gap:12px">
                 <span class="icon-tile">${imgTag(s.combat.enemyIconUrl)}</span>
                 <div>
                   <div class="hero-skill-title">${esc(s.combat.areaName || T('戰鬥', 'Combat'))}</div>
-                  <div class="hero-target-sub">${esc(s.combat.enemyName || '')}</div>
+                  <div class="hero-target-sub">${esc(s.combat.isSpawning ? T('敵人', 'Enemy') : s.combat.enemyName || '')}</div>
                 </div>
               </div>
               ${modEatModeName(s.combat) ? `<span class="tiny eat-mod-tag">${WARN_ICON}${modEatModeName(s.combat)}</span>` : ''}
@@ -1217,7 +1549,7 @@
           const xpText = atCap
             ? T('已滿級', 'Max')
             : T(`還差 ${fmt(act.xpToNext)} XP 升至 ${act.level + 1}`, `${fmt(act.xpToNext)} XP to ${act.level + 1}`);
-          html += `<div class="card is-active-border">
+          html += `<div class="card">
             <div class="row" style="gap:12px">
               <span class="icon-tile">${renderEntryIcon(act)}</span>
               <div class="grow">
@@ -1231,7 +1563,7 @@
                 <span class="muted">${T('動作', 'Action')}</span>
                 <span>${act.intervalSeconds > 0 ? `${Number(act.intervalSeconds.toFixed(2))} ${T('秒 / 次', 's each')}` : fmtTime(act.remainingSeconds)}</span>
               </div>
-              <div class="prog-track"><div class="prog-fill blue" data-live-act-prog="${esc(act.entityId)}" style="width:${Math.round((act.progress || 0) * 100)}%"></div></div>
+              <div class="prog-track"><div class="prog-fill" data-live-act-prog="${esc(act.entityId)}" style="width:${Math.round((act.progress || 0) * 100)}%"></div></div>
             </div>
             <div style="margin-top:12px">
               <div class="row-between small" style="margin-bottom:6px">
@@ -1241,8 +1573,8 @@
               <div class="prog-track thin"><div class="prog-fill" data-live-act-xp="${esc(act.entityId)}" style="width:${Math.round((act.levelProgress || 0) * 100)}%"></div></div>
             </div>
             <div class="hero-actions">
-              <button type="button" class="hero-btn accent" data-change-skill="${esc(act.entityId)}">${T('切換', 'Change')}</button>
-              <button type="button" class="hero-btn neutral" data-action="stop">${T('停止', 'Stop')}</button>
+              <button type="button" class="hero-btn" data-change-skill="${esc(act.entityId)}">${T('切換', 'Change')}</button>
+              <button type="button" class="hero-btn danger" data-action="stop">${T('停止', 'Stop')}</button>
             </div>
           </div>`;
         }
@@ -1280,7 +1612,7 @@
     const g = s.gains || { windowMinutes: 60, effectiveMinutes: 0, items: [] };
     return `<div class="card">
       <div class="row-between" style="margin-bottom:${g.items.length ? '10px' : '6px'}">
-        <strong class="card-title-gold">${T('產能', 'Gains')}</strong>
+        <strong class="card-title">${T('產能', 'Gains')}</strong>
         <button type="button" class="pill-btn sm" id="gains-win-btn">${esc(formatGainsWindowLabel(g.windowMinutes))} ▾</button>
       </div>
       ${g.items.length === 0 ? `<div class="muted" style="margin-top:4px">${T('統計中...', 'Tracking...')}</div>`
@@ -1298,7 +1630,7 @@
     const period = t.periodMinutes >= 60 ? T(`${t.periodMinutes / 60} 小時`, `${t.periodMinutes / 60}h`) : T(`${t.periodMinutes} 分鐘`, `${t.periodMinutes}m`);
     return `<div class="card">
       <div class="row-between" style="margin-bottom:${t.rates.length ? '10px' : '0'}">
-        <strong class="card-title-gold">${T('獲得的物品', 'Items gained')}</strong>
+        <strong class="card-title">${T('獲得的物品', 'Items gained')}</strong>
         <span class="small muted">${period}</span>
       </div>
       ${t.rates.map((it, idx) => `
@@ -1377,7 +1709,7 @@
       </div>`).join('')}
       ${plan.canAfford ? '' : `<div class="passive-note red">${T('資源不足，無法修理。', 'Not enough resources to repair.')}</div>`}`;
     openModal(T('修理危急圍欄', 'Repair critical enclosures'), body,
-      `<button type="button" class="pill-btn grow" id="repair-cancel">${T('取消', 'Cancel')}</button><button type="button" class="pill-btn primary grow" id="repair-ok" ${plan.canAfford ? '' : 'disabled'}>${T('確認修理', 'Repair')}</button>`);
+      `<button type="button" class="pill-btn grow" id="repair-cancel">${T('取消', 'Cancel')}</button><button type="button" class="pill-btn go grow" id="repair-ok" ${plan.canAfford ? '' : 'disabled'}>${T('確認修理', 'Repair')}</button>`);
     on(document.getElementById('repair-cancel'), 'click', closeModal);
     on(document.getElementById('repair-ok'), 'click', () => {
       closeModal();
@@ -1387,7 +1719,7 @@
 
   function farmingStatus(f) {
     const chip = f.readyCount > 0 ? ['green', T('可收穫', 'Ready')]
-      : f.emptyCount > 0 ? ['gold', T('空', 'Empty')]
+      : f.emptyCount > 0 ? ['amber', T('空', 'Empty')]
       : f.growingCount > 0 ? ['', T('生長中', 'Growing')]
       : f.bonusCount > 0 ? ['green', T('加成中', 'Giving bonus')]
       : ['', T('尚無田地', 'No plots')];
@@ -1395,7 +1727,7 @@
     const stats = [
       [T('可收穫', 'Ready'), fmt(f.readyCount), f.readyCount > 0 ? 'green' : ''],
       [T('生長中', 'Growing'), fmt(f.growingCount)],
-      [T('空', 'Empty'), fmt(f.emptyCount), f.emptyCount > 0 ? 'gold' : ''],
+      [T('空', 'Empty'), fmt(f.emptyCount), f.emptyCount > 0 ? 'amber' : ''],
     ];
     if (f.bonusCount > 0) stats.push([T('加成中', 'Bonus'), fmt(f.bonusCount)]);
     const next = !f.nextCropName ? '' : `<div class="passive-next">
@@ -1406,7 +1738,7 @@
       <div class="prog-track thin"><div class="prog-fill green" style="width:${Math.round(f.nextCropProgress * 100)}%"></div></div>
     </div>`;
     const notes = f.waterableCount > 0 ? [['', T(`可澆水的田地 ×${f.waterableCount}`, `${f.waterableCount} plots can be watered`)]] : [];
-    const actions = f.readyCount > 0 && showsExtra(EXTRA_FEATURES) ? [passiveButton('farm_harvest_all', 'good', SPROUT_ICON, T('全部收穫', 'Harvest all'))] : [];
+    const actions = f.readyCount > 0 && showsExtra(EXTRA_FEATURES) ? [passiveButton('farm_harvest_all', 'go', SPROUT_ICON, T('全部收穫', 'Harvest all'))] : [];
     return { chip, body: passiveStats(stats) + next + passiveNotes(notes) + passiveActions(actions) };
   }
 
@@ -1424,20 +1756,20 @@
       const zh = n > 1 ? `${name}與其他 ×${n - 1}` : name, en = n > 1 ? `${name} and ${n - 1} more` : name;
       const low = n > 1 ? '最低' : '', lowEn = n > 1 ? 'lowest ' : '';
       notes.push(kind === 'critical' ? ['red', T(`需要修理：${zh}，${low}完好度 ${value}`, `Critical wear: ${en}, ${lowEn}${value}`)]
-        : kind === 'repair' ? ['gold', T(`需要修理：${zh}，${low}完好度 ${value}`, `Needs repair: ${en}, ${lowEn}${value}`)]
+        : kind === 'repair' ? ['amber', T(`需要修理：${zh}，${low}完好度 ${value}`, `Needs repair: ${en}, ${lowEn}${value}`)]
         : kind === 'hungry' ? ['red', T(`動物餓了：${zh}，${low}飽食度 ${value}`, `Hungry animals: ${en}, ${lowEn}${value} fed`)]
-        : ['gold', T(`動物幸福度偏低：${zh}，${low}幸福度 ${value}`, `Unhappy animals: ${en}, ${lowEn}${value}`)]);
+        : ['amber', T(`動物幸福度偏低：${zh}，${low}幸福度 ${value}`, `Unhappy animals: ${en}, ${lowEn}${value}`)]);
     }
-    if (r.animalsWantingPets > 0) notes.push(['gold', T(`想讓你摸摸的動物 ×${fmt(r.animalsWantingPets)}`, `${fmt(r.animalsWantingPets)} animals want to be petted`)]);
-    const chip = notes.length || r.requiresAttention ? [r.isFeedShort || r.criticalRepair ? 'red' : 'gold', T('需要照料', 'Needs care')] : ['green', T('不需照料', 'No care needed')];
+    if (r.animalsWantingPets > 0) notes.push(['amber', T(`想讓你摸摸的動物 ×${fmt(r.animalsWantingPets)}`, `${fmt(r.animalsWantingPets)} animals want to be petted`)]);
+    const chip = notes.length || r.requiresAttention ? [r.isFeedShort || r.criticalRepair ? 'red' : 'amber', T('需要照料', 'Needs care')] : ['green', T('不需照料', 'No care needed')];
     return {
       chip,
       body: passiveStats([
-        [T('最低幸福度', 'Lowest happiness'), pct(r.happiness), r.happiness <= 0.75 ? 'gold' : ''],
+        [T('最低幸福度', 'Lowest happiness'), pct(r.happiness), r.happiness <= 0.75 ? 'amber' : ''],
         [T('下次生產', 'Next produce'), fmtTime(r.nextProductSeconds)],
         ...(showsExtra(EXTRA_INFO) ? [[T('食物可撐', 'Food lasts'), r.feedSeconds == null ? T('無', 'None') : fmtLongTime(r.feedSeconds), r.isFeedShort ? 'red' : '']] : []),
       ]) + passiveNotes(notes) + passiveActions([
-        ...(r.animalsWantingPets > 0 ? [passiveButton('ranch_pet_all', 'primary', HEART_ICON, T('撫摸所有動物', 'Pet all'))] : []),
+        ...(r.animalsWantingPets > 0 ? [passiveButton('ranch_pet_all', 'go', HEART_ICON, T('撫摸所有動物', 'Pet all'))] : []),
         ...(r.criticalRepair ? [passiveButton('ranch_repair_critical', 'danger', WRENCH_ICON, T('修理危急圍欄', 'Repair critical'))] : []),
       ]),
     };
@@ -1446,11 +1778,11 @@
   function openGainsWindowModal() {
     const presets = [10, 30, 60, 240, 720, 1440];
     const body = `<div class="qty-quick-grid">${presets.map((m) =>
-      `<button type="button" class="pill-btn ${state.gainsWindow === m ? 'primary' : ''}" data-gwin="${m}">${m >= 60 ? (m / 60) + 'h' : m + 'm'}</button>`
+      `<button type="button" class="pill-btn ${state.gainsWindow === m ? 'on' : ''}" data-gwin="${m}">${m >= 60 ? (m / 60) + 'h' : m + 'm'}</button>`
     ).join('')}</div>
     <div class="row" style="margin-top:8px">
       <input id="custom-win-input" type="number" min="1" max="1440" value="${state.gainsWindow}" class="qty-input" />
-      <button type="button" id="custom-win-apply" class="pill-btn primary">${T('套用分鐘', 'Apply min')}</button>
+      <button type="button" id="custom-win-apply" class="pill-btn go">${T('套用分鐘', 'Apply min')}</button>
     </div>
     <button type="button" id="modal-gains-reset" class="pill-btn full" style="margin-top:10px">${T('重新統計（歸零）', 'Reset Gains')}</button>`;
     openModal(T('產能統計時間範圍', 'Gains Time Window'), body);
@@ -1546,7 +1878,7 @@
     const target = `${isCategory ? 'category' : 'recipe'}:${entry.id}`;
     return state.pendingSkill?.recId === target
       ? `<button type="button" class="pill-btn sm pending" disabled>${T('裝備中…', 'Equipping…')}</button>`
-      : `<button type="button" class="pill-btn sm primary" data-equip-required="${esc(target)}">${T('裝備', 'Equip')}</button>`;
+      : `<button type="button" class="pill-btn sm go" data-equip-required="${esc(target)}">${T('裝備', 'Equip')}</button>`;
   }
 
   function onEquipRequired(skill, target) {
@@ -1577,10 +1909,10 @@
     openModal(T('更換裝備', 'Change gear'), `
       <div class="section-label">${T('裝備', 'Equip')}</div>${gear.items.map((i) => item(i.iconUrl, i.name)).join('')}
       <div class="section-label">${T('將取代（會放回倉庫）', 'Will replace (goes back to the bank)')}</div>${replaced.map((i) => item(i.replacedIconUrl, i.replacedName)).join('')}
-      <div class="small ${gear.stopsAction ? 'red' : 'gold'} equip-note">${gear.stopsAction
+      <div class="small ${gear.stopsAction ? 'red' : 'amber'} equip-note">${gear.stopsAction
         ? T(`會停止目前的動作：${esc(gear.affectedAction)}`, `This stops the current action: ${esc(gear.affectedAction)}`)
         : T(`目前的動作會失去換下裝備的效果：${esc(gear.affectedAction)}`, `The current action loses the effects of the gear taken off: ${esc(gear.affectedAction)}`)}</div>`,
-    `<button type="button" class="pill-btn grow" id="equip-cancel">${T('取消', 'Cancel')}</button><button type="button" class="pill-btn primary grow" id="equip-ok">${T('裝備', 'Equip')}</button>`);
+    `<button type="button" class="pill-btn grow" id="equip-cancel">${T('取消', 'Cancel')}</button><button type="button" class="pill-btn go grow" id="equip-ok">${T('裝備', 'Equip')}</button>`);
     on(document.getElementById('equip-cancel'), 'click', closeModal);
     on(document.getElementById('equip-ok'), 'click', () => { closeModal(); equip(); });
   }
@@ -1652,7 +1984,7 @@
             const canOpen = hasDetails(rec);
             const open = canOpen && state.openDetails.has(rec.id);
             const equip = locked ? renderEquipRequired(rec) : '';
-            html += `<div class="card ${locked ? 'is-locked' : ''} ${equip ? 'can-equip' : ''} ${rec.isActive ? 'is-active-border' : ''} ${canOpen ? 'can-open' : ''} ${open ? 'is-open' : ''}" data-key="rec:${esc(rec.id)}">
+            html += `<div class="card ${locked ? 'is-locked' : ''} ${equip ? 'can-equip' : ''} ${canOpen ? 'can-open' : ''} ${open ? 'is-open' : ''}" data-key="rec:${esc(rec.id)}">
               ${rec.isBestXp && showsExtra(EXTRA_INFO) ? `<span class="best-xp" title="${T('目前能進行的項目中，平均每秒經驗最多', 'Most XP per second of what you can start now')}">${BEST_ICON}XP</span>` : ''}
               <div class="recipe-row">
                 <div class="row grow"><span class="icon-tile md">${renderEntryIcon(rec)}</span><div class="grow">
@@ -1666,7 +1998,7 @@
                   : rec.isActive ? `<button type="button" class="pill-btn sm danger" data-stop-rec="${esc(rec.id)}">${T('停止', 'Stop')}</button>`
                   : cant && rec.itemInfo?.ingredients?.some((i) => i.insufficient) ? '<span class="action-space"></span>'
                   : cant ? `<span class="tiny red blocked-note">${esc(rec.blockedReason || T('材料不足', 'Short'))}</span>`
-                  : `<button type="button" class="pill-btn sm primary" data-start-skill="${esc(skill.id)}" data-start-cat="${esc(cat.id)}" data-start-rec="${esc(rec.id)}">${T('開始', 'Start')}</button>`}
+                  : `<button type="button" class="pill-btn sm go" data-start-skill="${esc(skill.id)}" data-start-cat="${esc(cat.id)}" data-start-rec="${esc(rec.id)}">${T('開始', 'Start')}</button>`}
               </div>
               ${rec.fishing ? renderPriorityPicker(rec) : ''}${rec.trap ? renderTrapPicker(rec, skill.traps || []) : ''}${rec.agility ? renderCourse(rec) : ''}${rec.constellation ? renderConstellation(rec) : ''}
               ${canOpen ? `<button type="button" class="drawer-btn" data-open-rec="${esc(rec.id)}" aria-expanded="${open}" aria-label="${T('詳細資訊', 'Details')}">${open ? MINUS_ICON : PLUS_ICON}</button>` : ''}
@@ -1744,7 +2076,7 @@
     const cat = cats.find((c) => c.id === state.selectedFarmCatId) || cats[0];
     let html = `<div class="row-between" style="margin-bottom:8px">
       <strong>${T('農耕', 'Farming')} Lv.${farm.level}</strong>
-      ${showsExtra(EXTRA_FEATURES) ? `<button type="button" class="pill-btn sm good" data-cmd="farm_harvest_all">${T('全部收穫', 'Harvest All')}</button>` : ''}
+      ${showsExtra(EXTRA_FEATURES) ? `<button type="button" class="pill-btn sm go" data-cmd="farm_harvest_all">${T('全部收穫', 'Harvest All')}</button>` : ''}
     </div>`;
     if (cats.length > 1) {
       html += `<div class="h-tabs skill-cat-tabs">${cats.map((c) =>
@@ -1761,12 +2093,12 @@
               ${p.isLocked ? `<div class="lock-conditions">${esc(p.unlockConditions.join(' · '))}</div>`
                 : p.state === 'growing' ? `<div class="small muted">${fmtTime(p.remainingSeconds)}${p.compostName ? ' · ' + esc(p.compostName) : ''}</div>`
                 : p.state === 'ready' ? `<div class="small green">${T('可收穫', 'Ready!')}</div>`
-                : !p.isPurchased ? `<div class="small gold">${esc(p.purchaseCostText || '')}</div>`
+                : !p.isPurchased ? `<div class="small">${esc(p.purchaseCostText || '')}</div>`
                 : `<div class="small muted">${T('空', 'Empty')}</div>`}
             </div></div>
-            ${p.canHarvest ? `<button type="button" class="pill-btn sm good" data-farm-op="harvest" data-plot-id="${esc(p.id)}">${T('收穫', 'Harvest')}</button>`
-              : p.canPlant ? `<button type="button" class="pill-btn sm primary" data-farm-op="plant" data-plot-id="${esc(p.id)}" data-farm-cat-id="${esc(cat.id)}">${T('種植', 'Plant')}</button>`
-              : p.canPurchase ? `<button type="button" class="pill-btn sm primary" data-farm-op="buy" data-plot-id="${esc(p.id)}">${T('購買', 'Buy')}</button>`
+            ${p.canHarvest ? `<button type="button" class="pill-btn sm go" data-farm-op="harvest" data-plot-id="${esc(p.id)}">${T('收穫', 'Harvest')}</button>`
+              : p.canPlant ? `<button type="button" class="pill-btn sm go" data-farm-op="plant" data-plot-id="${esc(p.id)}" data-farm-cat-id="${esc(cat.id)}">${T('種植', 'Plant')}</button>`
+              : p.canPurchase ? `<button type="button" class="pill-btn sm go" data-farm-op="buy" data-plot-id="${esc(p.id)}">${T('購買', 'Buy')}</button>`
               : p.isLocked ? `<span class="lock-badge">🔒</span>` : ''}
           </div>
           ${p.state === 'growing' ? `<div class="prog-track" style="margin-top:8px"><div class="prog-fill green" style="width:${Math.round(p.progress * 100)}%"></div></div>` : ''}
@@ -1794,7 +2126,7 @@
               : `<div class="small ${sd.owned < sd.seedCost ? 'red' : 'muted'}">${T('持有', 'Owned')} ${fmt(sd.owned)} / ${T('需要', 'Need')} ${fmt(sd.seedCost)}</div>`}
           </div></div>
           ${sd.isLocked ? `<span class="lock-badge">🔒</span>`
-            : `<button type="button" class="pill-btn sm primary" data-plant-seed="${esc(sd.id)}" ${sd.owned < sd.seedCost ? 'disabled' : ''}>${T('種植', 'Plant')}</button>`}
+            : `<button type="button" class="pill-btn sm go" data-plant-seed="${esc(sd.id)}" ${sd.owned < sd.seedCost ? 'disabled' : ''}>${T('種植', 'Plant')}</button>`}
         </div>
       </div>`).join('');
     openModal(T('選擇產物', 'Select Product'), compostHtml + seedsHtml);
@@ -1813,6 +2145,23 @@
   }
 
   // ---- TAB 3: 戰鬥 (Combat) ----
+  function foldHeader(id, title, canFold = true) {
+    if (!canFold) return `<div class="section-label">${title}</div>`;
+    const open = !state.folded.has(id);
+    return `<div class="section-label fold-header">
+      <button type="button" class="fold-title" data-fold="${id}" aria-expanded="${open}">${title}</button>
+      <button type="button" class="fold-caret" data-fold="${id}" tabindex="-1" aria-hidden="true">${open ? '▲' : '▼'}</button>
+    </div>`;
+  }
+
+  // Left: this mod's own comparison, as the game shows the chance to hit for the stance in use only. Right: the game's bonus.
+  function renderStanceNotes(st) {
+    const hit = st.hitChance == null || !showsExtra(EXTRA_INFO) ? ''
+      : `${st.matchup === 'best' ? '<span class="green">▲</span> ' : st.matchup === 'worst' ? '<span class="red">▼</span> ' : ''}${T('命中機率', 'Chance to Hit')} ${st.hitChance}%`;
+    const bonus = (st.bonusEffects || []).join(' · ');
+    return hit || bonus ? `<div class="stance-notes"><span class="stance-hit">${hit}</span><span class="stance-bonus">${esc(bonus)}</span></div>` : '';
+  }
+
   function renderCombat(force) {
     const el = document.getElementById('tab-combat');
     const c = state.snapshot?.combat;
@@ -1826,34 +2175,46 @@
     </div>`;
 
     if (state.combatSub === 'fight') {
-      html += `<div class="card">${renderDualHpBars(c)}${renderEatControls(c)}</div>`;
+      const detailsOpen = !!c.details && state.openDetails.has(COMBAT_DRAWER);
+      html += `<div class="card ${c.details ? 'can-open' : ''} ${detailsOpen ? 'is-open' : ''}" data-key="fight-card">${renderDualHpBars(c)}${renderEatControls(c)}
+        ${c.details ? `<button type="button" class="drawer-btn" data-combat-drawer aria-expanded="${detailsOpen}" aria-label="${T('詳細資訊', 'Details')}">${detailsOpen ? MINUS_ICON : PLUS_ICON}</button>` : ''}
+      </div>${detailsOpen ? renderCombatDetails(c.details) : ''}`;
 
-      // Full-width Stance rows (name left, skill icons + % right, bonuses row below)
-      html += `<div class="section-label">${T('攻擊姿態', 'Stance')}</div><div class="card">`;
-      for (const st of c.stances || []) {
-        html += `<button type="button" class="stance-row ${st.isSelected ? 'is-selected' : ''}" data-stance="${esc(st.id)}">
+      // Full-width Stance rows (name left, skill icons + % right, matchup and bonuses below).
+      // Folded, only the stance in use is left. Tapping it unfolds the list instead of choosing it again.
+      const stances = c.stances || [];
+      const stanceFolded = stances.length > 1 && state.folded.has('stance');
+      const hasAutoStance = stances.length > 1 && showsExtra(EXTRA_FEATURES);
+      const autoStance = hasAutoStance && c.isStanceAutomatic;
+      const autoName = `${WARN_ICON}${T('最佳化', 'Optimal')}`;
+      html += foldHeader('stance', T('攻擊姿態', 'Stance'), stances.length > 1) + '<div class="card stance-card">';
+      for (const st of stanceFolded ? stances.filter((x) => x.isSelected) : stances) {
+        html += `<button type="button" class="stance-row ${!st.isSelected ? '' : autoStance && !stanceFolded ? 'is-in-use' : 'is-selected'}" ${stanceFolded ? 'data-fold="stance" aria-expanded="false"' : `data-stance="${esc(st.id)}"`}>
           <div class="stance-top">
-            <strong>${esc(st.name)}</strong>
+            <strong>${stanceFolded && autoStance ? `<span role="img" aria-label="${T('最佳化', 'Optimal')}">${WARN_ICON}</span>` : ''}${esc(st.name)}</strong>
             <div class="stance-shares">${st.xpShares.map((xs) => `<span class="stance-share-chip">${imgTag(xs.iconUrl, 'game-icon xs')}${xs.percent}%</span>`).join('')}</div>
           </div>
-          ${st.bonusEffects?.length ? `<div class="stance-bonus">${esc(st.bonusEffects.join(' · '))}</div>` : ''}
+          ${renderStanceNotes(st)}
         </button>`;
       }
+      // One more choice in the list: the mod picks the stance, and the one it picked keeps a coloured name.
+      if (hasAutoStance && !stanceFolded) html += `<button type="button" class="stance-row ${autoStance ? 'is-selected' : ''}" data-stance-auto><strong>${autoName}</strong></button>`;
       html += `</div>`;
 
-      // Collapsible Combat Skill XP (trained by active stance first in gold with "再 OOO XP 升級")
-      html += `<div class="section-label" style="cursor:pointer" id="xp-toggle">
-        <span>${T('戰鬥技能經驗', 'Combat XP')}</span><span>${state.xpCollapsed ? '▼' : '▲'}</span>
-      </div>`;
-      if (!state.xpCollapsed) {
+      // Collapsible Combat Skill XP (trained by active stance first, with "再 OOO XP 升級")
+      // Folded, only the skills that gain XP right now are left.
+      const xpFolded = state.folded.has('xp');
+      const xpSkills = (c.combatSkills || []).filter((sk) => !xpFolded || sk.isGaining);
+      html += foldHeader('xp', T('戰鬥技能經驗', 'Combat XP'));
+      if (xpSkills.length) {
         html += `<div class="card">`;
-        for (const sk of c.combatSkills || []) {
+        for (const sk of xpSkills) {
           html += `<div style="margin-bottom:8px">
             <div class="row-between">
-              <div class="row">${imgTag(sk.iconUrl, 'game-icon sm')}<span class="${sk.isTrainedByStance ? 'gold bold' : ''}">${esc(sk.name)} Lv.${sk.level}</span></div>
-              ${sk.isTrainedByStance ? `<span class="small gold">${T('再', '')} ${fmt(sk.xpToNext)} XP ${T('升級', 'to next')}</span>` : ''}
+              <div class="row">${imgTag(sk.iconUrl, 'game-icon sm')}<span class="${sk.isGaining ? 'bold' : ''}">${esc(sk.name)} Lv.${sk.level}</span></div>
+              ${sk.isGaining ? `<span class="small muted">${T('再', '')} ${fmt(sk.xpToNext)} XP ${T('升級', 'to next')}</span>` : ''}
             </div>
-            <div class="prog-track" style="margin-top:4px"><div class="prog-fill ${sk.isTrainedByStance ? '' : 'green'}" style="width:${Math.round(sk.progress * 100)}%"></div></div>
+            <div class="prog-track" style="margin-top:4px"><div class="prog-fill ${sk.isGaining ? '' : 'green'}" style="width:${Math.round(sk.progress * 100)}%"></div></div>
           </div>`;
         }
         html += `</div>`;
@@ -1871,7 +2232,7 @@
           html += `<div class="card ${area.isLocked ? 'is-locked' : ''}">
             <div class="row-between" style="margin-bottom:6px">
               <strong>${esc(area.name)} ${area.isLocked ? '🔒' : ''}</strong>
-              ${area.isDungeon && !area.isLocked ? `<button type="button" class="pill-btn sm primary" data-dungeon="${esc(area.id)}">${T('開始挑戰地下城', 'Start Dungeon')}</button>` : ''}
+              ${area.isDungeon && !area.isLocked ? `<button type="button" class="pill-btn sm go" data-dungeon="${esc(area.id)}">${T('開始挑戰地下城', 'Start Dungeon')}</button>` : ''}
             </div>
             ${area.isLocked ? renderUnlockConditions(area.unlockConditions) : ''}
             ${(area.enemies || []).map((en) => `
@@ -1882,7 +2243,7 @@
                 </div></div>
                 ${en.isLocked ? ''
                   : en.isFighting ? `<span class="tiny green bold">${T('戰鬥中', 'Fighting')}</span>`
-                  : `<button type="button" class="pill-btn sm primary" data-fight-area="${esc(area.id)}" data-fight-enemy="${esc(en.id)}">${T('戰鬥', 'Fight')}</button>`}
+                  : `<button type="button" class="pill-btn sm go" data-fight-area="${esc(area.id)}" data-fight-enemy="${esc(en.id)}">${T('戰鬥', 'Fight')}</button>`}
               </div>`).join('')}
           </div>`;
         }
@@ -1901,7 +2262,7 @@
       for (const bg of c.BuffGroups || c.buffGroups || []) {
         html += `<div class="section-label">${esc(bg.title)}</div>`;
         for (const be of bg.entries || []) {
-          html += `<div class="card ${be.isLocked ? 'is-locked' : ''} ${be.isActive ? 'is-active-border' : ''}">
+          html += `<div class="card ${be.isLocked ? 'is-locked' : ''}">
             <div class="row-between">
               <div class="row grow">${renderEntryIcon(be, 'game-icon sm')}<div class="grow">
                 <div class="bold">${esc(be.name)}</div>
@@ -1910,7 +2271,7 @@
                   : be.effects?.length ? `<div class="tiny muted">${esc(be.effects.join(' · '))}</div>` : ''}
               </div></div>
               ${be.isMasked ? '' : be.isLocked ? `<span class="lock-badge">🔒</span>`
-                : `<button type="button" class="pill-btn sm ${be.isActive ? 'primary' : ''}" data-buff-type="${esc(bg.type)}" data-buff-id="${esc(be.id)}">${be.isActive ? T('啟用中', 'ON') : T('啟用', 'Use')}</button>`}
+                : `<button type="button" class="pill-btn sm ${be.isActive ? 'on' : ''}" data-buff-type="${esc(bg.type)}" data-buff-id="${esc(be.id)}">${be.isActive ? T('啟用中', 'ON') : T('啟用', 'Use')}</button>`}
             </div>
           </div>`;
         }
@@ -1921,57 +2282,77 @@
         html += `<div class="card">
           <div class="row-between">
             <div class="row">${imgTag(sm.iconUrl, 'game-icon sm')}<strong>${esc(sm.name)}</strong></div>
-            <button type="button" class="pill-btn sm ${sm.autoSlayerEnabled ? 'good' : ''}" data-slayer-id="${esc(sm.id)}" data-slayer-op="toggle_auto">Auto ${sm.autoSlayerEnabled ? 'ON' : 'OFF'}</button>
+            <button type="button" class="pill-btn sm slayer-side ${sm.autoSlayerEnabled ? 'on' : ''}" data-slayer-id="${esc(sm.id)}" data-slayer-op="toggle_auto">Auto ${sm.autoSlayerEnabled ? 'ON' : 'OFF'}</button>
           </div>
-          ${sm.taskEnemyName ? `<div class="row-between" style="margin-top:8px">
-                <div class="row">${imgTag(sm.taskEnemyIconUrl, 'game-icon sm')}<span>${esc(sm.taskEnemyName)} (${sm.killsRemaining}/${sm.taskLength})</span></div>
-                <button type="button" class="pill-btn sm primary" data-slayer-id="${esc(sm.id)}" data-slayer-op="fight">${T('立即戰鬥', 'Fight Now')}</button>
+          ${sm.taskEnemyName ? `<div class="row-between" style="margin-top:14px">
+                <div class="row">${imgTag(sm.taskEnemyIconUrl, 'game-icon sm')}<span>${esc(sm.taskEnemyName)} (${fmt(sm.taskProgress)}/${fmt(sm.taskLength)})</span></div>
+                <button type="button" class="pill-btn sm slayer-side go" data-slayer-id="${esc(sm.id)}" data-slayer-op="fight">${T('立即戰鬥', 'Fight Now')}</button>
               </div>
-              <div class="row" style="margin-top:8px;gap:6px">
+              <div class="row" style="margin-top:14px;gap:6px">
                 <button type="button" class="pill-btn sm" data-slayer-id="${esc(sm.id)}" data-slayer-op="reroll" ${sm.canAffordReroll ? '' : 'disabled'}>${T('重擲', 'Reroll')} (${sm.rerollCostText})</button>
                 <button type="button" class="pill-btn sm" data-slayer-id="${esc(sm.id)}" data-slayer-op="extend" ${sm.canAffordExtend ? '' : 'disabled'}>${T('延長', 'Extend')} (${sm.extendCostText})</button>
               </div>`
-            : `<div style="margin-top:8px"><button type="button" class="pill-btn sm primary" data-slayer-id="${esc(sm.id)}" data-slayer-op="get">${T('領取任務', 'Get Task')}</button></div>`}
+            : `<div style="margin-top:8px"><button type="button" class="pill-btn sm go" data-slayer-id="${esc(sm.id)}" data-slayer-op="get">${T('領取任務', 'Get Task')}</button></div>`}
         </div>`;
       }
     }
 
     patchHtml(el, html);
-    el.querySelectorAll('[data-csub]').forEach((b) => on(b, 'click', () => {
-      state.combatSub = b.dataset.csub;
-      localStorage.setItem(STORAGE_COMBAT_SUB, state.combatSub);
+    const showSub = (sub) => {
+      state.combatSub = sub;
+      localStorage.setItem(STORAGE_COMBAT_SUB, sub);
+      renderCombat(true);
+    };
+    el.querySelectorAll('[data-csub]').forEach((b) => on(b, 'click', () => showSub(b.dataset.csub)));
+    el.querySelectorAll('[data-combat-drawer]').forEach((b) => on(b, 'click', () => {
+      if (!state.openDetails.delete(COMBAT_DRAWER)) state.openDetails.add(COMBAT_DRAWER);
       renderCombat(true);
     }));
     el.querySelectorAll('[data-stance]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'select_stance', stanceId: b.dataset.stance })));
-    const xpTog = document.getElementById('xp-toggle');
-    if (xpTog) on(xpTog, 'click', () => { state.xpCollapsed = !state.xpCollapsed; renderCombat(true); });
+    el.querySelectorAll('[data-stance-auto]').forEach((b) => on(b, 'click', async () => {
+      if (state.snapshot?.combat?.isStanceAutomatic) return;
+      if (await sendCommand({ action: 'stance_mode', stanceMode: 'optimal' }, true)) showToast(T('非遊戲原有功能，會自動換姿態，獲得經驗的技能也會改變', 'Not a game feature; it changes your stance, and with it which skills gain XP'), false, 5000);
+    }));
+    el.querySelectorAll('[data-fold]').forEach((b) => on(b, 'click', () => {
+      const id = b.dataset.fold;
+      if (!state.folded.delete(id)) state.folded.add(id);
+      localStorage.setItem(STORAGE_FOLDED, [...state.folded].join(','));
+      renderCombat(true);
+    }));
     el.querySelectorAll('[data-acat]').forEach((b) => on(b, 'click', () => { state.selectedAreaCatId = b.dataset.acat; renderCombat(true); }));
     el.querySelectorAll('[data-fight-enemy]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'start_fight', areaId: b.dataset.fightArea, enemyId: b.dataset.fightEnemy })));
     el.querySelectorAll('[data-dungeon]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'start_fight', dungeonId: b.dataset.dungeon })));
     el.querySelectorAll('[data-loadout]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'swap_loadout', loadoutId: b.dataset.loadout })));
     el.querySelectorAll('[data-gear-slot]').forEach((b) => on(b, 'click', () => openGearSlotModal(b.dataset.gearSlot)));
     el.querySelectorAll('[data-buff-id]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'toggle_buff', buffType: b.dataset.buffType, buffId: b.dataset.buffId })));
-    el.querySelectorAll('[data-slayer-op]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'slayer_action', masterId: b.dataset.slayerId, buffType: b.dataset.slayerOp })));
+    el.querySelectorAll('[data-slayer-op]').forEach((b) => on(b, 'click', async () => {
+      const op = b.dataset.slayerOp;
+      const ok = await sendCommand({ action: 'slayer_action', masterId: b.dataset.slayerId, buffType: op });
+      // The player may have gone elsewhere while the game answered.
+      if (!ok || op !== 'fight' || state.tab !== 'combat' || state.combatSub !== 'slayer') return;
+      showSub('fight');
+      document.getElementById('main-scroll').scrollTop = 0;
+    }));
     wireCommonButtons(el);
   }
 
   function renderGearCandidate(cand, slotId, isTopUp = false) {
     return `
-    <div class="card ${cand.isEquipped ? 'is-active-border' : ''}">
+    <div class="card">
       <div class="row-between">
         <div class="row grow">${imgTag(cand.iconUrl)}<div class="grow">
           <div class="bold">${esc(cand.name)}</div>
-          <div class="tiny ${cand.isEquipped ? 'gold' : 'muted'} gear-count">${cand.isEquipped ? T('裝備中', 'Equipped') : T('倉庫', 'In bank')}${cand.isEquipped && !cand.isStack ? '' : ` <strong>×${fmt(cand.quantity)}</strong>`}</div>
+          <div class="tiny ${cand.isEquipped ? 'on' : 'muted'} gear-count">${cand.isEquipped ? T('裝備中', 'Equipped') : T('倉庫', 'In bank')}${cand.isEquipped && !cand.isStack ? '' : ` <strong>×${fmt(cand.quantity)}</strong>`}</div>
           ${cand.requirements?.map((r) => `<div class="tiny ${r.isMet ? 'green' : 'red'}">${r.isMet ? '✓' : '✗'} ${esc(r.text)}</div>`).join('') || ''}
         </div></div>
         ${cand.isEquipped ? `<button type="button" class="pill-btn sm danger" data-unequip="${esc(cand.itemId)}" data-gear-slot-id="${esc(slotId)}">${T('卸下', 'Remove')}</button>`
-          : `<button type="button" class="pill-btn sm primary" data-equip="${esc(cand.itemId)}" data-gear-slot-id="${esc(slotId)}" ${cand.requirementsMet ? '' : 'disabled'}>${isTopUp ? T('補充', 'Add') : T('裝備', 'Equip')}</button>`}
+          : `<button type="button" class="pill-btn sm go" data-equip="${esc(cand.itemId)}" data-gear-slot-id="${esc(slotId)}" ${cand.requirementsMet ? '' : 'disabled'}>${isTopUp ? T('補充', 'Add') : T('裝備', 'Equip')}</button>`}
       </div>
       ${cand.stats?.length ? `<div class="ing-line" style="margin-top:6px">${cand.stats.map((s) =>
         `<span>${esc(s.label)} ${esc(s.value)}${s.deltaText ? ` <span class="${s.delta > 0 ? 'green' : 'red'}">(${esc(s.deltaText)})</span>` : ''}</span>`
       ).join('')}</div>` : ''}
       ${cand.effects?.length ? `<div class="tiny muted" style="margin-top:4px">${esc(cand.effects.join(' · '))}</div>` : ''}
-      ${cand.specialAttacks?.length ? `<div class="tiny gold" style="margin-top:4px">${esc(cand.specialAttacks.join(' · '))}</div>` : ''}
+      ${cand.specialAttacks?.length ? `<div class="tiny" style="margin-top:4px">${esc(cand.specialAttacks.join(' · '))}</div>` : ''}
       ${cand.setBonuses?.length ? `<div class="tiny green" style="margin-top:4px">${T('套裝', 'Set')}: ${esc(cand.setBonuses.join(' · '))}</div>` : ''}
     </div>`;
   }
@@ -2118,7 +2499,7 @@
     el.querySelectorAll('[data-q-confirm]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'quest_confirm', questId: b.dataset.qId, taskId: b.dataset.qConfirm })));
     el.querySelectorAll('[data-q-deliver]').forEach((b) => on(b, 'click', () => {
       openModal(T('確認交付物品', 'Confirm Delivery'), `<p>${T('交付物品後無法復原，確定要交付嗎？', 'Handing in items consumes them. Continue?')}</p>`,
-        `<button type="button" class="pill-btn grow" id="q-cancel">${T('取消', 'Cancel')}</button><button type="button" class="pill-btn primary grow" id="q-ok">${T('確認交付', 'Deliver')}</button>`);
+        `<button type="button" class="pill-btn grow" id="q-cancel">${T('取消', 'Cancel')}</button><button type="button" class="pill-btn go grow" id="q-ok">${T('確認交付', 'Deliver')}</button>`);
       on(document.getElementById('q-cancel'), 'click', closeModal);
       on(document.getElementById('q-ok'), 'click', async () => {
         closeModal();
@@ -2144,7 +2525,7 @@
 
     let html = `<div class="card row-between" style="padding:10px 14px">
       <span>${T(`倉庫空間 ${b.summary.usedSlots}/${b.summary.maxSlots}`, `${b.summary.usedSlots}/${b.summary.maxSlots} slots`)}</span>
-      <span class="gold bold">${fmt(b.summary.gold)} GP</span>
+      <span class="bold">${fmt(b.summary.gold)} GP</span>
     </div>
     <input id="bank-search" class="search-input" type="search" value="${esc(state.bankSearch)}" placeholder="${T('搜尋整個倉庫...', 'Search entire bank...')}" />`;
 
@@ -2194,7 +2575,7 @@
     const cat = cats.find((c) => c.id === state.selectedShopCatId) || cats[0];
 
     let html = `<div class="card row-between" style="padding:10px 14px">
-      <span class="gold bold">${fmt(s.gold)} GP</span>
+      <span class="bold">${fmt(s.gold)} GP</span>
       <span class="muted small">${T('殺戮者硬幣', 'SC')}: ${fmt(s.slayerCoins)}</span>
     </div>
     <div class="h-tabs hub-h-tabs">${cats.map((c) =>
@@ -2216,7 +2597,7 @@
           </div></div>
           ${locked ? `<span class="lock-badge">🔒</span>`
             : p.isPurchased ? `<span class="tiny green">${T('已購買', 'Owned')}</span>`
-            : `<button type="button" class="pill-btn sm primary" data-buy-id="${esc(p.id)}" ${p.maxAffordable <= 0 ? 'disabled' : ''}>${T('購買', 'Buy')}</button>`}
+            : `<button type="button" class="pill-btn sm go" data-buy-id="${esc(p.id)}" ${p.maxAffordable <= 0 ? 'disabled' : ''}>${T('購買', 'Buy')}</button>`}
         </div>
       </div>`;
     }
@@ -2227,26 +2608,26 @@
     const q = state.quests;
     if (!q) return `<div class="card muted">${T('載入任務中...', 'Loading quests...')}</div>`;
     const renderQuest = (entry) => entry.state === 'locked' ? renderLockedCard(entry.name, entry.unlockConditions) : `
-      <div class="card ${entry.state === 'claimable' ? 'is-active-border' : ''}">
+      <div class="card">
         <div class="row-between">
           <strong>${esc(entry.name)}</strong>
-          ${entry.state === 'claimable' ? `<button type="button" class="pill-btn sm primary" data-q-claim="${esc(entry.id)}">${T('領取獎勵', 'Claim')}</button>`
-            : entry.state === 'available' ? `<button type="button" class="pill-btn sm primary" data-q-accept="${esc(entry.id)}">${T('開始任務', 'Start Quest')}</button>`
+          ${entry.state === 'claimable' ? `<button type="button" class="pill-btn sm go" data-q-claim="${esc(entry.id)}">${T('領取獎勵', 'Claim')}</button>`
+            : entry.state === 'available' ? `<button type="button" class="pill-btn sm go" data-q-accept="${esc(entry.id)}">${T('開始任務', 'Start Quest')}</button>`
             : `<span class="tiny muted">${entry.stepCount ? T(`任務步驟：${entry.stepsDone} / ${entry.stepCount}`, `Quest step: ${entry.stepsDone} / ${entry.stepCount}`) : ''}</span>`}
         </div>
         <div class="small muted">${esc(entry.description)}</div>
-        ${entry.rewardTexts?.length ? `<div class="tiny gold" style="margin-top:4px">${T('獎勵', 'Rewards')}: ${esc(entry.rewardTexts.join(' · '))}</div>` : ''}
+        ${entry.rewardTexts?.length ? `<div class="tiny muted" style="margin-top:4px">${T('獎勵', 'Rewards')}: ${esc(entry.rewardTexts.join(' · '))}</div>` : ''}
         ${(entry.activeTasks || []).map((tk) => `
           <div class="row-between" style="margin-top:6px;padding-top:6px;border-top:1px solid var(--border)">
             <span class="small">${esc(tk.description)}</span>
-            ${tk.hasDeliveryCosts ? `<button type="button" class="pill-btn sm primary" data-q-id="${esc(entry.id)}" data-q-deliver="${esc(tk.id)}" ${tk.costsMet ? '' : 'disabled'}>${T('交付', 'Deliver')}</button>`
-              : tk.needsConfirmation ? `<button type="button" class="pill-btn sm good" data-q-id="${esc(entry.id)}" data-q-confirm="${esc(tk.id)}">${T('確認', 'Confirm')}</button>`
+            ${tk.hasDeliveryCosts ? `<button type="button" class="pill-btn sm go" data-q-id="${esc(entry.id)}" data-q-deliver="${esc(tk.id)}" ${tk.costsMet ? '' : 'disabled'}>${T('交付', 'Deliver')}</button>`
+              : tk.needsConfirmation ? `<button type="button" class="pill-btn sm go" data-q-id="${esc(entry.id)}" data-q-confirm="${esc(tk.id)}">${T('確認', 'Confirm')}</button>`
               : tk.isComplete ? `<span class="tiny green">✓</span>` : ''}
           </div>`).join('')}
       </div>`;
 
     let html = '';
-    if (q.claimable.length) html += `<div class="section-label gold">${T('獎勵待領取', 'Claimable')}</div>` + q.claimable.map(renderQuest).join('');
+    if (q.claimable.length) html += `<div class="section-label">${T('獎勵待領取', 'Claimable')}</div>` + q.claimable.map(renderQuest).join('');
     if (q.inProgress.length) html += `<div class="section-label">${T('進行中', 'In Progress')}</div>` + q.inProgress.map(renderQuest).join('');
     if (q.available.length) html += `<div class="section-label">${T('可開始', 'Available')}</div>` + q.available.map(renderQuest).join('');
     if (q.locked.length) {
@@ -2264,7 +2645,7 @@
     const c = state.completion;
     if (!c) return `<div class="card muted">${T('載入完成度中...', 'Loading completion...')}</div>`;
     let html = `<div class="card">
-      <div class="row-between"><strong>${T('總完成度', 'Total Completion')}</strong><span class="gold bold">${c.totalPercent}%</span></div>
+      <div class="row-between"><strong>${T('總完成度', 'Total Completion')}</strong><span class="bold">${c.totalPercent}%</span></div>
       <div class="prog-track" style="margin-top:8px"><div class="prog-fill" style="width:${c.totalPercent}%"></div></div>
     </div>`;
     for (const cat of c.categories || []) {
@@ -2272,7 +2653,7 @@
       html += `<div class="card">
         <div class="row-between" ${cat.hasDetails ? `style="cursor:pointer" data-comp-toggle="${esc(cat.id)}"` : ''}>
           <strong>${esc(cat.name)}</strong>
-          <span>${fmt(cat.current)}/${fmt(cat.maximum)} · <span class="gold">${cat.percent}%</span>${cat.hasDetails ? (open ? ' ▲' : ' ▼') : ''}</span>
+          <span>${fmt(cat.current)}/${fmt(cat.maximum)} · <span>${cat.percent}%</span>${cat.hasDetails ? (open ? ' ▲' : ' ▼') : ''}</span>
         </div>
         <div class="prog-track" style="margin-top:6px"><div class="prog-fill green" style="width:${cat.percent}%"></div></div>
         ${cat.hasDetails && open ? `<div style="margin-top:8px">${(cat.entries || []).map((e) => `
@@ -2329,7 +2710,7 @@
       </div>`);
 
     const renderFooter = () =>
-      `<button type="button" class="pill-btn primary full" id="q-confirm" ${qty <= 0 ? 'disabled' : ''}>${esc(confirmLabel(qty))}</button>`;
+      `<button type="button" class="pill-btn go full" id="q-confirm" ${qty <= 0 ? 'disabled' : ''}>${esc(confirmLabel(qty))}</button>`;
 
     const syncUi = () => {
       qty = Math.max(0, Math.min(maxQty, Math.floor(qty)));
@@ -2392,11 +2773,13 @@
     const dcStatusClass = !d.hasWebhook ? 'muted' : (d.enabled ? 'green' : 'amber');
     const dcStatusText = !d.hasWebhook ? T('未設定', 'Not set') : (d.enabled ? T('已啟用', 'Enabled') : T('已暫停', 'Paused'));
 
+    // The ticket belongs to the computer that serves this page.
     patchHtml(el, `
-      <div class="card">
+      ${computersCardHtml()}
+      <div class="card ${state.computerUrl ? 'hidden' : ''}">
         <strong>${T('加入主畫面 App', 'Install Home Screen App')}</strong>
         <div class="small muted" style="margin:6px 0 10px">${T('產生專屬綁定票證後，透過 Safari「分享 → 加入主畫面」即可全螢幕開啟，不需重新掃 QR Code。', 'Generates a one-time install ticket so your Home Screen app pairs automatically.')}</div>
-        <button type="button" class="pill-btn primary full" id="pwa-install-btn">${T('產生安裝票證與教學', 'Install as App')}</button>
+        <button type="button" class="pill-btn full" id="pwa-install-btn">${T('產生安裝票證與教學', 'Install as App')}</button>
       </div>
       ${s?.hasActiveCharacter ? renderExtraLevels(s) : ''}
       <div class="card" id="discord-card">
@@ -2411,17 +2794,17 @@
         </div>
         <div class="row" style="gap:8px">
           ${d.hasWebhook
-            ? `<button type="button" class="pill-btn sm ${d.enabled ? 'good' : ''}" id="discord-quick-toggle">${d.enabled ? 'ON' : 'OFF'}</button>
-               <button type="button" class="pill-btn sm primary grow" id="discord-config-btn">${T('設定', 'Configure')}</button>`
-            : `<button type="button" class="pill-btn primary full" id="discord-config-btn">${T('設定 Webhook', 'Set Up Webhook')}</button>`}
+            ? `<button type="button" class="pill-btn sm ${d.enabled ? 'on' : ''}" id="discord-quick-toggle">${d.enabled ? 'ON' : 'OFF'}</button>
+               <button type="button" class="pill-btn sm grow" id="discord-config-btn">${T('設定', 'Configure')}</button>`
+            : `<button type="button" class="pill-btn full" id="discord-config-btn">${T('設定 Webhook', 'Set Up Webhook')}</button>`}
         </div>
       </div>
       <div class="card row-between">
         <div>
           <strong>${T('危險提醒震動', 'Alert Vibration')}</strong>
-          <div class="tiny muted">${showsExtra(EXTRA_INFO) ? T('食物耗盡、單擊致死風險或倉庫已滿時提醒', 'Vibrate when food runs out, one hit could kill, or the bank is full') : T('倉庫已滿時提醒', 'Vibrate when the bank is full')}</div>
+          <div class="tiny muted">${showsExtra(EXTRA_INFO) ? T('食物耗盡、單擊致死風險、倉庫已滿或模組有重大修正時提醒', 'Vibrate when food runs out, one hit could kill, the bank is full, or the mod has an important fix') : T('倉庫已滿或模組有重大修正時提醒', 'Vibrate when the bank is full or the mod has an important fix')}</div>
         </div>
-        <button type="button" class="pill-btn sm ${state.soundEnabled ? 'good' : ''}" id="sound-toggle">${state.soundEnabled ? 'ON' : 'OFF'}</button>
+        <button type="button" class="pill-btn sm ${state.soundEnabled ? 'on' : ''}" id="sound-toggle">${state.soundEnabled ? 'ON' : 'OFF'}</button>
       </div>
       <div class="card row-between">
         <div>
@@ -2432,6 +2815,7 @@
       </div>`);
 
     el.querySelectorAll('[data-extra-level]').forEach((b) => on(b, 'click', () => chooseExtraLevel(Number(b.dataset.extraLevel))));
+    wireComputersCard();
     on(document.getElementById('pwa-install-btn'), 'click', async () => {
       try {
         const res = await apiFetch('/api/auth/pwa-ticket', { method: 'POST', body: '{}' });
@@ -2468,7 +2852,7 @@
       localStorage.setItem(STORAGE_SOUND, state.soundEnabled ? '1' : '0');
       renderMore();
     });
-    on(document.getElementById('reload-btn'), 'click', () => location.reload());
+    on(document.getElementById('reload-btn'), 'click', () => reopen('stay:' + state.computerUrl));
   }
 
   function renderExtraLevels(s) {
@@ -2483,8 +2867,8 @@
       <strong>${T('模組額外內容', 'Extra mod content')}</strong>
       <div class="level-list" role="radiogroup" aria-label="${T('模組額外內容', 'Extra mod content')}">
         ${row(0, T('只有遊戲內容', 'Game only'), T('只顯示遊戲本身提供的內容', 'Only what the game itself provides'))}
-        ${row(1, T('加上資訊', 'Add information'), T('食物與閒置提醒、可做數量、產能、倉庫分類', 'Food and idle alerts, how many you can make, gains, bank sorting'))}
-        ${row(2, `${T('加上功能', 'Add features')}${WARN_ICON}`, T('進食策略、全部收穫、修理危急圍欄、裝備解鎖所需物品；可能影響遊戲玩法', 'Eating strategy, harvest all, repair critical enclosures, equip what an entry needs; can affect gameplay'))}
+        ${row(1, T('加上資訊', 'Add information'), T('食物與閒置提醒、可做數量、產能、倉庫分類、優勢與劣勢姿態', 'Food and idle alerts, how many you can make, gains, bank sorting, best and worst stance'))}
+        ${row(2, `${T('加上功能', 'Add features')}${WARN_ICON}`, T('進食策略、自動選擇姿態、全部收穫、修理危急圍欄、裝備解鎖所需物品；可能影響遊戲玩法', 'Eating strategy, automatic stance, harvest all, repair critical enclosures, equip what an entry needs; can affect gameplay'))}
       </div>
     </div>`;
   }
@@ -2525,8 +2909,9 @@
       <label class="dc-check-row"><input type="checkbox" id="dc-idle" ${d.notifyIdle ? 'checked' : ''} /><span>${T('角色閒置超過 6 秒（材料用完或停止）', 'Character idle > 6s')}</span></label>
       <label class="dc-check-row"><input type="checkbox" id="dc-bank" ${d.notifyBankFull ? 'checked' : ''} /><span>${T('倉庫空間已滿', 'Bank full')}</span></label>
       <label class="dc-check-row"><input type="checkbox" id="dc-farm" ${d.notifyFarming ? 'checked' : ''} /><span>${T('田地可收穫', 'Farming plots ready')}</span></label>
+      <div class="tiny muted">${T('模組有重大修正時一律通知。', 'Important fixes to the mod are always announced.')}</div>
       <div class="row" style="margin-top:12px;gap:8px;flex-wrap:wrap">
-        <button type="button" class="pill-btn primary grow" id="dc-save-btn">${T('儲存設定', 'Save')}</button>
+        <button type="button" class="pill-btn go grow" id="dc-save-btn">${T('儲存設定', 'Save')}</button>
         <button type="button" class="pill-btn grow" id="dc-test-btn">${T('發送測試通知', 'Send Test')}</button>
       </div>
       ${d.hasWebhook ? `<button type="button" class="pill-btn danger full" id="dc-clear-btn" style="margin-top:8px">${T('清除網址', 'Clear Webhook')}</button>` : ''}`;
@@ -2580,6 +2965,7 @@
   }
 
   // ---- Boot & Polling ----
+  if (window.isSecureContext) navigator.serviceWorker?.register('/sw.js').catch(() => { });
   (async () => {
     const authed = await tryBootstrapAuth();
     if (authed) {

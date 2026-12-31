@@ -17,6 +17,7 @@ public sealed class ControlPanelWindow
     private readonly RemoteHttpServer _server;
     private readonly DiscordAlertNotifier _discord;
     private readonly Action<string> _log;
+    private readonly UpdateChecker? _updates;
 
     private CanvasLayer? _layer;
     private OptionButton? _networkSelect;
@@ -25,6 +26,7 @@ public sealed class ControlPanelWindow
     private Label? _urlLabel;
     private Label? _codeLabel;
     private Label? _statusLabel;
+    private LinkButton? _updateLink;
     private CheckBox? _allowControlsBox;
     private CheckBox? _autoStartBox;
     private CheckBox? _keepPairedBox;
@@ -47,7 +49,8 @@ public sealed class ControlPanelWindow
         AuthManager auth,
         RemoteHttpServer server,
         Action<string> log,
-        DiscordAlertNotifier? discord = null)
+        DiscordAlertNotifier? discord = null,
+        UpdateChecker? updates = null)
     {
         _tree = tree;
         _config = config;
@@ -55,7 +58,9 @@ public sealed class ControlPanelWindow
         _server = server;
         _log = log;
         _discord = discord ?? new DiscordAlertNotifier(config, log: log);
+        _updates = updates;
         _server.StateChanged += () => _refreshQueued = true;
+        if (_updates != null) _updates.Changed += () => _refreshQueued = true;
     }
 
     public void SetKeyLabel(string keyLabel)
@@ -150,6 +155,11 @@ public sealed class ControlPanelWindow
         _statusLabel.AddThemeColorOverride("font_color", new Color(0.75f, 0.78f, 0.84f));
         root.AddChild(_statusLabel);
 
+        _updateLink = new LinkButton { Visible = false };
+        _updateLink.AddThemeFontSizeOverride("font_size", 13);
+        _updateLink.AddThemeColorOverride("font_color", new Color(0.97f, 0.44f, 0.44f));
+        root.AddChild(_updateLink);
+
         var netRow = new HBoxContainer();
         netRow.AddThemeConstantOverride("separation", 8);
         root.AddChild(netRow);
@@ -214,7 +224,7 @@ public sealed class ControlPanelWindow
         _autoStartBox.Toggled += on => _config.Update(c => c.AutoStart = on);
         root.AddChild(_autoStartBox);
 
-        _keepPairedBox = CreateCompactCheckBox("Keep controls & paired devices on restart / 重開保留權限與配對");
+        _keepPairedBox = CreateCompactCheckBox("Keep controls & paired phones on restart / 重開保留權限與配對");
         _keepPairedBox.Toggled += on =>
         {
             _config.Update(c => c.KeepPairedAndControlsOnRestart = on);
@@ -301,7 +311,7 @@ public sealed class ControlPanelWindow
         btnRow.AddThemeConstantOverride("separation", 8);
         root.AddChild(btnRow);
 
-        var signOutBtn = new Button { Text = "Sign out all devices / 登出所有裝置", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        var signOutBtn = new Button { Text = "Sign out all phones / 登出所有手機", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         signOutBtn.Pressed += () =>
         {
             _auth.SignOutAllDevices();
@@ -464,6 +474,17 @@ public sealed class ControlPanelWindow
         var snap = _config.Snapshot();
         bool running = _server.IsRunning;
 
+        if (_updateLink != null)
+        {
+            var update = _updates?.Available;
+            _updateLink.Visible = update != null;
+            if (update != null)
+            {
+                _updateLink.Text = $"Important update / 重大修正，請更新：v{ModVersion.Current} → v{update.Latest}";
+                _updateLink.Uri = update.Url;
+            }
+        }
+
         if (_networkSelect != null) _networkSelect.Disabled = running;
         if (_startStopBtn != null) _startStopBtn.Text = running ? "Stop" : "Start";
 
@@ -484,8 +505,8 @@ public sealed class ControlPanelWindow
         {
             string modeTxt = snap.AllowControls ? "Controls ON" : "View Only";
             _statusLabel.Text = running
-                ? $"Running · {modeTxt} · Paired devices: {_auth.PairedDeviceCount}"
-                : $"Stopped · Paired devices: {_auth.PairedDeviceCount}";
+                ? $"Running · {modeTxt} · Paired phones: {_auth.PairedDeviceCount}"
+                : $"Stopped · Paired phones: {_auth.PairedDeviceCount}";
         }
 
         if (running)

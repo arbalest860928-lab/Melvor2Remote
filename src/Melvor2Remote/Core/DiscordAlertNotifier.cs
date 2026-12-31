@@ -292,6 +292,7 @@ public sealed class DiscordAlertNotifier
         string content = string.IsNullOrWhiteSpace(alert.Detail)
             ? $"{emoji} **[{characterName}] {alert.Title}**"
             : $"{emoji} **[{characterName}] {alert.Title}** — {alert.Detail}";
+        if (alert.Url != "") content += $"\n{alert.Url}";
 
         var payload = new
         {
