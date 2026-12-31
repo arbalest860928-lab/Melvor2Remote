@@ -242,6 +242,23 @@
     mainScroll.addEventListener('touchstart', markScrolling, { passive: true });
     mainScroll.addEventListener('touchmove', markScrolling, { passive: true });
     mainScroll.addEventListener('scroll', markScrolling, { passive: true });
+    mainScroll.addEventListener('scroll', updateOfflinePill, { passive: true });
+  }
+
+  // The title row, which shows the connection, can be covered by the page. A lost connection must still be seen.
+  function updateOfflinePill() {
+    const covered = mainScroll.scrollTop > document.getElementById('top-header').offsetHeight / 2;
+    const text = covered && !state.lastConnectedOk && state.snapshot ? T('重連中', 'Reconnecting') : '';
+    const pill = document.getElementById('offline-pill');
+    if (pill.textContent !== text) pill.textContent = text;
+  }
+
+  // After another skill or category is chosen from the floating tabs, its list starts right below them.
+  function scrollToListStart() {
+    const bar = document.querySelector('.skill-bar');
+    if (!bar) return;
+    const top = document.getElementById('main-content').offsetTop - parseFloat(getComputedStyle(bar).top);
+    if (mainScroll.scrollTop > top) mainScroll.scrollTop = top;
   }
 
   // ---- Real screen height on iOS Home Screen apps ----
@@ -744,10 +761,12 @@
     const rect = group.getBoundingClientRect();
     const layerRect = layer.getBoundingClientRect();
     const nav = document.getElementById('bottom-nav').getBoundingClientRect();
-    const header = document.getElementById('top-header').getBoundingClientRect();
+    // What a menu opening upwards must stay below: the floating skill tabs, or else the title until the page covers it.
+    const topEdge = document.querySelector('.tab-panel:not(.hidden) .skill-bar')?.getBoundingClientRect().bottom
+      ?? Math.max(document.getElementById('main-content').getBoundingClientRect().top, document.querySelector('.status-cover').getBoundingClientRect().bottom);
     const gap = 6;
     const below = nav.top - rect.bottom - gap * 2;
-    const above = rect.top - header.bottom - gap * 2;
+    const above = rect.top - topEdge - gap * 2;
     const openUp = below < Math.min(box.scrollHeight, 260) && above > below;
     box.style.left = card.left + 'px';
     box.style.width = card.width + 'px';
@@ -780,6 +799,7 @@
   }
 
   function updateHeader() {
+    updateOfflinePill();
     document.getElementById('header-title').textContent = getHeaderTitle();
     const snap = state.snapshot;
     const dot = document.getElementById('status-dot');
@@ -813,7 +833,8 @@
   }
 
   function switchTab(tab) {
-    if (tab !== state.tab) state.openDetails.clear();
+    const changed = tab !== state.tab;
+    if (changed) state.openDetails.clear();
     state.tab = tab;
     document.querySelectorAll('.nav-btn').forEach((btn) => {
       btn.classList.toggle('is-active', btn.dataset.tab === tab);
@@ -823,6 +844,9 @@
     });
     updateHeader();
     renderCurrentTab(true);
+    // Another tab starts with its title in view. Pressing the current one again goes back up to the title and the bell.
+    if (changed) mainScroll.scrollTop = 0;
+    else mainScroll.scrollTo({ top: 0, behavior: 'smooth' });
     fetchTabData(tab);
   }
 
@@ -1986,7 +2010,9 @@
     const skill = data.skills.find((s) => s.id === state.selectedSkillId) || data.skills[0];
     if (!skill) { patchHtml(el, ''); return; }
 
-    let html = `<div class="h-tabs skill-list-tabs">${data.skills.map((s) => renderSkillTab(s, s.id === skill.id)).join('')}</div>`;
+    // Both rows of tabs share one floating bar, so what applies to the whole skill (food, gear, bait) comes below it.
+    let catTabs = '';
+    let html = '';
 
     if (skill.isLocked) {
       html += `<div class="card is-locked">
@@ -1995,6 +2021,7 @@
       </div>`;
     } else if (skill.isFarming) {
       if (skill.gear?.length) html += renderSkillGear(skill);
+      catTabs = renderFarmingTabs(data.farming);
       html += renderFarmingContent(data.farming);
     } else {
       const cats = skill.categories || [];
@@ -2007,7 +2034,7 @@
       if (skill.bait) html += renderBaitPicker(skill.bait);
       if (skill.astrologyBonus) html += renderAstrologyBonus(skill.astrologyBonus);
       if (cats.length > 1) {
-        html += `<div class="h-tabs skill-cat-tabs">${cats.map((c) => `
+        catTabs = `<div class="h-tabs skill-cat-tabs">${cats.map((c) => `
           <button type="button" class="h-tab ${c.id === cat?.id ? 'is-active' : ''} ${c.isLocked ? 'is-locked' : ''}" data-cat-id="${esc(c.id)}">
             ${esc(c.name)}${c.isLocked ? ' 🔒' : ''}${c.hasBestXp && showsExtra(EXTRA_INFO) ? `<span class="best-xp-tab" role="img" aria-label="${T('經驗最快', 'Fastest XP')}">${BEST_ICON}</span>` : ''}
           </button>`).join('')}</div>`;
@@ -2048,7 +2075,8 @@
       }
     }
 
-    patchHtml(el, html);
+    const skillTabs = data.skills.map((s) => renderSkillTab(s, s.id === skill.id)).join('');
+    patchHtml(el, `<div class="skill-bar" data-key="skill-bar"><div class="h-tabs skill-list-tabs">${skillTabs}</div>${catTabs}</div>${html}`);
     const newSkillBar = el.querySelector('.skill-list-tabs');
     // Setting it again, even to the same value, would stop a smooth scroll halfway.
     if (newSkillBar && newSkillBar.scrollLeft !== savedSkillScroll) newSkillBar.scrollLeft = savedSkillScroll;
@@ -2062,12 +2090,14 @@
         state.selectedSkillId = b.dataset.skillId;
         state.selectedSkillCatId = '';
         renderSkills(true);
+        scrollToListStart();
       });
     });
     el.querySelectorAll('[data-cat-id]').forEach((b) => {
       on(b, 'click', () => {
         state.selectedSkillCatId = b.dataset.catId;
         renderSkills(true);
+        scrollToListStart();
       });
     });
     el.querySelectorAll('[data-start-rec]').forEach((b) => {
@@ -2096,6 +2126,7 @@
       on(b, 'click', () => {
         state.selectedFarmCatId = b.dataset.farmCat;
         renderSkills(true);
+        scrollToListStart();
       });
     });
     el.querySelectorAll('[data-farm-op]').forEach((b) => {
@@ -2108,21 +2139,29 @@
     wireCommonButtons(el);
   }
 
+  function selectedFarmCategory(farm) {
+    const cats = farm.categories || [];
+    const cat = cats.find((c) => c.id === state.selectedFarmCatId) || cats[0];
+    state.selectedFarmCatId = cat?.id || '';
+    return cat;
+  }
+
+  function renderFarmingTabs(farm) {
+    const cats = farm?.categories || [];
+    if (cats.length < 2) return '';
+    const cat = selectedFarmCategory(farm);
+    return `<div class="h-tabs skill-cat-tabs">${cats.map((c) =>
+      `<button type="button" class="h-tab ${c.id === cat.id ? 'is-active' : ''}" data-farm-cat="${esc(c.id)}">${esc(c.name)}${c.isLocked ? ' 🔒' : ''}</button>`
+    ).join('')}</div>`;
+  }
+
   function renderFarmingContent(farm) {
     if (!farm) return '';
-    const cats = farm.categories || [];
-    if (!state.selectedFarmCatId || !cats.some((c) => c.id === state.selectedFarmCatId))
-      state.selectedFarmCatId = cats[0]?.id || '';
-    const cat = cats.find((c) => c.id === state.selectedFarmCatId) || cats[0];
+    const cat = selectedFarmCategory(farm);
     let html = `<div class="row-between" style="margin-bottom:8px">
       <strong>${T('農耕', 'Farming')} Lv.${farm.level}</strong>
       ${showsExtra(EXTRA_FEATURES) ? `<button type="button" class="pill-btn sm go" data-cmd="farm_harvest_all">${T('全部收穫', 'Harvest All')}</button>` : ''}
     </div>`;
-    if (cats.length > 1) {
-      html += `<div class="h-tabs skill-cat-tabs">${cats.map((c) =>
-        `<button type="button" class="h-tab ${c.id === cat?.id ? 'is-active' : ''}" data-farm-cat="${esc(c.id)}">${esc(c.name)}${c.isLocked ? ' 🔒' : ''}</button>`
-      ).join('')}</div>`;
-    }
     if (cat) {
       if (cat.isLocked) html += renderLockedCard(cat.name, cat.unlockConditions);
       for (const p of cat.plots || []) {

@@ -201,16 +201,17 @@ html, body {
   background: var(--bg);
 }
 
-/* Sticky and opaque: iOS 26 then paints the status bar in this colour instead of blurring it. */
+/* The lowest layer of the page: it stays where it is while the content below slides over it. Layout alone does this,
+   with no script per frame. Opaque, so iOS 26 paints the status bar in this colour instead of blurring it. */
 .top-header {
   position: sticky;
   top: 0;
-  flex: 0 0 auto;
+  z-index: 0;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 10px;
-  padding: calc(var(--top-clear) + 12px) 18px 10px;
+  padding: calc(var(--top-clear) + 12px) 18px 18px;
   background: var(--bg);
   border-bottom: none;
   min-height: 58px;
@@ -312,13 +313,47 @@ html, body {
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-y: contain;
 }
+/* Opaque, so the title does not show through the gaps between cards. At least as tall as the visible area, so even a
+   short page can cover the title and the skill tabs do not jump down when a shorter list is chosen. */
 .main-content {
-  min-height: calc(100% + 1px);
-  padding: 8px 16px calc(var(--nav-bottom) + 98px);
+  position: relative;
+  z-index: 1;
+  min-height: calc(100% + 8px);
+  padding: 0 16px calc(var(--nav-bottom) + 98px);
+  background: var(--bg);
 }
+/* Older icons draw the page under the status bar. Newer ones do not, and this has no height there. */
+.status-cover {
+  position: absolute;
+  z-index: 4;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--top-clear);
+  background: var(--bg);
+  pointer-events: none;
+}
+/* Only while the connection is lost and the title, which normally says so, is covered. */
+.offline-pill {
+  position: absolute;
+  z-index: 5;
+  left: 50%;
+  bottom: calc(var(--nav-bottom) + 72px);
+  transform: translateX(-50%);
+  padding: 7px 16px;
+  border-radius: var(--pill);
+  background: var(--stop);
+  color: var(--stop-text);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+.offline-pill:empty { display: none; }
 
 /* ---- Floating glass layers ---- */
-.bottom-nav, .modal-sheet, .dropdown {
+.bottom-nav, .skill-bar, .modal-sheet, .dropdown {
   border: 1px solid var(--glass-edge);
   box-shadow: var(--glass-shadow);
   -webkit-backdrop-filter: blur(18px) saturate(1.7);
@@ -644,6 +679,24 @@ a.pill-btn { flex: none; display: inline-flex; align-items: center; text-decorat
 .tab-xp { font-size: 12px; font-weight: 500; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .tab-level .prog-track { display: block; height: 4px; }
 .tab-level .prog-fill { display: block; }
+
+/* ---- Skill and category tabs, floating over the list like the navigation bar ---- */
+.skill-bar {
+  position: sticky;
+  z-index: 3;
+  top: calc(var(--top-clear) + 6px);
+  margin: 0 -2px 12px;
+  padding: 4px;
+  border-radius: 26px;
+  background: var(--glass-sheet);
+  overflow: hidden;
+  --text-muted: #dbd5c6;
+}
+.skill-bar .h-tabs { padding: 0; border-radius: 22px; }
+.skill-bar .skill-cat-tabs { margin-top: 3px; }
+.skill-bar .h-tab { background: transparent; }
+.skill-bar .h-tab.is-active { background: rgba(0, 0, 0, 0.3); }
+.skill-bar .h-tab.is-open { border-radius: 22px; }
 
 /* ---- Segmented bar ---- */
 .seg-bar {

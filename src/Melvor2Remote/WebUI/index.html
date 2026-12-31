@@ -51,24 +51,24 @@
 
   <!-- Main Fixed App Shell (prevents iOS standalone bottom bar float bug) -->
   <div id="app-shell" class="app-shell hidden">
-    <header id="top-header" class="top-header">
-      <div id="header-title" class="header-title">總覽</div>
-      <div class="header-left">
-        <div class="char-pill">
-          <span id="status-dot" class="status-dot ok"></span>
-          <span id="header-char" class="header-char">...</span>
-          <span id="header-status-text" class="header-status-text"></span>
-        </div>
-      </div>
-      <div class="header-right">
-        <button id="bell-btn" class="icon-circle-btn" type="button" aria-label="Notifications">
-          <svg viewBox="0 0 24 24" class="nav-svg"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0" /></svg>
-          <span id="bell-badge" class="bell-badge hidden"></span>
-        </button>
-      </div>
-    </header>
-
     <main id="main-scroll" class="main-scroll">
+      <!-- Inside the scrolling area, so that the page slides over it -->
+      <header id="top-header" class="top-header">
+        <div id="header-title" class="header-title">總覽</div>
+        <div class="header-left">
+          <div class="char-pill">
+            <span id="status-dot" class="status-dot ok"></span>
+            <span id="header-char" class="header-char">...</span>
+            <span id="header-status-text" class="header-status-text"></span>
+          </div>
+        </div>
+        <div class="header-right">
+          <button id="bell-btn" class="icon-circle-btn" type="button" aria-label="Notifications">
+            <svg viewBox="0 0 24 24" class="nav-svg"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0" /></svg>
+            <span id="bell-badge" class="bell-badge hidden"></span>
+          </button>
+        </div>
+      </header>
       <div id="main-content" class="main-content">
         <section id="tab-overview" class="tab-panel"></section>
         <section id="tab-skills" class="tab-panel hidden"></section>
@@ -77,6 +77,9 @@
         <section id="tab-more" class="tab-panel hidden"></section>
       </div>
     </main>
+
+    <div class="status-cover" aria-hidden="true"></div>
+    <div id="offline-pill" class="offline-pill" role="status"></div>
 
     <nav id="bottom-nav" class="bottom-nav" aria-label="Primary">
       <button type="button" class="nav-btn is-active" data-tab="overview" aria-label="Overview">
