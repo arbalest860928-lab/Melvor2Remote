@@ -412,8 +412,18 @@ public sealed class MockGameBridge : IGameBridge
                             Enemies = new()
                             {
                                 new CombatEnemyDto { Id = "frost_wolf", Name = "霜狼", CombatLevel = 42, MaxHp = 240, IsFighting = true },
-                                new CombatEnemyDto { Id = "frost_fox", Name = "霜狐", CombatLevel = 38, MaxHp = 180 },
+                                new CombatEnemyDto { Id = "frost_fox", Name = "霜狐", CombatLevel = 38, MaxHp = 180, BestFor = new() { BestFor("attack", "攻擊", "刺擊"), BestFor("hitpoints", "生命值", "刺擊") } },
                                 LockedMask.Apply(new CombatEnemyDto { Id = "ice_golem", Name = "冰霜魔像", CombatLevel = 68, MaxHp = 650, UnlockConditions = new() { "擊敗霜狼 20 次" } }, zh: true)
+                            }
+                        },
+                        new CombatAreaDto
+                        {
+                            Id = "old_mine",
+                            Name = "廢棄礦坑",
+                            Enemies = new()
+                            {
+                                new CombatEnemyDto { Id = "mine_bat", Name = "礦坑蝙蝠", CombatLevel = 21, MaxHp = 90 },
+                                new CombatEnemyDto { Id = "stone_guard", Name = "石像守衛", CombatLevel = 45, MaxHp = 310, BestFor = new() { BestFor("strength", "力量", "劈砍"), BestFor("defence", "防禦", "格擋") } }
                             }
                         },
                         new CombatAreaDto
@@ -428,6 +438,8 @@ public sealed class MockGameBridge : IGameBridge
             }
         };
     }
+
+    private static BestForDto BestFor(string id, string name, string stance) => new() { SkillId = id, SkillName = name, IconUrl = "/api/icon/skill_" + id, StanceName = stance };
 
     public SkillsSnapshotDto GetSkillsSnapshot()
     {

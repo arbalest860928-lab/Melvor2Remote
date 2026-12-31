@@ -75,8 +75,10 @@ public sealed class MelvorGameBridge : IGameBridge
     private readonly GainsTracker _gains = new();
     private readonly AutoEatController _autoEat = new();
     private readonly StanceController _stances = new();
+    private readonly MonsterAdvisor _monsters;
     private string _lastStanceError = "";
     private string _lastDetailsError = "";
+    private string _lastAdviceError = "";
     private readonly IconCache _icons;
     private readonly CombatDetailsReader _combatDetails;
     private readonly DiscordAlertNotifier _discord;
@@ -121,6 +123,7 @@ public sealed class MelvorGameBridge : IGameBridge
         _log = log;
         _icons = new IconCache(log);
         _combatDetails = new CombatDetailsReader((key, icon) => _icons.Register(key, icon), ExtractModifierValues);
+        _monsters = new MonsterAdvisor(log);
         _discord = discord ?? new DiscordAlertNotifier(config, log: log);
         _updates = updates;
     }
@@ -163,6 +166,7 @@ public sealed class MelvorGameBridge : IGameBridge
             TickAutoEat(game);
             TickStance(game);
         }
+        _monsters.Tick();
 
         // Check alerts for Discord background push notifications every 3 seconds.
         if (nowMs - _lastDiscordCheckMs >= 3000)
@@ -184,6 +188,7 @@ public sealed class MelvorGameBridge : IGameBridge
 
     private void ClearEntityCache()
     {
+        _monsters.Reset();
         if (_bank != null)
         {
             try { _bank.Inventory.ItemQuantityChanged -= OnBankItemQuantityChanged; } catch { }
@@ -2619,6 +2624,9 @@ public sealed class MelvorGameBridge : IGameBridge
             }
         }
 
+        var monsters = new List<(ActiveCombatArea Area, Enemy Enemy)>();
+        var rows = new Dictionary<(string AreaId, string EnemyId), CombatEnemyDto>();
+
         // Combat Areas by native categories (excluding Slayer tasks duplicate; honoring locked states)
         foreach (var cat in _combat.Areas.ActiveCategories.Values)
         {
@@ -2662,6 +2670,9 @@ public sealed class MelvorGameBridge : IGameBridge
                             UnlockConditions = enUnlocked ? new() : ExtractConditions(en.Requirements)
                         };
                         areaDto.Enemies.Add(enUnlocked ? enemyDto : LockedMask.Apply(enemyDto, zh));
+                        if (!enUnlocked) continue;
+                        monsters.Add((area, en));
+                        rows[(ca.Id, en.Id)] = enemyDto;
                     }
                 }
                 catDto.Areas.Add(areaDto);
@@ -2670,7 +2681,46 @@ public sealed class MelvorGameBridge : IGameBridge
             if (catDto.Areas.Count > 0) dto.AreaCategories.Add(catDto);
         }
 
+        if (cfg.ExtraContentLevel >= ExtraContent.Information)
+        {
+            try { dto.MonsterAdvice = AddMonsterAdvice(game, _combat, cfg, mode, selectedFood, monsters, rows); }
+            catch (Exception ex)
+            {
+                if (ex.Message != _lastAdviceError) _log($"Monster advice skipped: {ex.Message}");
+                _lastAdviceError = ex.Message;
+            }
+        }
         return dto;
+    }
+
+    /// <summary>Marks the best monster for each combat skill. Returns what the player has to know when there is none.</summary>
+    private string AddMonsterAdvice(Game game, CombatEntity combat, RemoteConfigData cfg, AutoEatMode mode, FoodSlotDto? food,
+        List<(ActiveCombatArea Area, Enemy Enemy)> monsters, Dictionary<(string AreaId, string EnemyId), CombatEnemyDto> rows)
+    {
+        if (food is not { Quantity: > 0, HealAmount: > 0 } || combat.Food.Stats == null) return "no_food";
+        var weapon = combat.Equipment.CurrentWeapon.Weapon;
+        bool usesSpells = combat.Player.Stats.CombatStyle.Value.UsesSpells;
+        if ((weapon.RequiredAmmoType != null && !combat.Equipment.IsAmmoEquipped(weapon.RequiredAmmoType))
+            || (usesSpells && combat.MagicSpells.SelectedSpell == null)) return "cannot_attack";
+
+        var gear = new HashCode();
+        foreach (var slot in EnumerateEquipmentSlots(combat.Equipment)) gear.Add(slot.Equipped?.Item);
+        _monsters.Request(game, combat, new MonsterAdvisor.Setup(weapon, usesSpells ? combat.MagicSpells.SelectedSpell : null,
+            combat.Food.SelectedFood, gear.ToHashCode(), _autoEat.GameThreshold(combat.Food.Stats.AutoEatThreshold.Value), mode, cfg.CustomAutoEatPercent), monsters);
+
+        if (_monsters.Picks is not { } picks) return "searching";
+        foreach (var pick in picks)
+        {
+            if (!rows.TryGetValue((pick.Area.Id, pick.Enemy.Id), out var row)) continue;
+            row.BestFor.Add(new BestForDto
+            {
+                SkillId = pick.Skill.Id,
+                SkillName = pick.Skill.DisplayName?.Text ?? pick.Skill.LocalId,
+                IconUrl = _icons.Register("entity_" + pick.Skill.Id, pick.Skill.Icon),
+                StanceName = pick.Stance.DisplayName?.Text ?? pick.Stance.LocalId
+            });
+        }
+        return picks.Count == 0 ? "none" : "";
     }
 
     private SkillListEntryDto BuildFarmingSkillEntry(GameEntity entity, bool zh)

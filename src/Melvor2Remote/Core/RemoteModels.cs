@@ -211,6 +211,7 @@ public sealed class CombatSnapshotDto
     public List<EquipmentSlotSummaryDto> EquipmentSlots { get; set; } = new();
     public List<BuffGroupDto> BuffGroups { get; set; } = new();
     public List<SlayerMasterDto> SlayerMasters { get; set; } = new();
+    public string MonsterAdvice { get; set; } = ""; // Why no monster is marked: searching, no_food, cannot_attack or none.
     public List<CombatAreaCategoryDto> AreaCategories { get; set; } = new();
 }
 
@@ -442,10 +443,20 @@ public sealed class CombatEnemyDto
     public string? IconUrl { get; set; }
     public int CombatLevel { get; set; }
     public int MaxHp { get; set; }
+    public List<BestForDto> BestFor { get; set; } = new(); // The mod's own advice.
     public bool IsFighting { get; set; }
     public bool IsLocked { get; set; }
     public bool IsMasked { get; set; } // Locked, and the game hides what it is.
     public List<string> UnlockConditions { get; set; } = new();
+}
+
+/// <summary>A combat skill that gains the most XP per hour from this monster, and the stance to use.</summary>
+public sealed class BestForDto
+{
+    public string SkillId { get; set; } = "";
+    public string SkillName { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public string StanceName { get; set; } = "";
 }
 
 public sealed class SkillsSnapshotDto

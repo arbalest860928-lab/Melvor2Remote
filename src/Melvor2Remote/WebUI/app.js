@@ -57,6 +57,7 @@
     lockedQuestsOpen: false,
     completedQuestsOpen: false,
     expandedCompCats: {},
+    openAreas: new Set(), // Combat areas start collapsed.
     openDetails: new Set(), // Ids of the skill cards whose drawer is out. Leaving the page closes them.
     openNodes: {}, // Constellations whose bonuses are open: { [id]: { tab, data, version } }
     soundEnabled: localStorage.getItem(STORAGE_SOUND) === '1',
@@ -2207,6 +2208,28 @@
     </div>`;
   }
 
+  // This mod's own advice: for each combat skill, the monster and stance with the most XP per hour that cannot kill the player.
+  const ADVICE_NOTES = () => ({
+    searching: T('正在尋找推薦怪物……', 'Finding the best monsters...'),
+    no_food: T('選好食物後才會推薦怪物', 'Select food to see the best monsters'),
+    cannot_attack: T('備妥彈藥或咒語後才會推薦怪物', 'Equip ammo or a spell to see the best monsters'),
+    none: T('目前沒有安全的怪物可推薦', 'No monster is safe right now')
+  });
+  const skillIcon = (b) => `<span role="img" title="${esc(b.skillName)}" aria-label="${esc(b.skillName)}">${imgTag(b.iconUrl, 'game-icon xs')}</span>`;
+
+  function renderBestIcons(enemies) {
+    if (!showsExtra(EXTRA_INFO)) return '';
+    const skills = new Map(enemies.flatMap((en) => en.bestFor || []).map((b) => [b.skillId, b]));
+    return skills.size ? `<span class="best-for">${[...skills.values()].map(skillIcon).join('')}</span>` : '';
+  }
+
+  function renderBestFor(en) {
+    if (!showsExtra(EXTRA_INFO)) return '';
+    const stances = new Map();
+    for (const b of en.bestFor || []) stances.set(b.stanceName, [...(stances.get(b.stanceName) || []), b]);
+    return [...stances].map(([name, skills]) => ` <span class="best-for">${skills.map(skillIcon).join('')}<span class="small">${esc(name)}</span></span>`).join('');
+  }
+
   // Left: this mod's own comparison, as the game shows the chance to hit for the stance in use only. Right: the game's bonus.
   function renderStanceNotes(st) {
     const hit = st.hitChance == null || !showsExtra(EXTRA_INFO) ? ''
@@ -2279,19 +2302,26 @@
         state.selectedAreaCatId = acats[0]?.id || '';
       const acat = acats.find((a) => a.id === state.selectedAreaCatId) || acats[0];
       if (acats.length > 0) {
-        html += `<div class="section-label">${T('區域與怪物', 'Areas')}</div>`;
-        html += `<div class="h-tabs">${acats.map((a) => `<button type="button" class="h-tab ${a.id === acat?.id ? 'is-active' : ''}" data-acat="${esc(a.id)}">${esc(a.name)}</button>`).join('')}</div>`;
+        const advice = showsExtra(EXTRA_INFO) ? ADVICE_NOTES()[c.monsterAdvice] || '' : '';
+        html += `<div class="section-label"><span>${T('區域與怪物', 'Areas')}</span>${advice ? `<span>${advice}</span>` : ''}</div>`;
+        html += `<div class="h-tabs">${acats.map((a) => `<button type="button" class="h-tab ${a.id === acat?.id ? 'is-active' : ''}" data-acat="${esc(a.id)}">${esc(a.name)}${renderBestIcons((a.areas || []).flatMap((x) => x.enemies || []))}</button>`).join('')}</div>`;
         for (const area of acat?.areas || []) {
+          const enemies = area.enemies || [];
+          const canFold = enemies.length > 0;
+          const open = !canFold || state.openAreas.has(area.id);
           html += `<div class="card ${area.isLocked ? 'is-locked' : ''}">
-            <div class="row-between" style="margin-bottom:6px">
+            ${canFold ? `<button type="button" class="area-head" data-area="${esc(area.id)}" aria-expanded="${open}">
+              <strong>${esc(area.name)}</strong>${renderBestIcons(enemies)}
+              <span class="area-side">${!open && enemies.some((en) => en.isFighting) ? `<span class="green">${T('戰鬥中', 'Fighting')}</span>` : ''}<span class="area-caret" aria-hidden="true">${open ? '▲' : '▼'}</span></span>
+            </button>` : `<div class="row-between" style="margin-bottom:6px">
               <strong>${esc(area.name)} ${area.isLocked ? '🔒' : ''}</strong>
               ${area.isDungeon && !area.isLocked ? `<button type="button" class="pill-btn sm go" data-dungeon="${esc(area.id)}">${T('開始挑戰地下城', 'Start Dungeon')}</button>` : ''}
-            </div>
+            </div>`}
             ${area.isLocked ? renderUnlockConditions(area.unlockConditions) : ''}
-            ${(area.enemies || []).map((en) => `
+            ${(open ? enemies : []).map((en) => `
               <div class="row-between" style="padding:6px 0;border-top:1px solid var(--border);opacity:${en.isLocked ? 0.6 : 1}">
                 <div class="row grow">${renderEntryIcon(en, 'game-icon sm')}<div class="grow">
-                  <div>${esc(en.name)}${en.isMasked ? '' : ` <span class="tiny muted">Lv.${en.combatLevel} · HP ${fmt(en.maxHp)}</span>`}</div>
+                  <div>${esc(en.name)}${en.isMasked ? '' : ` <span class="tiny muted">Lv.${en.combatLevel}${showsExtra(EXTRA_INFO) ? '' : ` · HP ${fmt(en.maxHp)}`}</span>${renderBestFor(en)}`}</div>
                   ${en.isLocked ? renderUnlockConditions(en.unlockConditions) : ''}
                 </div></div>
                 ${en.isLocked ? ''
@@ -2370,6 +2400,11 @@
       const id = b.dataset.fold;
       if (!state.folded.delete(id)) state.folded.add(id);
       localStorage.setItem(STORAGE_FOLDED, [...state.folded].join(','));
+      renderCombat(true);
+    }));
+    el.querySelectorAll('[data-area]').forEach((b) => on(b, 'click', () => {
+      const id = b.dataset.area;
+      if (!state.openAreas.delete(id)) state.openAreas.add(id);
       renderCombat(true);
     }));
     el.querySelectorAll('[data-acat]').forEach((b) => on(b, 'click', () => { state.selectedAreaCatId = b.dataset.acat; renderCombat(true); }));

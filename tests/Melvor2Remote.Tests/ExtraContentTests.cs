@@ -118,6 +118,7 @@ public class ExtraContentTests : IDisposable
         Assert.Equal(gameOnly.Combat!.EnemyMaxHit, gameOnly.Combat.EnemyMaxHitInclCrit);
         Assert.False(gameOnly.Combat.CanBeOneShot);
         Assert.All(gameOnly.Combat.Stances, x => Assert.True(x.HitChance == null && x.Matchup == ""));
+        Assert.All(Monsters(gameOnly), m => Assert.Empty(m.BestFor));
         Assert.Null(gameOnly.RanchingSummary.FeedSeconds);
         Assert.Null(gameOnly.RanchingSummary.CriticalRepair);
         Assert.Empty(gameOnly.Gains.Items);
@@ -140,6 +141,7 @@ public class ExtraContentTests : IDisposable
         Assert.True(information.Combat!.EnemyMaxHitInclCrit > information.Combat.EnemyMaxHit);
         Assert.NotNull(information.RanchingSummary.FeedSeconds);
         Assert.NotEmpty(information.Gains.Items);
+        Assert.Contains(Monsters(information), m => m.BestFor.Count > 0);
         Assert.Null(information.RanchingSummary.CriticalRepair);
 
         Assert.Equal(HttpStatusCode.OK, await Send(new { action = "extra_level", level = 2 }));
@@ -148,6 +150,8 @@ public class ExtraContentTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, await Send(new { action = "farm_harvest_all" }));
         Assert.Contains("requiredGear\":{", await http.GetStringAsync("/api/skills"));
     }
+
+    private static IEnumerable<CombatEnemyDto> Monsters(RemoteSnapshot snap) => snap.Combat!.AreaCategories.SelectMany(c => c.Areas).SelectMany(a => a.Enemies);
 
     [Fact]
     public void EquipRequired_OpensTheEntry_AndRefusesWhatThePlayerDidNotSee()
