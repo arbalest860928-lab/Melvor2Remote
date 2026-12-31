@@ -10,8 +10,10 @@ using GamesByMalcs.Melvor2.Components.CraftingAction;
 using GamesByMalcs.Melvor2.Components.Equipment;
 using GamesByMalcs.Melvor2.Components.Experience;
 using GamesByMalcs.Melvor2.Components.Inventories;
+using GamesByMalcs.Melvor2.Components.ItemBurying;
 using GamesByMalcs.Melvor2.Components.ItemEquipping;
 using GamesByMalcs.Melvor2.Components.ItemSales;
+using GamesByMalcs.Melvor2.Components.ItemUpgrading;
 using GamesByMalcs.Melvor2.Components.Loadouts;
 using GamesByMalcs.Melvor2.Components.MagicSpells;
 using GamesByMalcs.Melvor2.Components.MasteryGuild;
@@ -569,6 +571,7 @@ public sealed class MelvorGameBridge : IGameBridge
                     IsLocked = stack.IsLocked,
                     CanSell = !stack.IsLocked && unitPrice > 0
                 });
+                if (BuildItemUse(stack.Item) is { } use) result.Uses[stack.Item.Id] = use;
             }
 
             result.AllItems = owned;
@@ -589,6 +592,69 @@ public sealed class MelvorGameBridge : IGameBridge
             result.Tabs = RecipeClassifier.BuildDynamicTabs(owned, _itemClassIndex!, tabIcons, zh);
             return result;
         }, label: "GetBankSnapshot");
+    }
+
+    /// <summary>The actions of the game's own bank panel. Wearing gear and choosing food have their own pages.</summary>
+    private BankItemUseDto? BuildItemUse(Item item)
+    {
+        var use = new BankItemUseDto();
+        if (item.Capabilities.TryGet<OpenableCapability>(out var openable) && openable != null)
+        {
+            use.Open = new ItemOpenDto
+            {
+                RequirementsMet = AreConditionsMet(openable.Requirements),
+                Requirements = BuildRequirementLines(openable.Requirements),
+                Drops = openable.AlwaysDrops.Select(d => BuildDrop(d.Item, d.Quantity, d.Quantity, 1))
+                    .Concat(openable.DropTable.Items.Select(d => BuildDrop(d.Item, d.MinQuantity, d.MaxQuantity, openable.DropTable.GetItemChance(d)))
+                        .OrderByDescending(d => d.Chance)).ToList()
+            };
+        }
+        if (item.Capabilities.TryGet<BuryCapability>(out var bury) && bury != null)
+        {
+            var stats = _bank!.ItemBurying.GetItemStats(item);
+            try
+            {
+                use.Bury = new ItemBuryDto { CurrencyName = bury.CurrencyGain.Currency.DisplayName?.Text ?? "", PerItem = stats.RewardPerBury.Value };
+            }
+            finally { stats.Destroy(); }
+        }
+        foreach (var upgrade in _bank!.ItemUpgrading.GetUpgradesForItem(item))
+        {
+            // The game hides these until then.
+            if (!AreConditionsMet(upgrade.DisplayRequirements)) continue;
+            use.Upgrades.Add(new ItemUpgradeDto
+            {
+                Id = upgrade.Id,
+                Name = SafePlural(upgrade.UpgradedItem.DisplayName, upgrade.QuantityPerUpgrade),
+                IconUrl = _icons.Register("item_" + upgrade.UpgradedItem.Id, upgrade.UpgradedItem.Icon),
+                QuantityPerUpgrade = upgrade.QuantityPerUpgrade,
+                MaxTimes = MaxUpgradeTimes(upgrade),
+                RequirementsMet = AreConditionsMet(upgrade.Requirements),
+                Requirements = BuildRequirementLines(upgrade.Requirements),
+                Costs = ExtractCosts(upgrade.Costs)
+            });
+        }
+        return use.Open == null && use.Bury == null && use.Upgrades.Count == 0 ? null : use;
+    }
+
+    private ItemDropDto BuildDrop(Item item, int min, int max, double chance) => new()
+    {
+        Name = SafePlural(item.DisplayName, 1),
+        IconUrl = _icons.Register("item_" + item.Id, item.Icon),
+        MinQuantity = min,
+        MaxQuantity = max,
+        Chance = chance
+    };
+
+    /// <summary>How often the materials last. The game multiplies in 32 bits, so its own MaxUpgradeable is a limit too.</summary>
+    private int MaxUpgradeTimes(ItemUpgrade upgrade)
+    {
+        long times = Math.Min(upgrade.MaxUpgradeable, int.MaxValue / Math.Max(1, upgrade.QuantityPerUpgrade));
+        foreach (var cost in upgrade.Costs.Items)
+            if (cost.Quantity > 0) times = Math.Min(times, _bank!.Inventory.GetQuantity(cost.Item) / cost.Quantity);
+        foreach (var cost in upgrade.Costs.Currencies)
+            if (cost.Quantity > 0) times = Math.Min(times, _bank!.Wallet.GetQuantity(cost.Currency) / cost.Quantity);
+        return (int)Math.Max(0, times);
     }
 
     private List<BankTabGroupDto> BuildGameBankTabs(List<BankItemDto> owned)
@@ -1117,6 +1183,9 @@ public sealed class MelvorGameBridge : IGameBridge
                     "farm_buy" => CmdFarmPlotAction(req.PlotId, "buy"),
                     "farm_plant" => CmdFarmPlant(req.PlotId, req.RecipeId, req.CompostId),
                     "sell_item" => CmdSellItem(game, req.ItemId, req.Quantity),
+                    "open_item" => CmdOpenItem(req.ItemId, req.Quantity),
+                    "bury_item" => CmdBuryItem(req.ItemId, req.Quantity),
+                    "upgrade_item" => CmdUpgradeItem(req.ItemId, req.RecipeId, req.Quantity),
                     "buy_shop" => CmdBuyShop(req.PurchaseId, req.Quantity),
                     "quest_accept" => CmdQuestAccept(req.QuestId),
                     "quest_claim" => CmdQuestClaim(req.QuestId),
@@ -2006,6 +2075,106 @@ public sealed class MelvorGameBridge : IGameBridge
             : $"Sold {sellQty:N0} {name} (+{total:N0} GP)";
         return CommandResult.Success(msg);
     }
+
+    private Item? FindBankItem(string? itemId) =>
+        string.IsNullOrEmpty(itemId) ? null : _bank?.Inventory.Stacks.FirstOrDefault(s => s.Quantity > 0 && s.Item?.Id == itemId)?.Item;
+
+    // As in the game, a locked item can be opened, buried and upgraded: the lock only prevents selling.
+
+    /// <summary>The game rolls the contents and swaps them for the opened items in one step. What does not fit stays closed.</summary>
+    private CommandResult CmdOpenItem(string? itemId, int quantity)
+    {
+        bool zh = IsChinese(GetLocale());
+        if (quantity <= 0) return CommandResult.Fail("Invalid quantity.");
+        if (FindBankItem(itemId) is not { } item) return CommandResult.Fail(zh ? "倉庫沒有這個物品" : "Item not in bank.");
+        if (!item.Capabilities.TryGet<OpenableCapability>(out var openable) || openable == null) return CommandResult.Fail("Item cannot be opened.");
+        if (!AreConditionsMet(openable.Requirements)) return CommandResult.Fail(zh ? "尚未達成開啟條件" : "Requirements not met.");
+
+        quantity = Math.Min(quantity, _bank!.Inventory.GetQuantity(item));
+        var found = new Dictionary<string, ItemFoundDto>(StringComparer.Ordinal);
+        long began = System.Diagnostics.Stopwatch.GetTimestamp();
+        var outcome = ItemOpening.Run(quantity, batch =>
+        {
+            var opened = _bank.ItemOpening.OpenItem(item, batch);
+            foreach (var drop in opened.Drops)
+            {
+                if (!found.TryGetValue(drop.Item.Id, out var entry))
+                    found[drop.Item.Id] = entry = new ItemFoundDto { IconUrl = _icons.Register("item_" + drop.Item.Id, drop.Item.Icon), Name = SafePlural(drop.Item.DisplayName, 1) };
+                entry.Quantity += drop.Quantity;
+                entry.IsNew |= drop.NewItem;
+            }
+            return (opened.Count, opened.WasStopped);
+        }, () => System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalMilliseconds >= ItemOpening.TimeBudgetMs);
+
+        string name = SafePlural(item.DisplayName, Math.Max(1, outcome.Opened));
+        if (outcome.Opened == 0)
+            return CommandResult.Fail(outcome.IsBankFull
+                ? (zh ? "倉庫空間不足，未開啟" : "Not enough bank space. Nothing was opened.")
+                : (zh ? $"無法開啟{name}" : $"Could not open {name}."));
+        return CommandResult.Success(zh ? $"已開啟 {name} ×{outcome.Opened:N0}" : $"Opened {outcome.Opened:N0} {name}", new ItemOpenResultDto
+        {
+            Name = name,
+            Opened = outcome.Opened,
+            Requested = quantity,
+            IsBankFull = outcome.IsBankFull,
+            Found = found.Values.ToList()
+        });
+    }
+
+    private CommandResult CmdBuryItem(string? itemId, int quantity)
+    {
+        bool zh = IsChinese(GetLocale());
+        if (quantity <= 0) return CommandResult.Fail("Invalid quantity.");
+        if (FindBankItem(itemId) is not { } item) return CommandResult.Fail(zh ? "倉庫沒有這個物品" : "Item not in bank.");
+        if (!item.Capabilities.TryGet<BuryCapability>(out var bury) || bury == null) return CommandResult.Fail("Item cannot be buried.");
+
+        quantity = Math.Min(quantity, _bank!.Inventory.GetQuantity(item));
+        var stats = _bank.ItemBurying.GetItemStats(item);
+        try
+        {
+            long gain = stats.RewardPerBury.Value * quantity;
+            // The game counts the burial in its statistics even when the exchange fails, so check first.
+            var check = new InventoryWalletTransaction(_bank.Inventory, _bank.Wallet);
+            check.Items.Remove(item, quantity);
+            check.Currencies.Add(new CurrencyQuantity(bury.CurrencyGain.Currency, gain));
+            var outcome = check.Validate();
+            if (outcome != InventoryWalletTransactionResult.Success) return CommandResult.Fail(DescribeUseFailure(outcome, zh));
+            _bank.ItemBurying.BuryItem(item, stats, quantity);
+            string name = SafePlural(item.DisplayName, quantity), currency = bury.CurrencyGain.Currency.DisplayName?.Text ?? "";
+            return CommandResult.Success(zh ? $"已埋葬 {name} ×{quantity:N0}（+{gain:N0} {currency}）" : $"Buried {quantity:N0} {name} (+{gain:N0} {currency})");
+        }
+        finally { stats.Destroy(); }
+    }
+
+    private CommandResult CmdUpgradeItem(string? itemId, string? upgradeId, int times)
+    {
+        bool zh = IsChinese(GetLocale());
+        if (times <= 0) return CommandResult.Fail("Invalid quantity.");
+        if (FindBankItem(itemId) is not { } item) return CommandResult.Fail(zh ? "倉庫沒有這個物品" : "Item not in bank.");
+        var upgrade = _bank!.ItemUpgrading.GetUpgradesForItem(item).FirstOrDefault(u => u.Id == upgradeId);
+        if (upgrade == null || !AreConditionsMet(upgrade.DisplayRequirements)) return CommandResult.Fail("Upgrade not found.");
+        if (!AreConditionsMet(upgrade.Requirements)) return CommandResult.Fail(zh ? "尚未達成升級條件" : "Requirements not met.");
+        if (times > MaxUpgradeTimes(upgrade)) return CommandResult.Fail(DescribeUseFailure(InventoryWalletTransactionResult.CantAffordItems, zh));
+
+        int gained = times * upgrade.QuantityPerUpgrade;
+        // The game counts the upgrade in its statistics even when the exchange fails, so check first.
+        var check = _bank.ItemUpgrading.GetUpgradeCosts(upgrade, times);
+        check.Items.Add(upgrade.UpgradedItem, gained);
+        var outcome = check.Validate();
+        if (outcome != InventoryWalletTransactionResult.Success) return CommandResult.Fail(DescribeUseFailure(outcome, zh));
+        if (!_bank.ItemUpgrading.ExecuteUpgrade(upgrade, times)) return CommandResult.Fail(zh ? "升級失敗" : "Upgrade failed.");
+        string name = SafePlural(upgrade.UpgradedItem.DisplayName, gained);
+        return CommandResult.Success(zh ? $"已升級為 {name} ×{gained:N0}" : $"Upgraded into {gained:N0} {name}");
+    }
+
+    private static string DescribeUseFailure(InventoryWalletTransactionResult outcome, bool zh) => outcome switch
+    {
+        InventoryWalletTransactionResult.CantAffordItems => zh ? "材料不足，物品未使用" : "Not enough materials. Nothing was used.",
+        InventoryWalletTransactionResult.CantAffordCurrencies => zh ? "貨幣不足，物品未使用" : "Not enough currency. Nothing was used.",
+        InventoryWalletTransactionResult.NotEnoughInventorySpace => zh ? "倉庫空間不足，物品未使用" : "Not enough bank space. Nothing was used.",
+        InventoryWalletTransactionResult.NotEnoughCurrencySpace => zh ? "貨幣已達持有上限，物品未使用" : "Currency limit reached. Nothing was used.",
+        _ => zh ? "無法使用，物品未消耗" : "Could not use the item. Nothing was used."
+    };
 
     private CommandResult CmdBuyShop(string? purchaseId, int quantity)
     {
