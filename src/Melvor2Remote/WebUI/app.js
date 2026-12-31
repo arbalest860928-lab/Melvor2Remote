@@ -2282,8 +2282,8 @@
                   ${en.isLocked ? renderUnlockConditions(en.unlockConditions) : ''}
                 </div></div>
                 ${en.isLocked ? ''
-                  : en.isFighting ? `<span class="tiny green bold">${T('戰鬥中', 'Fighting')}</span>`
-                  : `<button type="button" class="pill-btn sm go" data-fight-area="${esc(area.id)}" data-fight-enemy="${esc(en.id)}">${T('戰鬥', 'Fight')}</button>`}
+                  : en.isFighting ? `<span class="green fight-cell">${T('戰鬥中', 'Fighting')}</span>`
+                  : `<button type="button" class="pill-btn sm go fight-cell" data-fight-area="${esc(area.id)}" data-fight-enemy="${esc(en.id)}">${T('戰鬥', 'Fight')}</button>`}
               </div>`).join('')}
           </div>`;
         }
