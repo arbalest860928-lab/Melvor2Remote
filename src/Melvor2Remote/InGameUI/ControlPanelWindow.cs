@@ -81,6 +81,8 @@ public sealed class ControlPanelWindow
         {
             PopulateNetworks();
             RefreshUi();
+            // Each time, so that setting up HTTPS while the game runs is noticed. The QR code is redrawn if it changes.
+            _ = _server.CheckHttpsAddressAsync();
         }
         else if (_hintsOverlay != null && GodotObject.IsInstanceValid(_hintsOverlay))
         {
@@ -512,7 +514,7 @@ public sealed class ControlPanelWindow
         if (running)
         {
             string pairUrl = _server.GetPairingUrl();
-            if (_urlLabel != null) _urlLabel.Text = $"http://{_server.BoundIp}:{_server.Port}/";
+            if (_urlLabel != null) _urlLabel.Text = _server.GetBaseUrl();
             if (_codeLabel != null) _codeLabel.Text = $"Code: {_auth.CurrentPairingCode}";
             if (_qrRect != null) _qrRect.Texture = RenderQrTexture(pairUrl);
         }
