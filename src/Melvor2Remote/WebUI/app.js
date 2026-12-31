@@ -1327,6 +1327,29 @@
       ${renderPlayerHp(c, T('我方', 'You'))}`;
   }
 
+  // The drawer under the main fight card: both sides' numbers from the game's own combat screen, in its words and colours.
+  // The mod sends a pairing or a resistance only when it changes something in this fight.
+  const COMBAT_DRAWER = '@combat';
+  function renderCombatDetails(d) {
+    const pct = (n) => (n == null ? '-' : `${n}%`);
+    const damage = (x) => (x.maxHit == null ? '-' : x.minHit < x.maxHit ? `${fmt(x.minHit)}–${fmt(x.maxHit)}` : fmt(x.maxHit));
+    const row = (label, mine, theirs, mineCls = '', theirsCls = '') =>
+      `<strong class="${mineCls}">${mine}</strong><span class="drawer-label">${label}</span><strong class="${theirsCls}">${theirs}</strong>`;
+    const named = (icon, name) => `${icon ? imgTag(icon, 'game-icon xs') : ''}${esc(name)}`;
+    const both = (label, f) => row(label, f(d.player), f(d.enemy));
+    const side = (m, who) => (!m.advantage ? '' : m.advantage === who ? 'green' : 'red');
+    return `<div class="card-drawer versus" data-key="drawer:combat">
+      <span class="drawer-label">${T('我方', 'You')}</span><span></span><span class="drawer-label">${T('敵人', 'Enemy')}</span>
+      ${both(T('命中機率', 'Chance to Hit'), (x) => pct(x.hitChance))}
+      ${both(T('傷害', 'Damage'), damage)}
+      ${both(T('回合間隔', 'Turn Interval'), (x) => `${x.turnSeconds.toFixed(2)}s`)}
+      ${d.player.resistance != null || d.enemy.resistance != null ? both(T('抗性', 'Resistance'), (x) => pct(x.resistance)) : ''}
+      ${d.matchups.map((m) => row(m.kind === 'element' ? T('元素', 'Element') : T('戰鬥風格', 'Combat Style'),
+        named(m.playerIconUrl, m.playerName), named(m.enemyIconUrl, m.enemyName), side(m, 'player'), side(m, 'enemy'))
+        + (m.effects.length ? `<span class="versus-effects">${m.effects.map((e) => `<span>${esc(e)}</span>`).join('')}</span>` : '')).join('')}
+    </div>`;
+  }
+
   // Several masters can ask for the same enemy, and one kill counts for each.
   function renderSlayerProgress(c) {
     if (!c.isFighting || !c.enemyId) return '';
@@ -2131,7 +2154,7 @@
   // Left: this mod's own comparison, as the game shows the chance to hit for the stance in use only. Right: the game's bonus.
   function renderStanceNotes(st) {
     const hit = st.hitChance == null || !showsExtra(EXTRA_INFO) ? ''
-      : `${st.matchup === 'best' ? '<span class="green">▲</span> ' : st.matchup === 'worst' ? '<span class="red">▼</span> ' : ''}${T('命中率', 'Hit')} ${st.hitChance}%`;
+      : `${st.matchup === 'best' ? '<span class="green">▲</span> ' : st.matchup === 'worst' ? '<span class="red">▼</span> ' : ''}${T('命中機率', 'Chance to Hit')} ${st.hitChance}%`;
     const bonus = (st.bonusEffects || []).join(' · ');
     return hit || bonus ? `<div class="stance-notes"><span class="stance-hit">${hit}</span><span class="stance-bonus">${esc(bonus)}</span></div>` : '';
   }
@@ -2149,7 +2172,10 @@
     </div>`;
 
     if (state.combatSub === 'fight') {
-      html += `<div class="card">${renderDualHpBars(c)}${renderEatControls(c)}</div>`;
+      const detailsOpen = !!c.details && state.openDetails.has(COMBAT_DRAWER);
+      html += `<div class="card ${c.details ? 'can-open' : ''} ${detailsOpen ? 'is-open' : ''}" data-key="fight-card">${renderDualHpBars(c)}${renderEatControls(c)}
+        ${c.details ? `<button type="button" class="drawer-btn" data-combat-drawer aria-expanded="${detailsOpen}" aria-label="${T('詳細資訊', 'Details')}">${detailsOpen ? MINUS_ICON : PLUS_ICON}</button>` : ''}
+      </div>${detailsOpen ? renderCombatDetails(c.details) : ''}`;
 
       // Full-width Stance rows (name left, skill icons + % right, matchup and bonuses below).
       // Folded, only the stance in use is left. Tapping it unfolds the list instead of choosing it again.
@@ -2275,6 +2301,10 @@
       renderCombat(true);
     };
     el.querySelectorAll('[data-csub]').forEach((b) => on(b, 'click', () => showSub(b.dataset.csub)));
+    el.querySelectorAll('[data-combat-drawer]').forEach((b) => on(b, 'click', () => {
+      if (!state.openDetails.delete(COMBAT_DRAWER)) state.openDetails.add(COMBAT_DRAWER);
+      renderCombat(true);
+    }));
     el.querySelectorAll('[data-stance]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'select_stance', stanceId: b.dataset.stance })));
     el.querySelectorAll('[data-stance-auto]').forEach((b) => on(b, 'click', async () => {
       if (state.snapshot?.combat?.isStanceAutomatic) return;
