@@ -2626,6 +2626,7 @@ public sealed class MelvorGameBridge : IGameBridge
 
         var monsters = new List<(ActiveCombatArea Area, Enemy Enemy)>();
         var rows = new Dictionary<(string AreaId, string EnemyId), CombatEnemyDto>();
+        var advised = MainAreas(_combat.Areas.ActiveCategories.Values);
 
         // Combat Areas by native categories (excluding Slayer tasks duplicate; honoring locked states)
         foreach (var cat in _combat.Areas.ActiveCategories.Values)
@@ -2670,7 +2671,7 @@ public sealed class MelvorGameBridge : IGameBridge
                             UnlockConditions = enUnlocked ? new() : ExtractConditions(en.Requirements)
                         };
                         areaDto.Enemies.Add(enUnlocked ? enemyDto : LockedMask.Apply(enemyDto, zh));
-                        if (!enUnlocked) continue;
+                        if (!enUnlocked || cat != advised) continue;
                         monsters.Add((area, en));
                         rows[(ca.Id, en.Id)] = enemyDto;
                     }
@@ -2692,6 +2693,14 @@ public sealed class MelvorGameBridge : IGameBridge
         }
         return dto;
     }
+
+    /// <summary>
+    /// The game's plain "Combat Areas" tab. Quest areas come and go with the quest, dark areas need light, and dungeons
+    /// are not one monster. The game has no flag for this, so it is the tab with the most areas that are none of those.
+    /// </summary>
+    private static ActiveCombatAreaCategory? MainAreas(IEnumerable<ActiveCombatAreaCategory> categories) => categories
+        .Select(c => (Category: c, Plain: c.Areas.Count(a => a.Area is CombatArea { Darkness: 0, Effect: null } && a.DisplayRequirements.Conditions.Count == 0)))
+        .Where(c => c.Plain > 0).OrderByDescending(c => c.Plain).FirstOrDefault().Category;
 
     /// <summary>Marks the best monster for each combat skill. Returns what the player has to know when there is none.</summary>
     private string AddMonsterAdvice(Game game, CombatEntity combat, RemoteConfigData cfg, AutoEatMode mode, FoodSlotDto? food,

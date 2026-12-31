@@ -35,6 +35,18 @@ public readonly record struct EnemyDanger(int Hit, int WorstHit, int WorstTick, 
 /// <summary>Works out how fast an enemy dies and whether it can kill. Uses the game's rules (v0.11.9), but no game types.</summary>
 public static class MonsterMath
 {
+    /// <summary>What every group contains.</summary>
+    public static HashSet<T> InAll<T>(IEnumerable<IEnumerable<T>> groups)
+    {
+        HashSet<T>? common = null;
+        foreach (var group in groups)
+        {
+            if (common == null) common = new(group);
+            else common.IntersectWith(group);
+        }
+        return common ?? new();
+    }
+
     private const int MaxRolls = 48;
     private const int MaxSteps = 1024;
 

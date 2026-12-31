@@ -2304,7 +2304,7 @@
       if (acats.length > 0) {
         const advice = showsExtra(EXTRA_INFO) ? ADVICE_NOTES()[c.monsterAdvice] || '' : '';
         html += `<div class="section-label"><span>${T('區域與怪物', 'Areas')}</span>${advice ? `<span>${advice}</span>` : ''}</div>`;
-        html += `<div class="h-tabs">${acats.map((a) => `<button type="button" class="h-tab ${a.id === acat?.id ? 'is-active' : ''}" data-acat="${esc(a.id)}">${esc(a.name)}${renderBestIcons((a.areas || []).flatMap((x) => x.enemies || []))}</button>`).join('')}</div>`;
+        html += `<div class="h-tabs">${acats.map((a) => `<button type="button" class="h-tab ${a.id === acat?.id ? 'is-active' : ''}" data-acat="${esc(a.id)}">${esc(a.name)}</button>`).join('')}</div>`;
         for (const area of acat?.areas || []) {
           const enemies = area.enemies || [];
           const canFold = enemies.length > 0;

@@ -412,7 +412,7 @@ public sealed class MockGameBridge : IGameBridge
                             Enemies = new()
                             {
                                 new CombatEnemyDto { Id = "frost_wolf", Name = "霜狼", CombatLevel = 42, MaxHp = 240, IsFighting = true },
-                                new CombatEnemyDto { Id = "frost_fox", Name = "霜狐", CombatLevel = 38, MaxHp = 180, BestFor = new() { BestFor("attack", "攻擊", "刺擊"), BestFor("hitpoints", "生命值", "刺擊") } },
+                                new CombatEnemyDto { Id = "frost_fox", Name = "霜狐", CombatLevel = 38, MaxHp = 180, BestFor = new() { BestFor("attack", "攻擊", "刺擊") } },
                                 LockedMask.Apply(new CombatEnemyDto { Id = "ice_golem", Name = "冰霜魔像", CombatLevel = 68, MaxHp = 650, UnlockConditions = new() { "擊敗霜狼 20 次" } }, zh: true)
                             }
                         },

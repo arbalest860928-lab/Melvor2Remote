@@ -6,6 +6,8 @@ using GamesByMalcs.Melvor2.Components.CombatEffects;
 using GamesByMalcs.Melvor2.Components.CombatExperience;
 using GamesByMalcs.Melvor2.Components.CombatLevels;
 using GamesByMalcs.Melvor2.Components.CombatStats;
+using GamesByMalcs.Melvor2.Components.Equipment;
+using GamesByMalcs.Melvor2.Components.Experience;
 using GamesByMalcs.Melvor2.Data;
 using GamesByMalcs.Melvor2.Entities;
 using GamesByMalcs.Melvor2.Entities.Combat;
@@ -107,6 +109,9 @@ public sealed class MonsterAdvisor(Action<string> log)
         private sealed record StanceStats(AttackStance Stance, CharacterStats Player, TargetCharacterStats Attack, TargetCharacterStats Defence, CombatExperienceStats Xp);
 
         private readonly List<StanceStats> _stances = new();
+        /// <summary>Hitpoints in v0.11.9. A skill that every stance of every weapon trains needs no advice.</summary>
+        private readonly HashSet<ExperienceComponent> _alwaysTrained = MonsterMath.InAll(game.Data.GetDataRegistryOutput<WeaponType>().GetAllObjects()
+            .SelectMany(w => w.Stances).Where(s => s.ExperienceGain.Count > 0).Select(s => s.ExperienceGain.Select(g => g.Component)));
         private readonly SetCombatStats _enemyBase = new();
         private readonly double _spawnMs = combat.Action.Stats.SpawnInterval.Value;
         private ModifierSandbox? _box;
@@ -317,10 +322,10 @@ public sealed class MonsterAdvisor(Action<string> log)
             now.Xp.SetInput("EnemyBaseArmour", _enemy!.BaseArmour.Value);
             now.Xp.SetInput("EnemyBaseWard", _enemy.BaseMaxWard.Value);
             foreach (var gain in now.Xp.ExperienceStats.List)
-                if (gain.ExperienceComponent.Value is { } skill && skill.Level < skill.LevelCap)
+                if (gain.ExperienceComponent.Value is { } skill && skill.Level < skill.LevelCap && !_alwaysTrained.Contains(skill))
                     yield return (skill.Entity, gain.ExperienceStats.XpToAdd.Value * _enemy.MaxHitpoints.Value);
             foreach (var gain in now.Xp.BonusKilledExperience.List)
-                if (gain.ExperienceComponent.Value is { } skill && skill.Level < skill.LevelCap)
+                if (gain.ExperienceComponent.Value is { } skill && skill.Level < skill.LevelCap && !_alwaysTrained.Contains(skill))
                     yield return (skill.Entity, gain.ExperienceStats.XpToAdd.Value);
         }
 

@@ -116,4 +116,13 @@ public class MonsterMathTests
             for (int health = 31; health <= 100; health++) Assert.True(health - hit > 0);
         }
     }
+
+    [Fact]
+    public void InAll_FindsTheSkillEveryStanceTrains()
+    {
+        string[][] stances = { new[] { "attack", "hitpoints" }, new[] { "hitpoints", "attack", "strength" }, new[] { "hitpoints", "ranged" } };
+        Assert.Equal(new[] { "hitpoints" }, MonsterMath.InAll(stances));
+        Assert.Empty(MonsterMath.InAll(stances.Append(new[] { "magic" })));
+        Assert.Empty(MonsterMath.InAll(Array.Empty<string[]>()));
+    }
 }

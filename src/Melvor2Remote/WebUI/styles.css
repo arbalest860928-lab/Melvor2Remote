@@ -619,7 +619,6 @@ a.pill-btn { flex: none; display: inline-flex; align-items: center; text-decorat
 .area-caret { color: var(--text-muted); font-weight: 400; }
 .best-for { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; vertical-align: middle; }
 .best-for > span { display: inline-flex; }
-.h-tab .best-for { margin-left: 6px; }
 /* The fight button of an enemy, or the words in its place: the same box, so the row keeps its height and both line up. */
 .fight-cell { flex: none; min-width: 56px; min-height: 36px; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 600; white-space: nowrap; }
 .pill-btn.full { width: 100%; padding: 11px 16px; }
