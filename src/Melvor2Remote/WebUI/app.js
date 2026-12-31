@@ -242,6 +242,7 @@
     mainScroll.addEventListener('touchstart', markScrolling, { passive: true });
     mainScroll.addEventListener('touchmove', markScrolling, { passive: true });
     mainScroll.addEventListener('scroll', markScrolling, { passive: true });
+    mainScroll.addEventListener('scroll', syncStatusFloat, { passive: true });
   }
 
   // How the phone and the game are connected: colour, name of the state, text beside the name, and text when it has just changed.
@@ -253,22 +254,24 @@
     return ['ok', 'ok', '', T('已連線', 'Connected')]; // Healthy: the dot alone is enough, except right after a change.
   }
 
-  // The page can cover the title row, which shows the connection. A change then floats above everything for a moment.
+  // The page can cover the title row, which shows the connection. A change then floats above everything for a moment,
+  // and a lost connection stays there until it is back, as no button works meanwhile.
   const STATUS_FLOAT_MS = 4000;
+  const TITLE_COVERED_PX = 40; // Scrolled this far, half of the connection in the title row is gone.
   function floatStatusChange([colour, name, text, changedText]) {
     const last = state.shownStatus;
     state.shownStatus = name;
     if (last == null || last === name) return;
-    const el = document.getElementById('status-float');
-    const pill = document.querySelector('#top-header .char-pill').getBoundingClientRect();
-    const cover = Math.max(document.getElementById('main-content').getBoundingClientRect().top, 0);
-    if (cover >= pill.bottom) { el.classList.remove('show'); return; } // The title row is in view and shows it.
     document.getElementById('float-dot').className = 'status-dot ' + colour;
     document.getElementById('float-char').textContent = state.snapshot?.characterName || 'Melvor2';
     document.getElementById('float-text').textContent = changedText || text;
-    el.classList.add('show');
+    state.isStatusFloating = true;
     clearTimeout(state.statusFloatTimer);
-    state.statusFloatTimer = setTimeout(() => el.classList.remove('show'), STATUS_FLOAT_MS);
+    if (name !== 'lost') state.statusFloatTimer = setTimeout(() => { state.isStatusFloating = false; syncStatusFloat(); }, STATUS_FLOAT_MS);
+    syncStatusFloat();
+  }
+  function syncStatusFloat() {
+    document.getElementById('status-float').classList.toggle('show', !!state.isStatusFloating && mainScroll.scrollTop > TITLE_COVERED_PX);
   }
 
   // After another skill or category is chosen from the floating tabs, its list starts right below them.
