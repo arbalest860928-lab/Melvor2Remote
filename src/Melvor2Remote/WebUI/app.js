@@ -13,6 +13,7 @@
   const STORAGE_HOME_NAME = 'm2r_home_name';
   const STORAGE_COMPUTERS = 'm2r_computers';
   const SESSION_OPEN = 'm2r_open';
+  const SESSION_PAGE = 'm2r_page';
 
   // ---- Computers this phone is paired with ----
   // The one that serves this page has url ''. The others are { url, name, token }, kept only on this phone.
@@ -488,6 +489,38 @@
     location.reload();
   }
 
+  // ---- Keeping the page as new as the mod ----
+  // The page may come from another computer than the one in use, or from before the mod was updated.
+  const [PAGE_VERSION, PAGE_ID] = document.querySelector('meta[name="m2r-page"]').content.split(' ');
+  function compareVersions(a, b) {
+    const [x, y] = [a, b].map((v) => String(v).split('.').map(Number));
+    for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0);
+    return 0;
+  }
+  // Mods from before pageId existed are older than this page, whatever their version says.
+  const isModOutdated = (s) => !s.pageId || compareVersions(s.serverVersion, PAGE_VERSION) < 0;
+
+  async function checkPage(snap) {
+    if (snap.pageId === PAGE_ID || isModOutdated(snap) || state.changingPage) return;
+    if (sessionStorage.getItem(SESSION_PAGE) === snap.pageId) return; // Tried already: never reload in a loop.
+    if (isTyping() || !document.getElementById('modal-backdrop').classList.contains('hidden')) return;
+    state.changingPage = true;
+    const worker = navigator.serviceWorker?.controller;
+    // Without the copy on the phone, reloading gets the page from the computer itself.
+    const ready = worker ? await new Promise((resolve) => {
+      const { port1, port2 } = new MessageChannel();
+      port1.onmessage = (e) => resolve(e.data);
+      setTimeout(() => resolve(false), 20000);
+      worker.postMessage({ copyPageFrom: state.computerUrl }, [port2]);
+    }) : !state.computerUrl;
+    if (ready) {
+      sessionStorage.setItem(SESSION_PAGE, snap.pageId);
+      reopen('stay:' + state.computerUrl);
+      return;
+    }
+    setTimeout(() => { state.changingPage = false; }, 60000); // Then try again.
+  }
+
   async function pingComputer(c) {
     try {
       const res = await fetch(c.url + '/api/ping', {
@@ -881,6 +914,7 @@
       try { navigator.vibrate?.([120, 60, 120]); } catch { }
     }
     state.lastAlertKey = key;
+    checkPage(snap);
 
     updateHeader();
     if (forceRender || !state.isScrolling) {
@@ -1510,6 +1544,12 @@
     if (!s) { patchHtml(el, `<div class="card muted">${T('載入中...', 'Loading...')}</div>`); return; }
 
     let html = '';
+    if (isModOutdated(s)) {
+      html += `<div class="card" style="padding:14px 16px">
+        <strong class="amber">${T('請更新這個設備的模組', 'Update the mod on this device')}</strong>
+        <div class="small muted" style="margin-top:2px">${T(`${esc(s.computerName)} 的模組（v${esc(s.serverVersion)}）比手機畫面（v${esc(PAGE_VERSION)}）舊，部分內容可能缺少或無法使用。`, `The mod on ${esc(s.computerName)} (v${esc(s.serverVersion)}) is older than this page (v${esc(PAGE_VERSION)}), so some content may be missing or not work.`)}</div>
+      </div>`;
+    }
     // Ready crops have their own place and button in the Farming part below.
     const alerts = (s.alerts || []).filter((a) => a.id !== 'crops_ready' || !s.farmingSummary?.isVisible);
     if (alerts.length > 0) {

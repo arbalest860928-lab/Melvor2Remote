@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Web;
@@ -33,6 +34,9 @@ public sealed class RemoteHttpServer : IDisposable
     private readonly byte[] _stylesCss;
     private readonly byte[] _appJs;
     private readonly byte[] _serviceWorkerJs;
+    private readonly byte[] _pageJson;
+    /// <summary>Changes whenever a file of the page does, also between two builds with the same version number.</summary>
+    private readonly string _pageId;
     private readonly Dictionary<string, byte[]> _appIcons;
 
     public bool IsRunning { get { lock (_stateLock) return _listener != null; } }
@@ -58,6 +62,17 @@ public sealed class RemoteHttpServer : IDisposable
         _appIcons = new[] { 32, 180, 192, 512 }.ToDictionary(
             size => $"/app-icon-{size}.png",
             size => LoadEmbeddedResource($"Melvor2Remote.WebUI.icons.app-icon-{size}.png"));
+
+        var files = new[] { _indexHtml, _stylesCss, _appJs, _serviceWorkerJs, _appIcons["/app-icon-180.png"] };
+        _pageId = Convert.ToHexString(SHA256.HashData(files.SelectMany(SHA256.HashData).ToArray()))[..12].ToLowerInvariant();
+        _pageJson = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
+        {
+            version = ModVersion.Current,
+            id = _pageId,
+            files = new[] { "/", "/styles.css", "/app.js", "/app-icon-180.png" }
+        }, RemoteJson.Options));
+        _indexHtml = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(_indexHtml)
+            .Replace("{{version}}", ModVersion.Current).Replace("{{pageId}}", _pageId));
         _appIcons["/apple-touch-icon.png"] = _appIcons["/app-icon-180.png"];
     }
 
@@ -199,6 +214,13 @@ public sealed class RemoteHttpServer : IDisposable
         if (req.Method == "GET" && path == "/app.js")
         {
             await WriteResponseAsync(stream, 200, "application/javascript; charset=utf-8", _appJs,
+                new[] { "Cache-Control: no-store" }, ct).ConfigureAwait(false);
+            return;
+        }
+        // What the page is made of, for the copy that sw.js keeps on the phone.
+        if (req.Method == "GET" && path == "/page.json")
+        {
+            await WriteResponseAsync(stream, 200, "application/json; charset=utf-8", _pageJson,
                 new[] { "Cache-Control: no-store" }, ct).ConfigureAwait(false);
             return;
         }
@@ -504,6 +526,7 @@ public sealed class RemoteHttpServer : IDisposable
         var snap = _bridge.GetSnapshot(win);
         snap.AllowControls = cfgSnap.AllowControls;
         snap.ComputerName = Environment.MachineName;
+        snap.PageId = _pageId;
         snap.Discord = DiscordAlertNotifier.BuildSettingsDto(cfgSnap);
         ExtraContent.Apply(snap, cfgSnap.ExtraContentLevel ?? ExtraContent.DefaultLevel);
         // About the mod itself, not extra content in the game, so it shows on every level.
