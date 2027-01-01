@@ -378,7 +378,7 @@
       if (!data.snapshot) await refreshAll(true);
       // The open tab's lists are not in the snapshot. Not awaited: the result is already on screen.
       if (state.tab === 'skills' || state.tab === 'hub') fetchTabData(state.tab);
-      return true;
+      return data.data || true;
     } catch (e) {
       if (e.message !== 'Unauthorized') showToast(T('連線中斷，請先確認操作是否已生效', 'Connection lost. Check whether the action took effect.'), true);
       return false;
@@ -2564,7 +2564,7 @@
     }));
     el.querySelectorAll('[data-sell-id]').forEach((b) => on(b, 'click', () => {
       const it = state.bank?.allItems?.find((x) => x.itemId === b.dataset.sellId);
-      if (it) openQuantityModal('sell', it);
+      if (it) openItemModal(it);
     }));
 
     // Shop events
@@ -2605,6 +2605,13 @@
     }));
   }
 
+  // "Other" is this mod's own group, so the game has no icon for it. Drawn in the flat style of the game's skill icons.
+  const POUCH_ICON = `<svg class="game-icon xs" viewBox="0 0 32 32" aria-hidden="true">
+    <path fill="#a8703a" d="M11 11h10c5 4 8 9 8 13 0 4-4 6-13 6S3 28 3 24c0-4 3-9 8-13z"/>
+    <path fill="#c98d4e" d="M11 11h5c-5 4-8 9-8 14 0 2 1 4 2 5-5-1-7-3-7-6 0-4 3-9 8-13z"/>
+    <path fill="#c98d4e" d="M9 3c2 1 3 1 4 0 2 1 4 1 6 0 1 1 2 1 4 0l-3 6h-8z"/>
+    <rect fill="#f2c14e" x="9" y="8" width="14" height="4" rx="2"/></svg>`;
+
   function renderBankBody() {
     const b = state.bank;
     if (!b) return `<div class="card muted">${T('載入倉庫中...', 'Loading bank...')}</div>`;
@@ -2628,7 +2635,7 @@
 
     html += `<div class="h-tabs hub-h-tabs">
       <button type="button" class="h-tab ${selected === 'all' ? 'is-active' : ''}" data-btab="all">${T('全部', 'All')}</button>
-      ${tabs.map((t) => `<button type="button" class="h-tab ${t.id === selected ? 'is-active' : ''}" data-btab="${esc(t.id)}">${imgTag(t.iconUrl, `game-icon ${t.name ? 'xs' : 'sm'}`)}${esc(t.name)}</button>`).join('')}
+      ${tabs.map((t) => `<button type="button" class="h-tab ${t.id === selected ? 'is-active' : ''}" data-btab="${esc(t.id)}">${t.id === 'other' ? POUCH_ICON : imgTag(t.iconUrl, `game-icon ${t.name ? 'xs' : 'sm'}`)}${esc(t.name)}</button>`).join('')}
     </div>`;
 
     if (selected === 'all') {
@@ -2752,37 +2759,102 @@
     return html;
   }
 
-  // ---- Cumulative Sell & Shop Buy Modal ----
-  function openQuantityModal(mode, target) {
-    const isSell = mode === 'sell';
-    const maxQty = isSell ? target.quantity : target.maxAffordable;
-    if (isSell && target.isLocked) {
+  // ---- Bank item: the actions the game's own bank offers for it, then selling ----
+  function openItemModal(item) {
+    const use = state.bank?.uses?.[item.itemId];
+    const actions = [];
+    if (use?.open) actions.push(['open', T('開啟', 'Open')]);
+    if (use?.bury) actions.push(['bury', T('埋葬', 'Bury')]);
+    if (use?.upgrades?.length) actions.push(['upgrade', T('升級', 'Upgrade')]);
+    // The game's lock only prevents selling.
+    if (!item.isLocked) actions.push(['sell', T('出售', 'Sell')]);
+    if (!actions.length) {
       showToast(T('此物品已在倉庫鎖定', 'Item is locked in bank'), true);
       return;
     }
+    // Upgrading uses up other materials too, so it is never the first choice.
+    const first = actions.find(([id]) => id !== 'upgrade') || actions[0];
+    let upgradeId = use?.upgrades?.length === 1 ? use.upgrades[0].id : null;
+
+    const show = (action) => {
+      if (action === 'upgrade') openQuantityModal('upgrade', item, { use, upgrade: use.upgrades.find((u) => u.id === upgradeId), actions });
+      else openQuantityModal(action, item, { use, actions });
+      document.querySelectorAll('[data-item-action]').forEach((b) => on(b, 'click', () => show(b.dataset.itemAction)));
+      document.querySelectorAll('[data-upgrade-id]').forEach((b) => on(b, 'click', () => { upgradeId = b.dataset.upgradeId; show('upgrade'); }));
+    };
+    show(first[0]);
+  }
+
+  const renderRequirementLines = (list) => (list || []).map((r) =>
+    `<div class="small ${r.isMet ? 'green' : 'red'}">${r.isMet ? '✓' : '✗'} ${esc(r.text)}</div>`).join('');
+
+  const dropQuantity = (d) => (d.minQuantity === d.maxQuantity ? fmt(d.minQuantity) : `${fmt(d.minQuantity)}–${fmt(d.maxQuantity)}`);
+
+  function renderUseDetails(mode, { use, upgrade }) {
+    if (mode === 'open') {
+      const rows = (label, drops, chance) => drops.map((d, n) => `<span class="need-label">${n === 0 ? label : ''}</span>${imgTag(d.iconUrl, 'game-icon xs')}
+        <span class="need-body"><span>${esc(d.name)} <strong>×${dropQuantity(d)}</strong></span>${chance ? `<strong class="need-right">${fmtChance(d.chance)}</strong>` : ''}</span>`).join('');
+      const always = use.open.drops.filter((d) => d.chance >= 1);
+      return `${use.open.requirementsMet ? '' : renderRequirementLines(use.open.requirements)}
+        <div class="recipe-info item-use"><div class="need-grid">${rows(T('必定獲得', 'Always'), always, false)}${rows(T('可能獲得', 'Possible'), use.open.drops.filter((d) => d.chance < 1), true)}</div></div>`;
+    }
+    if (mode !== 'upgrade') return '';
+    const choices = use.upgrades.length === 1 ? '' : use.upgrades.map((u) =>
+      `<button type="button" class="pill-btn upgrade-choice ${u === upgrade ? 'on' : ''}" data-upgrade-id="${esc(u.id)}">${imgTag(u.iconUrl, 'game-icon sm')}<span>${esc(u.name)}</span></button>`).join('');
+    if (!upgrade) return `<div class="section-label">${T('選擇升級', 'Select upgrade')}</div>${choices}`;
+    const costs = upgrade.costs.map((c, n) => `<span class="need-label">${n === 0 ? T('材料', 'Needs') : ''}</span>${imgTag(c.iconUrl, 'game-icon xs')}
+      <span class="need-body"><span>${esc(c.name)} <strong>×${fmt(c.required)}</strong></span><span class="need-right ${c.insufficient ? 'short' : 'enough'}">${T('持有', 'Owned')} ${fmt(c.available)}</span></span>`).join('');
+    return `${choices}${upgrade.requirementsMet ? '' : renderRequirementLines(upgrade.requirements)}
+      <div class="recipe-info item-use"><div class="need-grid"><span class="need-label">${T('升級為', 'Into')}</span>${imgTag(upgrade.iconUrl, 'game-icon xs')}
+        <span class="need-body"><span>${esc(upgrade.name)} <strong>×${fmt(upgrade.quantityPerUpgrade)}</strong></span></span>${costs}</div></div>`;
+  }
+
+  function showOpenResult(result) {
+    const left = result.requested - result.opened;
+    const note = result.isBankFull ? T(`倉庫空間不足，未開啟 ×${fmtFull(left)}`, `Not enough bank space. ${fmtFull(left)} left unopened.`)
+      : left > 0 ? T(`尚未開啟 ×${fmtFull(left)}`, `${fmtFull(left)} left unopened.`) : '';
+    openModal(T(`已開啟 ×${fmtFull(result.opened)}`, `Opened ${fmtFull(result.opened)}`), `
+      <div class="small muted" style="margin-bottom:10px">${esc(result.name)}</div>
+      ${note ? `<div class="small amber" style="margin-bottom:10px">${note}</div>` : ''}
+      <div class="item-grid">${result.found.map((f) => `<div class="item-tile found-item ${f.isNew ? 'is-new' : ''}">
+        <span class="icon-tile md">${imgTag(f.iconUrl)}</span>
+        <div class="grow" style="min-width:0"><div class="bold">${esc(f.name)}</div>
+          <div class="tiny muted">×${fmtFull(f.quantity)}${f.isNew ? ` <span class="on">${T('新物品', 'New')}</span>` : ''}</div></div></div>`).join('')}</div>`,
+      `<button type="button" class="pill-btn full" id="open-done">${T('關閉', 'Close')}</button>`);
+    on(document.getElementById('open-done'), 'click', closeModal);
+  }
+
+  // ---- Choosing a quantity: use or sell a bank item, or buy from the shop ----
+  function openQuantityModal(mode, target, { use, upgrade, actions = [] } = {}) {
+    const isSell = mode === 'sell';
+    const isBuy = mode === 'buy';
+    const requirementsMet = mode === 'open' ? use.open.requirementsMet : mode === 'upgrade' ? !!upgrade?.requirementsMet : true;
+    const maxQty = !requirementsMet ? 0 : isBuy ? target.maxAffordable : mode === 'upgrade' ? upgrade.maxTimes : target.quantity;
     let qty = maxQty > 0 ? 1 : 0;
     // A purchase can cost several things at once (e.g. bars and GP), so list every one of them.
-    const prices = isSell
-      ? [{ required: target.unitSellPrice, name: target.sellCurrencyName || 'GP' }]
-      : (target.unitCosts || []);
-    const priceText = (n) => prices.map((c) => `${fmtFull(n * c.required)} ${c.name}`).join(' + ');
-    const confirmLabel = (n) => [`${isSell ? T('出售', 'Sell') : T('購買', 'Buy')}${single ? '' : ' ' + fmtFull(n)}`, priceText(n)].filter(Boolean).join(' · ');
-    // Upgrades (or anything only one more of can be bought) leave no quantity to choose.
-    const single = !isSell && maxQty <= 1;
+    const prices = isSell ? [{ required: target.unitSellPrice, name: target.sellCurrencyName || 'GP' }]
+      : mode === 'bury' ? [{ required: use.bury.perItem, name: use.bury.currencyName }]
+      : isBuy ? (target.unitCosts || []) : [];
+    const priceText = (n) => prices.map((c) => `${mode === 'bury' ? '+' : ''}${fmtFull(n * c.required)} ${c.name}`).join(' + ');
+    const verb = { open: T('開啟', 'Open'), bury: T('埋葬', 'Bury'), upgrade: T('升級', 'Upgrade'), sell: T('出售', 'Sell'), buy: T('購買', 'Buy') }[mode];
+    const confirmLabel = (n) => [`${verb}${single ? '' : ' ' + fmtFull(n)}`, priceText(n)].filter(Boolean).join(' · ');
+    // Nothing to choose: upgrades (or anything only one more of can be bought), or a use that is not possible yet.
+    const single = (isBuy && maxQty <= 1) || (!isBuy && !isSell && maxQty <= 0);
 
     const increments = [10, 100, 1000, 10000].filter((n) => n <= maxQty);
 
-    const renderBody = () => `
+    const renderBody = () => `${actions.length < 2 ? '' : `<div class="seg-bar">${actions.map(([id, name]) =>
+        `<button type="button" class="seg-btn ${id === mode ? 'is-active' : ''}" data-item-action="${id}">${name}</button>`).join('')}</div>`}
       <div class="row" style="margin-bottom:12px">
         ${imgTag(target.iconUrl, 'game-icon lg')}
         <div>
           <div class="bold">${esc(target.name)}</div>
           <div class="small muted">${esc([
-            single ? '' : `${isSell ? T('持有', 'Owned') : T('最多可買', 'Max affordable')}: ${fmtFull(maxQty)}`,
+            !isBuy ? `${T('持有', 'Owned')}: ${fmtFull(target.quantity)}` : single ? '' : `${T('最多可買', 'Max affordable')}: ${fmtFull(maxQty)}`,
             priceText(1),
           ].filter(Boolean).join(' · '))}</div>
         </div>
-      </div>` + (single ? '' : `
+      </div>${renderUseDetails(mode, { use, upgrade })}` + (single ? '' : `
       <div class="qty-row">
         <button type="button" class="qty-step-btn" id="q-minus">−</button>
         <input type="number" class="qty-input" id="q-val" min="0" max="${maxQty}" value="${qty}" />
@@ -2791,8 +2863,8 @@
       <div class="qty-quick-grid">
         ${increments.map((n) => `<button type="button" class="pill-btn sm" data-q-add="${n}">+${fmtFull(n)}</button>`).join('')}
         <button type="button" class="pill-btn sm" id="q-zero">${T('歸零', 'Clear')}</button>
-        ${isSell && maxQty > 1 ? `<button type="button" class="pill-btn sm" id="q-keep1">${T('全部（保留 1 個）', 'All but 1')}</button>` : ''}
-        <button type="button" class="pill-btn sm" id="q-all">${isSell ? T('全部', 'All') : T('最大', 'Max')}</button>
+        ${!isBuy && mode !== 'upgrade' && maxQty > 1 ? `<button type="button" class="pill-btn sm" id="q-keep1">${T('全部（保留 1）', 'All but 1')}</button>` : ''}
+        <button type="button" class="pill-btn sm" id="q-all">${!isBuy && mode !== 'upgrade' ? T('全部', 'All') : T('最大', 'Max')}</button>
       </div>`);
 
     const renderFooter = () =>
@@ -2809,7 +2881,7 @@
       }
     };
 
-    openModal(isSell ? T('出售物品', 'Sell Item') : T('購買物品', 'Buy Item'), renderBody(), renderFooter());
+    openModal(actions.length > 1 ? T('物品', 'Item') : isBuy ? T('購買物品', 'Buy Item') : `${verb}${T('物品', ' Item')}`, renderBody(), renderFooter());
 
     document.getElementById('q-confirm').addEventListener('click', async () => {
       const typed = single ? qty : parseInt(document.getElementById('q-val').value, 10) || qty;
@@ -2817,6 +2889,11 @@
       if (clamped <= 0) return;
       closeModal();
       if (isSell) await sendCommand({ action: 'sell_item', itemId: target.itemId, quantity: clamped });
+      else if (mode === 'open') {
+        const result = await sendCommand({ action: 'open_item', itemId: target.itemId, quantity: clamped }, true);
+        if (result) showOpenResult(result);
+      } else if (mode === 'bury') await sendCommand({ action: 'bury_item', itemId: target.itemId, quantity: clamped });
+      else if (mode === 'upgrade') await sendCommand({ action: 'upgrade_item', itemId: target.itemId, recipeId: upgrade.id, quantity: clamped });
       else await sendCommand({ action: 'buy_shop', purchaseId: target.id, quantity: clamped });
     });
     if (single) return;

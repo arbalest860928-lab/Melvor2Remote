@@ -61,6 +61,9 @@ public sealed class MockGameBridge : IGameBridge
         ["loot_wolf_fang"] = ("霜狼牙", 8, 95, false),
         ["shrimp_cooked"] = ("烤蝦", 142, 8, false),
         ["tool_compass"] = ("冒險羅盤", 1, 500, false),
+        ["chest_farm"] = ("豐收農場寶箱", 40, 400, false),
+        ["bones"] = ("骨頭", 1814, 2, true),
+        ["shard_dragon"] = ("龍晶碎片", 25, 60, false),
     };
 
     private readonly List<BankClassificationInput> _classInputs = new()
@@ -73,6 +76,52 @@ public sealed class MockGameBridge : IGameBridge
         new("loot_wolf_fang", null, null, null, null, false, null, null, false, null, true, null),
         new("shrimp_cooked", "cooking", "烹飪", "fish", "魚料理", false, null, null, false, null, false, "食物"),
         new("tool_compass", null, null, null, null, false, null, null, false, null, false, "工具與道具"),
+        new("chest_farm", null, null, null, null, false, null, null, false, null, false, "道具與其他"),
+        new("bones", null, null, null, null, false, null, null, false, null, false, "道具與其他"),
+        new("shard_dragon", null, null, null, null, false, null, null, false, null, false, "道具與其他"),
+    };
+
+    /// <summary>How many more chests can be opened before the bank is full.</summary>
+    public int ChestRoom { get; set; } = 30;
+
+    private Dictionary<string, BankItemUseDto> BuildUses() => new()
+    {
+        ["chest_farm"] = new()
+        {
+            Open = new()
+            {
+                RequirementsMet = true,
+                Drops = new()
+                {
+                    new() { Name = "化肥", IconUrl = "/api/icon/compost", MinQuantity = 5, MaxQuantity = 5, Chance = 1 },
+                    new() { Name = "馬鈴薯種子", IconUrl = "/api/icon/seed_potato", MinQuantity = 10, MaxQuantity = 40, Chance = 0.6 },
+                    new() { Name = "曼塔萊姆藥草種子", IconUrl = "/api/icon/seed_mantalyme", MinQuantity = 1, MaxQuantity = 3, Chance = 0.392 },
+                    new() { Name = "農夫的幸運草帽", IconUrl = "/api/icon/hat_farmer", MinQuantity = 1, MaxQuantity = 1, Chance = 0.008 },
+                }
+            }
+        },
+        ["bones"] = new() { Bury = new() { CurrencyName = "祈禱點數", PerItem = 1 } },
+        ["shard_dragon"] = new()
+        {
+            Upgrades = new()
+            {
+                new()
+                {
+                    Id = "up_sword", Name = "龍晶劍", IconUrl = "/api/icon/sword_dragon", MaxTimes = 2, RequirementsMet = true,
+                    Costs = new()
+                    {
+                        new() { Name = "龍晶碎片", IconUrl = "/api/icon/shard_dragon", Required = 10, Available = _bank["shard_dragon"].Qty },
+                        new() { Name = "鐵錠", IconUrl = "/api/icon/bar_iron", Required = 5, Available = _bank["bar_iron"].Qty }
+                    }
+                },
+                new()
+                {
+                    Id = "up_shield", Name = "龍晶盾", IconUrl = "/api/icon/shield_dragon", MaxTimes = 0, RequirementsMet = false,
+                    Requirements = new() { new() { Text = "鍛造等級 50", IsMet = false } },
+                    Costs = new() { new() { Name = "龍晶碎片", IconUrl = "/api/icon/shard_dragon", Required = 30, Available = _bank["shard_dragon"].Qty, Insufficient = true } }
+                }
+            }
+        }
     };
 
     private readonly Dictionary<string, int> _shopBought = new(StringComparer.Ordinal);
@@ -1219,7 +1268,8 @@ public sealed class MockGameBridge : IGameBridge
                     MaxSlots = 60
                 },
                 Tabs = tabs,
-                AllItems = items
+                AllItems = items,
+                Uses = BuildUses().Where(u => _bank[u.Key].Qty > 0).ToDictionary()
             };
         }
     }
@@ -1585,6 +1635,35 @@ public sealed class MockGameBridge : IGameBridge
                     _bank[req.ItemId] = (entry.Name, entry.Qty - sellQty, entry.Price, entry.Locked);
                     _gold += gained;
                     return CommandResult.Success($"售出 {entry.Name} x{sellQty}（+{gained:N0} GP）");
+                case "open_item":
+                    if (req.ItemId != "chest_farm" || req.Quantity <= 0) return CommandResult.Fail("無法開啟");
+                    var chest = _bank["chest_farm"];
+                    int wanted = Math.Min(req.Quantity, chest.Qty);
+                    int chests = Math.Min(wanted, ChestRoom);
+                    if (chests == 0) return CommandResult.Fail("倉庫空間不足，未開啟");
+                    ChestRoom -= chests;
+                    _bank["chest_farm"] = (chest.Name, chest.Qty - chests, chest.Price, chest.Locked);
+                    return CommandResult.Success($"已開啟 {chest.Name} ×{chests}", new ItemOpenResultDto
+                    {
+                        Name = chest.Name, Opened = chests, Requested = wanted, IsBankFull = chests < wanted,
+                        Found = new()
+                        {
+                            new() { Name = "化肥", IconUrl = "/api/icon/compost", Quantity = chests * 5L },
+                            new() { Name = "農夫的幸運草帽", IconUrl = "/api/icon/hat_farmer", Quantity = 1, IsNew = true }
+                        }
+                    });
+                case "bury_item":
+                    if (req.ItemId != "bones" || req.Quantity <= 0) return CommandResult.Fail("無法埋葬");
+                    var bones = _bank["bones"];
+                    int buried = Math.Min(req.Quantity, bones.Qty);
+                    _bank["bones"] = (bones.Name, bones.Qty - buried, bones.Price, bones.Locked);
+                    return CommandResult.Success($"已埋葬 {bones.Name} ×{buried}（+{buried} 祈禱點數）");
+                case "upgrade_item":
+                    if (req.ItemId != "shard_dragon" || req.RecipeId != "up_sword") return CommandResult.Fail("尚未達成升級條件");
+                    var shard = _bank["shard_dragon"];
+                    if (req.Quantity <= 0 || shard.Qty < req.Quantity * 10) return CommandResult.Fail("材料不足，物品未使用");
+                    _bank["shard_dragon"] = (shard.Name, shard.Qty - req.Quantity * 10, shard.Price, shard.Locked);
+                    return CommandResult.Success($"已升級為 龍晶劍 ×{req.Quantity}");
                 case "toggle_bank_lock":
                     if (req.ItemId == null || !_bank.TryGetValue(req.ItemId, out var lockEntry))
                         return CommandResult.Fail("找不到物品");

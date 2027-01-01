@@ -907,6 +907,69 @@ public sealed class BankSnapshotDto
     public BankSummaryDto Summary { get; set; } = new();
     public List<BankTabGroupDto> Tabs { get; set; } = new();
     public List<BankItemDto> AllItems { get; set; } = new();
+    /// <summary>What else the game's bank can do with an item than sell it, by item id. Items without a use are left out.</summary>
+    public Dictionary<string, BankItemUseDto> Uses { get; set; } = new();
+}
+
+public sealed class BankItemUseDto
+{
+    public ItemOpenDto? Open { get; set; }
+    public ItemBuryDto? Bury { get; set; }
+    public List<ItemUpgradeDto> Upgrades { get; set; } = new();
+}
+
+public sealed class ItemOpenDto
+{
+    public bool RequirementsMet { get; set; }
+    public List<RequirementLineDto> Requirements { get; set; } = new();
+    public List<ItemDropDto> Drops { get; set; } = new();
+}
+
+public sealed class ItemDropDto
+{
+    public string Name { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public int MinQuantity { get; set; }
+    public int MaxQuantity { get; set; }
+    /// <summary>1 for what is always inside.</summary>
+    public double Chance { get; set; }
+}
+
+public sealed class ItemBuryDto
+{
+    public string CurrencyName { get; set; } = "";
+    public long PerItem { get; set; }
+}
+
+public sealed class ItemUpgradeDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public int QuantityPerUpgrade { get; set; } = 1;
+    public int MaxTimes { get; set; }
+    public bool RequirementsMet { get; set; }
+    public List<RequirementLineDto> Requirements { get; set; } = new();
+    public List<IngredientCostDto> Costs { get; set; } = new();
+}
+
+/// <summary>Sent back with the open_item command.</summary>
+public sealed class ItemOpenResultDto
+{
+    public string Name { get; set; } = "";
+    public int Opened { get; set; }
+    public int Requested { get; set; }
+    public bool IsBankFull { get; set; }
+    public List<ItemFoundDto> Found { get; set; } = new();
+}
+
+public sealed class ItemFoundDto
+{
+    public string Name { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public long Quantity { get; set; }
+    /// <summary>Never found before, which the game highlights.</summary>
+    public bool IsNew { get; set; }
 }
 
 public sealed class BankTabGroupDto
