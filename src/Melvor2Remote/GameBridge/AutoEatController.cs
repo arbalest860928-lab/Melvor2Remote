@@ -186,6 +186,9 @@ public sealed class AutoEatController
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Modifiers")]
     private static extern ModifierSystem GetModifiers(Game game);
 
+    /// <summary>The game's own eating line, with the shop's upgrades but without what this class changed.</summary>
+    public double GameThreshold(double current) => Math.Clamp(current - (_modifierApplied ? _lastDelta : 0.0), 0.0, 0.99);
+
     public void Restore(Game? game)
     {
         if (game != null && _modifierApplied)
@@ -219,7 +222,7 @@ public sealed class AutoEatController
         int playerMaxHp = Math.Max(1, combat.Player.Health.Max);
 
         // Vanilla threshold without our own modifier.
-        double currentVanilla = Math.Clamp(food.Stats.AutoEatThreshold.Value - (_modifierApplied ? _lastDelta : 0.0), 0.0, 0.99);
+        double currentVanilla = GameThreshold(food.Stats.AutoEatThreshold.Value);
         if (currentVanilla <= 0.0) currentVanilla = baseThreshold;
 
         var plan = AutoEatPlanner.Compute(
