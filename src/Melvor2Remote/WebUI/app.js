@@ -2028,7 +2028,7 @@
             html += `<div class="card skill-card ${locked ? 'is-locked' : ''} ${equip ? 'can-equip' : ''} ${open ? 'is-open' : ''}" data-key="rec:${esc(rec.id)}">
               <div class="recipe-row">
                 <div class="row grow"><span class="icon-tile md">${renderEntryIcon(rec)}</span><div class="grow">
-                  <div class="bold">${esc(rec.name)}${bestXp}${canOpen ? `<button type="button" class="card-toggle" data-open-rec="${esc(rec.id)}" aria-expanded="${open}" aria-label="${esc(rec.name)} ${T('詳細資訊', 'Details')}">${CARET_ICON}</button>` : ''}</div>
+                  <div class="bold">${esc(rec.name)}${canOpen ? `<button type="button" class="card-toggle" data-open-rec="${esc(rec.id)}" aria-expanded="${open}" aria-label="${esc(rec.name)} ${T('詳細資訊', 'Details')}">${CARET_ICON}</button>` : ''}${bestXp}</div>
                   ${locked ? renderUnlockConditions(rec.unlockConditions) : rec.fishing ? renderFishingSpot(rec) : rec.constellation ? ''
                     : rec.agility ? (rec.itemInfo?.ingredients?.length ? renderRecipeCountLines({ ...rec.itemInfo, owned: null }, T('可跑', 'Runs')) : '')
                     : renderRecipeCountLines(rec.itemInfo)}
@@ -2281,9 +2281,9 @@
       const xpSkills = (c.combatSkills || []).filter((sk) => !xpFolded || sk.isGaining);
       html += foldHeader('xp', T('戰鬥技能經驗', 'Combat XP'));
       if (xpSkills.length) {
-        html += `<div class="card">`;
+        html += `<div class="card combat-xp-card">`;
         for (const sk of xpSkills) {
-          html += `<div style="margin-bottom:8px">
+          html += `<div>
             <div class="row-between">
               <div class="row">${imgTag(sk.iconUrl, 'game-icon sm')}<span class="${sk.isGaining ? 'bold' : ''}">${esc(sk.name)} Lv.${sk.level}</span></div>
               ${sk.isGaining ? `<span class="small muted">${T('再', '')} ${fmt(sk.xpToNext)} XP ${T('升級', 'to next')}</span>` : ''}
@@ -2307,7 +2307,7 @@
           const enemies = area.enemies || [];
           const canFold = enemies.length > 0;
           const open = !canFold || state.openAreas.has(area.id);
-          html += `<div class="card ${area.isLocked ? 'is-locked' : ''}">
+          html += `<div class="card area-card ${canFold ? 'can-fold' : ''} ${open && canFold ? 'is-unfolded' : ''} ${area.isLocked ? 'is-locked' : ''}">
             ${canFold ? `<button type="button" class="area-head" data-area="${esc(area.id)}" aria-expanded="${open}">
               <strong>${esc(area.name)}</strong>${renderBestIcons(enemies)}
               <span class="area-side">${!open && enemies.some((en) => en.isFighting) ? `<span class="green">${T('戰鬥中', 'Fighting')}</span>` : ''}<span class="area-caret" aria-hidden="true">${open ? '▲' : '▼'}</span></span>
