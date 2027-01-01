@@ -1049,7 +1049,8 @@ a.pill-btn { flex: none; display: inline-flex; align-items: center; text-decorat
 .card > .picker { margin-top: 12px; }
 
 /* ---- Skill card: drawer, and the mark for the most experience per second ---- */
-.card.can-open, .card:has(> .best-xp) { position: relative; z-index: 1; }
+.card.can-open, .skill-card { position: relative; z-index: 1; }
+.skill-card { padding-top: 12px; padding-bottom: 12px; }
 .card.can-open { padding-bottom: 26px; }
 .card.is-open { margin-bottom: 0; }
 /* The tap area is larger than the sign: it also covers the gap below the card, and stays clear of the start button. */
@@ -1094,18 +1095,32 @@ a.pill-btn { flex: none; display: inline-flex; align-items: center; text-decorat
 .versus .game-icon { vertical-align: -3px; margin-right: 4px; }
 .versus-effects { grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 12px; margin-top: -4px; font-size: 12px; color: var(--text-muted); }
 @media (max-width: 359px) { .card-drawer { padding-left: 10px; padding-right: 10px; column-gap: 6px; } .drawer-stat { font-size: 12px; } .drawer-label { font-size: 11px; } }
-/* Sits in the padding above the button, so it takes no room from the name or the button. */
+/* The sign follows the name; its tap area is everything left of the start button. */
+.skill-card .recipe-row > .row { position: relative; }
+.card-toggle {
+  margin-left: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.card-toggle::before { content: ''; position: absolute; inset: -12px -6px -12px -18px; }
+.card-toggle .caret { width: 10px; height: 10px; }
+.card-toggle[aria-expanded="true"] .caret { transform: rotate(180deg); }
+.card-toggle:active { color: var(--text); }
+/* After the name, like the skill icons after a monster's name. */
 .best-xp {
-  position: absolute;
-  top: 5px;
-  right: 24px;
   display: inline-flex;
   align-items: center;
   gap: 3px;
+  margin-left: 6px;
   color: var(--xp);
   font-size: 11px;
   font-weight: 700;
   line-height: 12px;
+  white-space: nowrap;
 }
 .best-xp svg { width: 9px; height: 9px; }
 .best-xp-tab { display: inline-flex; color: var(--xp); }

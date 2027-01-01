@@ -2025,11 +2025,11 @@
             const canOpen = hasDetails(rec);
             const open = canOpen && state.openDetails.has(rec.id);
             const equip = locked ? renderEquipRequired(rec) : '';
-            html += `<div class="card ${locked ? 'is-locked' : ''} ${equip ? 'can-equip' : ''} ${canOpen ? 'can-open' : ''} ${open ? 'is-open' : ''}" data-key="rec:${esc(rec.id)}">
-              ${rec.isBestXp && showsExtra(EXTRA_INFO) ? `<span class="best-xp" title="${T('目前能進行的項目中，平均每秒經驗最多', 'Most XP per second of what you can start now')}">${BEST_ICON}XP</span>` : ''}
+            const bestXp = rec.isBestXp && showsExtra(EXTRA_INFO) ? `<span class="best-xp" title="${T('目前能進行的項目中，平均每秒經驗最多', 'Most XP per second of what you can start now')}">${BEST_ICON}XP</span>` : '';
+            html += `<div class="card skill-card ${locked ? 'is-locked' : ''} ${equip ? 'can-equip' : ''} ${open ? 'is-open' : ''}" data-key="rec:${esc(rec.id)}">
               <div class="recipe-row">
                 <div class="row grow"><span class="icon-tile md">${renderEntryIcon(rec)}</span><div class="grow">
-                  <div class="bold">${esc(rec.name)}</div>
+                  <div class="bold">${esc(rec.name)}${bestXp}${canOpen ? `<button type="button" class="card-toggle" data-open-rec="${esc(rec.id)}" aria-expanded="${open}" aria-label="${esc(rec.name)} ${T('詳細資訊', 'Details')}">${CARET_ICON}</button>` : ''}</div>
                   ${locked ? renderUnlockConditions(rec.unlockConditions) : rec.fishing ? renderFishingSpot(rec) : rec.constellation ? ''
                     : rec.agility ? (rec.itemInfo?.ingredients?.length ? renderRecipeCountLines({ ...rec.itemInfo, owned: null }, T('可跑', 'Runs')) : '')
                     : renderRecipeCountLines(rec.itemInfo)}
@@ -2042,7 +2042,6 @@
                   : `<button type="button" class="pill-btn sm go" data-start-skill="${esc(skill.id)}" data-start-cat="${esc(cat.id)}" data-start-rec="${esc(rec.id)}">${T('開始', 'Start')}</button>`}
               </div>
               ${rec.fishing ? renderPriorityPicker(rec) : ''}${rec.trap ? renderTrapPicker(rec, skill.traps || []) : ''}${rec.agility ? renderCourse(rec) : ''}${rec.constellation ? renderConstellation(rec) : ''}
-              ${canOpen ? `<button type="button" class="drawer-btn" data-open-rec="${esc(rec.id)}" aria-expanded="${open}" aria-label="${T('詳細資訊', 'Details')}">${open ? MINUS_ICON : PLUS_ICON}</button>` : ''}
             </div>${open ? renderDetails(rec) : ''}`;
           }
         }
