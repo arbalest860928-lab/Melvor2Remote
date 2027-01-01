@@ -1345,7 +1345,48 @@ public sealed class MockGameBridge : IGameBridge
                                 Description = "交付 5 個鐵錠",
                                 HasDeliveryCosts = true,
                                 CostsMet = _bank["bar_iron"].Qty >= 5,
-                                DeliveryCosts = new() { new IngredientCostDto { Id = "bar_iron", Name = "鐵錠", Required = 5, Available = _bank["bar_iron"].Qty } }
+                                DeliveryCosts = new() { new IngredientCostDto { Id = "bar_iron", Name = "鐵錠", Required = 5, Available = _bank["bar_iron"].Qty, Insufficient = _bank["bar_iron"].Qty < 5 } }
+                            }
+                        }
+                    },
+                    new QuestEntryDto
+                    {
+                        Id = "q_goals",
+                        Name = "逃出地下城",
+                        Description = "為囚犯找到一條逃離堡壘的路。",
+                        State = "in_progress",
+                        StepsDone = 0, StepCount = 2,
+                        ActiveTasks = new()
+                        {
+                            new QuestTaskDto
+                            {
+                                Id = "t_kill",
+                                Description = "金幣還不夠，對吧？",
+                                Goals = new() { new QuestGoalDto { Text = "擊殺 20 / 20 哥布林", IsComplete = true }, new QuestGoalDto { Text = "擊殺 3 / 10 堡壘守衛" } },
+                                ConditionGoalsConfirmed = true
+                            },
+                            new QuestTaskDto
+                            {
+                                Id = "t_level",
+                                ConditionGoals = new() { new QuestGoalDto { Text = "伐木等級 20", IsComplete = true }, new QuestGoalDto { Text = "採礦等級 20", IsOr = true } }
+                            },
+                            new QuestTaskDto
+                            {
+                                Id = "t_gold",
+                                ConditionGoalsConfirmed = true,
+                                HasDeliveryCosts = true,
+                                DeliveryCosts = new()
+                                {
+                                    new IngredientCostDto { Id = "gp", Name = "金幣", Required = 50000, Available = 1234567, IsCurrency = true },
+                                    new IngredientCostDto { Id = "log_oak", Name = "橡樹原木", Required = 500, Available = 120, Insufficient = true }
+                                }
+                            },
+                            new QuestTaskDto
+                            {
+                                Id = "t_given",
+                                ConditionGoalsConfirmed = true,
+                                IsComplete = true,
+                                DeliveryCosts = new() { new IngredientCostDto { Id = "bar_iron", Name = "鐵錠", Required = 5, Available = 0, Insufficient = true } }
                             }
                         }
                     }

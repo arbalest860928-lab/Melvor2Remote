@@ -1030,6 +1030,25 @@ a.pill-btn { flex: none; display: inline-flex; align-items: center; text-decorat
 
 .need-body.special strong { color: var(--cream); }
 
+/* ---- Quest steps ---- */
+.quest-step { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border); }
+.quest-row { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
+.quest-row > :first-child { flex: 1; min-width: 0; margin-top: 0; }
+.quest-row > .pill-btn { flex: 0 0 auto; }
+.quest-goal { display: flex; align-items: flex-start; gap: 6px; margin-top: 4px; font-size: 13px; }
+.quest-check {
+  flex: 0 0 16px;
+  height: 16px;
+  margin-top: 1px;
+  border: 1px solid var(--text-muted);
+  border-radius: 4px;
+  color: var(--green);
+  font-size: 12px;
+  line-height: 14px;
+  text-align: center;
+}
+.quest-goal.is-done, .recipe-info.is-done { opacity: 0.6; }
+
 /* ---- Picker: shows the choice and opens a dropdown menu (fishing bait, priority fish and traps) ---- */
 .picker {
   width: 100%;

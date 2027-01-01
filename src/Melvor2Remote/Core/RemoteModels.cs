@@ -1057,12 +1057,29 @@ public sealed class QuestEntryDto
 public sealed class QuestTaskDto
 {
     public string Id { get; set; } = "";
+    /// <summary>The step's description, on the first task of the step only.</summary>
     public string Description { get; set; } = "";
     public bool IsComplete { get; set; }
+    /// <summary>What has to be done, with its progress, in the game's words.</summary>
+    public List<QuestGoalDto> Goals { get; set; } = new();
+    /// <summary>What has to be reached and then confirmed by the player.</summary>
+    public List<QuestGoalDto> ConditionGoals { get; set; } = new();
+    public bool ConditionGoalsConfirmed { get; set; }
+    /// <summary>All condition goals are met and only the player's confirmation is missing.</summary>
     public bool NeedsConfirmation { get; set; }
+    /// <summary>There are items to hand in and they have not been handed in yet.</summary>
     public bool HasDeliveryCosts { get; set; }
+    /// <summary>The items can be handed in now.</summary>
     public bool CostsMet { get; set; }
     public List<IngredientCostDto> DeliveryCosts { get; set; } = new();
+}
+
+public sealed class QuestGoalDto
+{
+    public string Text { get; set; } = "";
+    public bool IsComplete { get; set; }
+    /// <summary>An alternative to the goal before it.</summary>
+    public bool IsOr { get; set; }
 }
 
 public sealed class CompletionSnapshotDto
