@@ -56,6 +56,8 @@ using GamesByMalcs.Melvor2.ItemCapabilities;
 using GamesByMalcs.Melvor2.Modifiers;
 using GamesByMalcs.Melvor2.ScalingFactors;
 using GamesByMalcs.Melvor2.Settings;
+using GamesByMalcs.Melvor2.Data.DropTables;
+using GamesByMalcs.Melvor2.Random;
 using Godot;
 using Melvor2Remote.Core;
 
@@ -81,6 +83,7 @@ public sealed class MelvorGameBridge : IGameBridge
     private string _lastStanceError = "";
     private string _lastDetailsError = "";
     private string _lastAdviceError = "";
+    private string? _lastAdvice;
     private readonly IconCache _icons;
     private readonly CombatDetailsReader _combatDetails;
     private readonly DiscordAlertNotifier _discord;
@@ -650,6 +653,45 @@ public sealed class MelvorGameBridge : IGameBridge
         MaxQuantity = max,
         Chance = chance
     };
+
+    /// <summary>The tables of the game's own rewards window. It hides nothing once the target is unlocked.</summary>
+    private List<LootTableDto> BuildThievingLoot(ActiveThievingRecipe active)
+    {
+        var (recipe, stats) = (active.Recipe, active.Stats);
+        double fortune = stats.Fortune.Value;
+        var loot = new List<LootTableDto>();
+        var money = stats.CurrencyReward.Value;
+        if (money.MaxQuantity > 0)
+        {
+            loot.Add(new LootTableDto
+            {
+                Kind = LootTableDto.Currency,
+                Chance = stats.CurrencyLootChance.Value,
+                Drops =
+                [
+                    new ItemDropDto
+                    {
+                        Name = money.Currency.DisplayName?.Text ?? "",
+                        IconUrl = _icons.Register("cur_" + money.Currency.Id, money.Currency.Icon),
+                        MinQuantity = money.MinQuantity,
+                        MaxQuantity = money.MaxQuantity,
+                        Chance = 1
+                    }
+                ]
+            });
+        }
+        AddItems(LootTableDto.Common, stats.CommonLootChance.Value, recipe.CommonDropTable);
+        AddItems(LootTableDto.Rare, stats.RareLootChance.Value, recipe.RareDropTable);
+        AddItems(LootTableDto.Completion, 1, recipe.CompletionDropTable);
+        return loot;
+
+        void AddItems(string kind, double chance, IReadOnlyWeightedTable<WeightedItemDrop> table)
+        {
+            var drops = table.GetItemsSortedByWeight().Select(d => BuildDrop(d.Item,
+                LootTableDto.WithFortune(d.MinQuantity, fortune), LootTableDto.WithFortune(d.MaxQuantity, fortune), table.GetItemChance(d))).ToList();
+            if (drops.Count > 0) loot.Add(new LootTableDto { Kind = kind, Chance = chance, Drops = drops });
+        }
+    }
 
     /// <summary>How often the materials last. The game multiplies in 32 bits, so its own MaxUpgradeable is a limit too.</summary>
     private int MaxUpgradeTimes(ItemUpgrade upgrade)
@@ -2815,7 +2857,8 @@ public sealed class MelvorGameBridge : IGameBridge
             var catDto = new CombatAreaCategoryDto
             {
                 Id = cat.Category.Id,
-                Name = cat.Category.DisplayName?.Text ?? cat.Category.LocalId
+                Name = cat.Category.DisplayName?.Text ?? cat.Category.LocalId,
+                IsAdvised = cat == advised
             };
 
             foreach (var area in cat.Areas)
@@ -2869,7 +2912,11 @@ public sealed class MelvorGameBridge : IGameBridge
             {
                 if (ex.Message != _lastAdviceError) _log($"Monster advice skipped: {ex.Message}");
                 _lastAdviceError = ex.Message;
+                dto.MonsterAdvice = "failed";
             }
+            // So the log tells why a player saw no monster marked.
+            if (dto.MonsterAdvice != "searching" && dto.MonsterAdvice != _lastAdvice)
+                _log($"Monster advice: {((_lastAdvice = dto.MonsterAdvice) == "" ? "found" : dto.MonsterAdvice)}");
         }
         return dto;
     }
@@ -2886,7 +2933,8 @@ public sealed class MelvorGameBridge : IGameBridge
     private string AddMonsterAdvice(Game game, CombatEntity combat, RemoteConfigData cfg, AutoEatMode mode, FoodSlotDto? food,
         List<(ActiveCombatArea Area, Enemy Enemy)> monsters, Dictionary<(string AreaId, string EnemyId), CombatEnemyDto> rows)
     {
-        if (food is not { Quantity: > 0, HealAmount: > 0 } || combat.Food.Stats == null) return "no_food";
+        if (combat.Food.SelectedFood == null || combat.Food.Stats == null) return "no_food";
+        if (food is not { Quantity: > 0, HealAmount: > 0 }) return "food_empty";
         var weapon = combat.Equipment.CurrentWeapon.Weapon;
         bool usesSpells = combat.Player.Stats.CombatStyle.Value.UsesSpells;
         if ((weapon.RequiredAmmoType != null && !combat.Equipment.IsAmmoEquipped(weapon.RequiredAmmoType))
@@ -2909,7 +2957,7 @@ public sealed class MelvorGameBridge : IGameBridge
                 StanceName = pick.Stance.DisplayName?.Text ?? pick.Stance.LocalId
             });
         }
-        return picks.Count == 0 ? "none" : "";
+        return picks.Count == 0 ? _monsters.NoPickReason : "";
     }
 
     private SkillListEntryDto BuildFarmingSkillEntry(GameEntity entity, bool zh)
@@ -3075,6 +3123,8 @@ public sealed class MelvorGameBridge : IGameBridge
                             bool ok = AreConditionsMet(r.Recipe.Requirements) && AreConditionsMet(r.Recipe.AccessRequirements);
                             var conds = ExtractConditions(r.Recipe.Requirements);
                             conds.AddRange(ExtractConditions(r.Recipe.AccessRequirements));
+                            var details = ok ? RecipeDetailsReader.Read(r, rate) : null;
+                            if (details != null) details.Loot = BuildThievingLoot(r);
                             return new SkillRecipeDto
                             {
                                 Id = r.Recipe.Id,
@@ -3085,7 +3135,7 @@ public sealed class MelvorGameBridge : IGameBridge
                                 IsLocked = !ok,
                                 CanStart = ok,
                                 UnlockConditions = conds,
-                                Details = ok ? RecipeDetailsReader.Read(r, rate) : null
+                                Details = details
                             };
                         },
                         th.CurrentRecipe?.Recipe.Category?.Id,
