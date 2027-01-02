@@ -211,7 +211,7 @@ public sealed class CombatSnapshotDto
     public List<EquipmentSlotSummaryDto> EquipmentSlots { get; set; } = new();
     public List<BuffGroupDto> BuffGroups { get; set; } = new();
     public List<SlayerMasterDto> SlayerMasters { get; set; } = new();
-    public string MonsterAdvice { get; set; } = ""; // Why no monster is marked: searching, no_food, cannot_attack or none.
+    public string MonsterAdvice { get; set; } = ""; // Why no monster is marked: searching, no_food, food_empty, cannot_attack, unsafe, no_match or failed.
     public List<CombatAreaCategoryDto> AreaCategories { get; set; } = new();
 }
 
@@ -422,6 +422,7 @@ public sealed class CombatAreaCategoryDto
     public string Name { get; set; } = "";
     public bool IsLocked { get; set; }
     public List<string> UnlockConditions { get; set; } = new();
+    public bool IsAdvised { get; set; } // The tab whose monsters are compared.
     public List<CombatAreaDto> Areas { get; set; } = new();
 }
 
