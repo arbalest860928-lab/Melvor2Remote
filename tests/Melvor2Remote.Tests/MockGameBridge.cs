@@ -125,6 +125,7 @@ public sealed class MockGameBridge : IGameBridge
     };
 
     private readonly Dictionary<string, int> _shopBought = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _wateredPlots = new(StringComparer.Ordinal), _compostedPlots = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _farmStates = new(StringComparer.Ordinal)
     {
         ["plot_1"] = "ready",
@@ -266,7 +267,8 @@ public sealed class MockGameBridge : IGameBridge
                     TotalPlots = 4,
                     ReadyCount = _farmStates.Values.Count(s => s == "ready"),
                     GrowingCount = _farmStates.Values.Count(s => s == "growing"),
-                    EmptyCount = _farmStates.Values.Count(s => s == "empty")
+                    EmptyCount = _farmStates.Values.Count(s => s == "empty"),
+                    WaterableCount = _farmStates.Count(s => s.Value == "growing" && !_wateredPlots.Contains(s.Key))
                 },
                 RanchingSummary = new RanchingSummaryDto
                 {
@@ -281,7 +283,7 @@ public sealed class MockGameBridge : IGameBridge
                     FeedSeconds = 190800,
                     RequiresAttention = true,
                     AnimalsWantingPets = 3,
-                    Issues = new() { new EnclosureIssueDto { Name = "雞舍", Kind = "critical", Value = 0.42 } },
+                    Issues = new() { new EnclosureIssueDto { Name = "雞舍", Kind = "repair_best", Value = 0.76 } },
                     CriticalRepair = CriticalPlan()
                 },
                 Tracker = !ShowsGameOnly ? null : new TrackerDto
@@ -684,6 +686,7 @@ public sealed class MockGameBridge : IGameBridge
                         IsFarming = true,
                         Gear = BuildGear()
                     },
+                    new SkillListEntryDto { Id = "ranching", Name = "畜牧", IconUrl = "/api/icon/skill_ranching", Level = 12, LevelCap = 99, Progress = 0.4, XpToNext = 820, IsRanching = true },
                     new SkillListEntryDto
                     {
                         Id = "beastcrafting",
@@ -693,6 +696,26 @@ public sealed class MockGameBridge : IGameBridge
                         Progress = 0,
                         IsLocked = true,
                         UnlockConditions = new() { "在商店購買獸魂工坊執照", "完成任務：荒野啟程" }
+                    }
+                },
+                Ranching = new RanchingDetailDto
+                {
+                    Lands = new()
+                    {
+                        new RanchingLandDto
+                        {
+                            Id = "land_1", Name = "北側草地", IsPurchased = true, EnclosureName = "雞舍", EnclosureIconUrl = "/api/icon/coop", AnimalCount = 8, AnimalLimit = 10,
+                            Happiness = 0.71, Hunger = 1, Maintenance = 0.42, Satisfaction = 0.64, AnimalsWantingPets = 3,
+                            Animals = new() { new RanchingAnimalCountDto { Name = "雞", IconUrl = "/api/icon/chicken", Count = 8 } }
+                        },
+                        new RanchingLandDto
+                        {
+                            Id = "land_2", Name = "河邊牧場", IsPurchased = true, EnclosureName = "牧場圍欄", EnclosureIconUrl = "/api/icon/pasture", AnimalCount = 4, AnimalLimit = 6,
+                            Happiness = 0.96, Hunger = 1, Maintenance = 0.93, Satisfaction = 0.94,
+                            Animals = new() { new RanchingAnimalCountDto { Name = "乳牛", IconUrl = "/api/icon/cow", Count = 3 }, new RanchingAnimalCountDto { Name = "綿羊", IconUrl = "/api/icon/sheep", Count = 1 } }
+                        },
+                        new RanchingLandDto { Id = "land_3", Name = "山坡地", PurchaseCostText = "250K GP" },
+                        new RanchingLandDto { Id = "land_4", Name = "鎖定", IsLocked = true, UnlockConditions = new() { "畜牧等級 40" } }
                     }
                 },
                 Farming = new FarmingDetailDto
@@ -707,8 +730,8 @@ public sealed class MockGameBridge : IGameBridge
                             Plots = new()
                             {
                                 new FarmingPlotDto { Id = "plot_1", Name = "菜園 1", IsPurchased = true, State = _farmStates["plot_1"], RecipeName = "馬鈴薯", Progress = 1, CanHarvest = _farmStates["plot_1"] == "ready", CanPlant = _farmStates["plot_1"] == "empty" },
-                                new FarmingPlotDto { Id = "plot_2", Name = "菜園 2", IsPurchased = true, State = _farmStates["plot_2"], RecipeName = "胡蘿蔔", Progress = 0.65, RemainingSeconds = 420 },
-                                new FarmingPlotDto { Id = "plot_3", Name = "菜園 3", IsPurchased = true, State = _farmStates["plot_3"], CanPlant = true },
+                                new FarmingPlotDto { Id = "plot_2", Name = "菜園 2", IsPurchased = true, State = _farmStates["plot_2"], RecipeName = "胡蘿蔔", Progress = 0.65, RemainingSeconds = 420, CanWater = _farmStates["plot_2"] == "growing" && !_wateredPlots.Contains("plot_2"), IsWatered = _wateredPlots.Contains("plot_2") },
+                                new FarmingPlotDto { Id = "plot_3", Name = "菜園 3", IsPurchased = true, State = _farmStates["plot_3"], CanPlant = _farmStates["plot_3"] == "empty", CanCompost = _farmStates["plot_3"] == "empty" && !_compostedPlots.Contains("plot_3"), CompostName = _compostedPlots.Contains("plot_3") ? "堆肥" : null },
                                 new FarmingPlotDto { Id = "plot_4", Name = "菜園 4", IsPurchased = _farmStates["plot_4"] != "unpurchased", CanPurchase = _farmStates["plot_4"] == "unpurchased", PurchaseCostText = "5,000 GP", State = _farmStates["plot_4"] == "unpurchased" ? "locked" : "empty" }
                             },
                             Seeds = new()
@@ -732,7 +755,7 @@ public sealed class MockGameBridge : IGameBridge
                     },
                     Composts = new()
                     {
-                        new ItemChoiceDto { Id = "compost", Name = "堆肥", Quantity = 40 }
+                        new ItemChoiceDto { Id = "compost", Name = "堆肥", IconUrl = "/api/icon/compost", Quantity = 40 - _compostedPlots.Count }
                     }
                 }
             };
@@ -1337,9 +1360,30 @@ public sealed class MockGameBridge : IGameBridge
                                 Name = "自動進食 II",
                                 Description = "提高自動進食效率",
                                 IsUpgrade = true,
+                                Effects = new() { "自動進食門檻 +10%" },
                                 IsLocked = true,
                                 UnlockConditions = new() { "已購買自動進食 I", "總等級達到 250" },
                                 UnitCosts = new() { new IngredientCostDto { Id = "gp", Name = "GP", Required = 500000, Available = _gold, IsCurrency = true } }
+                            },
+                            new ShopPurchaseDto
+                            {
+                                Id = "auto_eat_t1",
+                                Name = "自動進食 I",
+                                IsUpgrade = true,
+                                IsPurchased = true,
+                                BuyLimit = 1,
+                                PurchasedCount = 1,
+                                Effects = new() { "自動進食門檻 +20%" },
+                                UnitCosts = new() { new IngredientCostDto { Id = "gp", Name = "GP", Required = 100000, Available = _gold, IsCurrency = true } }
+                            },
+                            new ShopPurchaseDto
+                            {
+                                Id = "iron_axe",
+                                Name = "鐵斧",
+                                BuyLimit = 0,
+                                MaxAffordable = 1,
+                                Provides = new() { new ShopProvidedDto { Name = "鐵斧", Quantity = 1, Effects = new() { "伐木間隔 -5%" } } },
+                                UnitCosts = new() { new IngredientCostDto { Id = "gp", Name = "GP", Required = 2000, Available = _gold, IsCurrency = true } }
                             }
                         }
                     }
@@ -1375,7 +1419,48 @@ public sealed class MockGameBridge : IGameBridge
                                 Description = "交付 5 個鐵錠",
                                 HasDeliveryCosts = true,
                                 CostsMet = _bank["bar_iron"].Qty >= 5,
-                                DeliveryCosts = new() { new IngredientCostDto { Id = "bar_iron", Name = "鐵錠", Required = 5, Available = _bank["bar_iron"].Qty } }
+                                DeliveryCosts = new() { new IngredientCostDto { Id = "bar_iron", Name = "鐵錠", Required = 5, Available = _bank["bar_iron"].Qty, Insufficient = _bank["bar_iron"].Qty < 5 } }
+                            }
+                        }
+                    },
+                    new QuestEntryDto
+                    {
+                        Id = "q_goals",
+                        Name = "逃出地下城",
+                        Description = "為囚犯找到一條逃離堡壘的路。",
+                        State = "in_progress",
+                        StepsDone = 0, StepCount = 2,
+                        ActiveTasks = new()
+                        {
+                            new QuestTaskDto
+                            {
+                                Id = "t_kill",
+                                Description = "金幣還不夠，對吧？",
+                                Goals = new() { new QuestGoalDto { Text = "擊殺 20 / 20 哥布林", IsComplete = true }, new QuestGoalDto { Text = "擊殺 3 / 10 堡壘守衛" } },
+                                ConditionGoalsConfirmed = true
+                            },
+                            new QuestTaskDto
+                            {
+                                Id = "t_level",
+                                ConditionGoals = new() { new QuestGoalDto { Text = "伐木等級 20", IsComplete = true }, new QuestGoalDto { Text = "採礦等級 20", IsOr = true } }
+                            },
+                            new QuestTaskDto
+                            {
+                                Id = "t_gold",
+                                ConditionGoalsConfirmed = true,
+                                HasDeliveryCosts = true,
+                                DeliveryCosts = new()
+                                {
+                                    new IngredientCostDto { Id = "gp", Name = "金幣", Required = 50000, Available = 1234567, IsCurrency = true },
+                                    new IngredientCostDto { Id = "log_oak", Name = "橡樹原木", Required = 500, Available = 120, Insufficient = true }
+                                }
+                            },
+                            new QuestTaskDto
+                            {
+                                Id = "t_given",
+                                ConditionGoalsConfirmed = true,
+                                IsComplete = true,
+                                DeliveryCosts = new() { new IngredientCostDto { Id = "bar_iron", Name = "鐵錠", Required = 5, Available = 0, Insufficient = true } }
                             }
                         }
                     }
@@ -1551,11 +1636,11 @@ public sealed class MockGameBridge : IGameBridge
     public List<string?> RepairRequests { get; } = new();
 
     private static RepairPlanDto? CriticalPlan() => RepairPlanner.Build(
-        new[] { ("land_1", new RepairTargetDto { Name = "雞舍", LandName = "北側草地", Maintenance = 0.42 }) },
+        new[] { ("land_1", new RepairTargetDto { Name = "雞舍", LandName = "北側草地", Maintenance = 0.76 }) },
         new[]
         {
-            new IngredientCostDto { Id = "bar_iron", Name = "鐵錠", IconUrl = "/api/icon/bar_iron", Required = 58, Available = 1200 },
-            new IngredientCostDto { Id = "gp", Name = "金幣", IconUrl = "/api/icon/gp", Required = 11600, Available = 125400, IsCurrency = true }
+            new IngredientCostDto { Id = "bar_iron", Name = "鐵錠", IconUrl = "/api/icon/bar_iron", Required = 1, Available = 1200 },
+            new IngredientCostDto { Id = "gp", Name = "金幣", IconUrl = "/api/icon/gp", Required = 1225, Available = 125400, IsCurrency = true }
         });
 
     public CommandResult ExecuteCommand(CommandRequest req)
@@ -1721,10 +1806,17 @@ public sealed class MockGameBridge : IGameBridge
                     return req.PlanId == CriticalPlan()!.PlanId ? CommandResult.Success("已修理圍欄 ×1") : CommandResult.Fail("請重新確認");
                 case "ranch_pet_all":
                     return CommandResult.Success("已撫摸動物 ×3");
+                case "farm_water_all":
+                    foreach (var k in _farmStates.Keys.Where(k => _farmStates[k] == "growing")) _wateredPlots.Add(k);
+                    return CommandResult.Success("已澆水的田地 ×1");
                 case "farm_harvest_all":
                     foreach (var k in _farmStates.Keys.Where(k => _farmStates[k] == "ready").ToList())
                         _farmStates[k] = "empty";
                     return CommandResult.Success("已全部收穫");
+                case "farm_water":
+                    return _wateredPlots.Add(req.PlotId ?? "") ? CommandResult.Success("已澆水") : CommandResult.Fail("目前不能澆水");
+                case "farm_compost":
+                    return req.CompostId == "compost" && _compostedPlots.Add(req.PlotId ?? "") ? CommandResult.Success("已施肥：堆肥") : CommandResult.Fail("這塊田地目前不能施肥");
                 case "farm_plant":
                     if (!string.IsNullOrEmpty(req.PlotId)) _farmStates[req.PlotId] = "growing";
                     return CommandResult.Success("已播種");

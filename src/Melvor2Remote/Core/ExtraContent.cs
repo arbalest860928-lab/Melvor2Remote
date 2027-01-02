@@ -26,7 +26,7 @@ public static class ExtraContent
     /// <summary>True for commands that do something the game itself does not offer.</summary>
     public static bool IsFeatureCommand(CommandRequest req) => req.Action switch
     {
-        "farm_harvest_all" or "ranch_repair_critical" or "equip_required" => true,
+        "farm_harvest_all" or "farm_water_all" or "ranch_repair_critical" or "equip_required" => true,
         "eat_mode" => !string.Equals(req.EatMode ?? "default", "default", StringComparison.OrdinalIgnoreCase),
         "stance_mode" => string.Equals(req.StanceMode, "optimal", StringComparison.OrdinalIgnoreCase),
         "food_auto_next" or "food_auto_stop" => req.Flag,
@@ -88,6 +88,7 @@ public static class ExtraContent
             }
             snap.RanchingSummary.CriticalRepair = null;
             snap.Alerts.RemoveAll(a => a.Id == "food_stop");
+            snap.RanchingSummary.Issues.RemoveAll(i => i.Kind == "repair_best");
         }
         if (level >= Information) return;
 
