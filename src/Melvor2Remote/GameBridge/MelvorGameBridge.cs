@@ -734,6 +734,12 @@ public sealed class MelvorGameBridge : IGameBridge
             result.SlayerCoins = GetCurrencyQuantity("SlayerCoins");
 
             var shop = _shop.Shop;
+            string locale = GetLocale();
+            if (_shopEffectsLocale != locale)
+            {
+                _shopEffects.Clear();
+                _shopEffectsLocale = locale;
+            }
             var orderedCats = shop.GetOrderedCategories(ShopCategoryOrder.Default);
             foreach (var cat in orderedCats)
             {
@@ -775,6 +781,8 @@ public sealed class MelvorGameBridge : IGameBridge
                             MaxAffordable = Math.Max(0, maxAff),
                             IsLocked = !pUnlocked,
                             UnlockConditions = pUnlocked ? new() : ExtractConditions(p.Requirements),
+                            Effects = ShopEffects(p.Id, () => ExtractModifierValues(p.Provides.Bonuses)),
+                            Provides = BuildShopProvides(p.Provides, IsChinese(locale)),
                             UnitCosts = unitCosts
                         };
                         catDto.Purchases.Add(pDto);
@@ -787,6 +795,64 @@ public sealed class MelvorGameBridge : IGameBridge
 
             return result;
         }, label: "GetShopSnapshot");
+    }
+
+    // The wording of a purchase's effects never changes while playing, and the shop holds hundreds of them. It is
+    // written once per language instead of on every refresh, because this runs on the game's main thread.
+    private readonly Dictionary<string, List<string>> _shopEffects = new(StringComparer.Ordinal);
+    private string? _shopEffectsLocale;
+
+    private List<string> ShopEffects(string key, Func<List<string>> read)
+    {
+        if (!_shopEffects.TryGetValue(key, out var effects)) _shopEffects[key] = effects = read();
+        return effects;
+    }
+
+    private List<ShopProvidedDto> BuildShopProvides(ShopPurchaseProvides provides, bool zh)
+    {
+        var list = new List<ShopProvidedDto>();
+        foreach (var given in provides.Items)
+        {
+            if (given.Item is not { } item) continue;
+            list.Add(new ShopProvidedDto
+            {
+                Name = SafePlural(item.DisplayName, given.Quantity),
+                IconUrl = _icons.Register("item_" + item.Id, item.Icon),
+                Quantity = given.Quantity,
+                HealAmount = item.Capabilities.TryGet<FoodCapability>(out var food) && food != null ? food.BaseHealing : 0,
+                Effects = ShopEffects("item_" + item.Id, () => DescribeItemEffects(item, zh))
+            });
+        }
+        foreach (var given in provides.Currencies)
+        {
+            if (given.Currency is not { } currency) continue;
+            list.Add(new ShopProvidedDto
+            {
+                Name = currency.DisplayName?.Text ?? currency.LocalId,
+                IconUrl = _icons.Register("cur_" + currency.Id, currency.Icon),
+                Quantity = given.Quantity
+            });
+        }
+        return list;
+    }
+
+    /// <summary>What an item does, as in the tooltip that the game shows for it in the shop.</summary>
+    private static List<string> DescribeItemEffects(Item item, bool zh)
+    {
+        var list = new List<string>();
+        if (item.Capabilities.TryGet<EquipmentCapability>(out var gear) && gear != null)
+        {
+            // The stat knows its own number format: some are percentages.
+            foreach (var s in (gear.Stats?.Stats ?? []).Where(s => s.Stat != null && s.Value != 0).OrderBy(s => s.Stat.DisplayPriority))
+                list.Add($"{s.Stat.DisplayName?.Text ?? s.Stat.LocalId} {StripBbCode(s.Stat.NumberFormat.Format(s.Value))}");
+            list.AddRange(ExtractModifierValues(gear.Bonuses));
+        }
+        if (item.Capabilities.TryGet<ToolbeltCapability>(out var tool)) list.AddRange(ExtractModifierValues(tool?.Bonuses));
+        if (item.Capabilities.TryGet<FoodCapability>(out var food)) list.AddRange(ExtractModifierValues(food?.Bonuses?.Modifiers));
+        if (item.Capabilities.TryGet<FishingBaitCapability>(out var bait)) list.AddRange(ExtractModifierValues(bait?.Bonuses));
+        if (item.Capabilities.TryGet<CompostCapability>(out var compost)) list.AddRange(ExtractModifierValues(compost?.CompostModifierTemplate?.CreateModifiers(null)));
+        list.AddRange(DescribeTrapEffects(item, zh));
+        return list;
     }
 
     /// <summary>
@@ -4239,13 +4305,17 @@ public sealed class MelvorGameBridge : IGameBridge
             IconUrl = _icons.Register("item_" + trap.Id, trap.Icon),
             Quantity = GetItemQty(trap)
         };
-        if (trap.Capabilities.TryGet<HuntingTrapCapability>(out var cap) && cap != null)
-        {
-            option.Effects.AddRange(ExtractModifierValues(cap.TrapBonuses?.CreateModifiers(null)));
-            option.Effects.AddRange(ExtractModifierValues(cap.FailBonuses?.CreateModifiers(null))
-                .Select(e => (zh ? "每連續失敗一次誘捕：" : "For each consecutive Trapping fail: ") + e));
-        }
+        option.Effects.AddRange(DescribeTrapEffects(trap, zh));
         return option;
+    }
+
+    private static List<string> DescribeTrapEffects(Item trap, bool zh)
+    {
+        if (!trap.Capabilities.TryGet<HuntingTrapCapability>(out var cap) || cap == null) return new();
+        var list = ExtractModifierValues(cap.TrapBonuses?.CreateModifiers(null));
+        list.AddRange(ExtractModifierValues(cap.FailBonuses?.CreateModifiers(null))
+            .Select(e => (zh ? "每連續失敗一次誘捕：" : "For each consecutive Trapping fail: ") + e));
+        return list;
     }
 
     private HuntingTrapDto BuildHuntingTrap(ActiveHuntingAnimal animal) => new()

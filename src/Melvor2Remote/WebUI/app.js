@@ -7,6 +7,7 @@
   const STORAGE_HUB_SUB = 'm2r_hub_sub';
   const STORAGE_COMBAT_SUB = 'm2r_combat_sub';
   const STORAGE_FOLDED = 'm2r_folded';
+  const STORAGE_SHOP_VIEW = 'm2r_shop_view';
 
   const STORAGE_TICKET = 'm2r_ticket';
   const STORAGE_LOCALE = 'm2r_locale';
@@ -51,6 +52,7 @@
     selectedAreaCatId: '',
     selectedBankTab: localStorage.getItem(STORAGE_BANK_TAB) || 'all',
     selectedShopCatId: '',
+    shopView: localStorage.getItem(STORAGE_SHOP_VIEW) === 'owned' ? 'owned' : 'open', // Purchases still to buy, or bought.
     bankSearch: '',
     gainsWindow: 60,
     folded: new Set((localStorage.getItem(STORAGE_FOLDED) || '').split(',').filter(Boolean)), // Combat sections: stance, xp.
@@ -2592,6 +2594,11 @@
       state.selectedShopCatId = b.dataset.scat;
       renderHub(true);
     }));
+    el.querySelectorAll('[data-sview]').forEach((b) => on(b, 'click', () => {
+      state.shopView = b.dataset.sview;
+      localStorage.setItem(STORAGE_SHOP_VIEW, state.shopView);
+      renderHub(true);
+    }));
     el.querySelectorAll('[data-buy-id]').forEach((b) => on(b, 'click', () => {
       for (const c of state.shop?.categories || []) {
         const p = c.purchases.find((x) => x.id === b.dataset.buyId);
@@ -2698,24 +2705,47 @@
 
     if (cat?.isLocked) {
       html += renderLockedCard(cat.name, cat.unlockConditions);
+    } else if (cat) {
+      html += `<div class="seg-bar">
+        <button type="button" class="seg-btn ${state.shopView === 'open' ? 'is-active' : ''}" data-sview="open">${T('未購買', 'Not purchased')}</button>
+        <button type="button" class="seg-btn ${state.shopView === 'owned' ? 'is-active' : ''}" data-sview="owned">${T('已購買', 'Purchased')}</button>
+      </div>`;
     }
-    for (const p of cat?.purchases || []) {
-      const locked = p.isLocked;
+    const shown = (cat?.purchases || []).filter((p) => !!p.isPurchased === (state.shopView === 'owned'));
+    if (cat && !cat.isLocked && !shown.length)
+      html += `<div class="card muted">${state.shopView === 'owned' ? T('這個分類沒有已購買的商品', 'Nothing purchased in this category.')
+        : T('這個分類沒有未購買的商品', 'Everything in this category is purchased.')}</div>`;
+    for (const p of shown) {
+      const locked = p.isLocked && !p.isPurchased;
       html += `<div class="card ${locked ? 'is-locked' : ''}" data-key="shop:${esc(p.id)}">
         <div class="row-between">
           <div class="row grow">${imgTag(p.iconUrl)}<div class="grow">
             <div class="bold">${esc(p.name)} ${locked ? '🔒' : ''}</div>
+            ${p.description ? `<div class="tiny muted">${esc(p.description)}</div>` : ''}
+            ${renderShopEffects(p)}
             ${locked ? `<div class="lock-conditions">${esc(p.unlockConditions.join(' · '))}</div>`
-              : `<div class="tiny muted">${esc(p.description || '')}</div>
-                 <div class="ing-line">${(p.unitCosts || []).map((c) => `<span class="ing-chip ${c.insufficient ? 'short' : ''}">${imgTag(c.iconUrl, 'game-icon xs')}${fmt(c.required)}</span>`).join('')}</div>`}
+              : p.isPurchased ? '' : `<div class="ing-line">${(p.unitCosts || []).map((c) => `<span class="ing-chip ${c.insufficient ? 'short' : ''}">${imgTag(c.iconUrl, 'game-icon xs')}${fmt(c.required)}</span>`).join('')}</div>`}
           </div></div>
           ${locked ? `<span class="lock-badge">🔒</span>`
-            : p.isPurchased ? `<span class="tiny green">${T('已購買', 'Owned')}</span>`
+            : p.isPurchased ? ''
             : `<button type="button" class="pill-btn sm go" data-buy-id="${esc(p.id)}" ${p.maxAffordable <= 0 ? 'disabled' : ''}>${T('購買', 'Buy')}</button>`}
         </div>
       </div>`;
     }
     return html;
+  }
+
+  // Like the game: the bonuses of the purchase, then what it gives with the effects from the item's own tooltip.
+  function renderShopEffects(p) {
+    const line = (e) => `<div>${esc(e)}</div>`;
+    const given = (p.provides || []).map((g) => {
+      // The card already shows this name and picture.
+      const same = g.quantity === 1 && g.name === p.name;
+      return (same ? '' : `<div class="shop-given">${imgTag(g.iconUrl, 'game-icon xs')}<span>${esc(g.name)} <strong>×${fmt(g.quantity)}</strong></span></div>`)
+        + `<div class="${same ? '' : 'shop-given-effects'}">${g.healAmount > 0 ? line(`+${fmt(g.healAmount)} HP`) : ''}${g.effects.map(line).join('')}</div>`;
+    }).join('');
+    const own = (p.effects || []).map(line).join('');
+    return own || given ? `<div class="shop-effects">${own}${given}</div>` : '';
   }
 
   // What a quest step asks to hand in. Like the game, always with how many are owned, in green or red.

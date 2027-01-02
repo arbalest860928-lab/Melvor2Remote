@@ -1035,6 +1035,16 @@ public sealed class ShopCategoryDto
     public List<ShopPurchaseDto> Purchases { get; set; } = new();
 }
 
+/// <summary>An item or a currency that a purchase gives, with what the game's own tooltip says the item does.</summary>
+public sealed class ShopProvidedDto
+{
+    public string Name { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public long Quantity { get; set; }
+    public int HealAmount { get; set; }
+    public List<string> Effects { get; set; } = new();
+}
+
 public sealed class ShopPurchaseDto
 {
     public string Id { get; set; } = "";
@@ -1048,6 +1058,9 @@ public sealed class ShopPurchaseDto
     public int MaxAffordable { get; set; }
     public bool IsLocked { get; set; }
     public List<string> UnlockConditions { get; set; } = new();
+    /// <summary>The permanent bonuses of the purchase itself.</summary>
+    public List<string> Effects { get; set; } = new();
+    public List<ShopProvidedDto> Provides { get; set; } = new();
     public List<IngredientCostDto> UnitCosts { get; set; } = new();
 }
 
