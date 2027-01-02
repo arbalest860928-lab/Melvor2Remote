@@ -29,18 +29,15 @@ public static class ExtraContent
         "farm_harvest_all" or "farm_water_all" or "ranch_repair_critical" or "equip_required" => true,
         "eat_mode" => !string.Equals(req.EatMode ?? "default", "default", StringComparison.OrdinalIgnoreCase),
         "stance_mode" => string.Equals(req.StanceMode, "optimal", StringComparison.OrdinalIgnoreCase),
-        "food_auto_next" or "food_auto_stop" => req.Flag,
+        "food_optimal" => req.Flag,
         _ => false
     };
 
     /// <summary>True while the mod itself picks the stance.</summary>
     public static bool PicksStance(RemoteConfigData config) => config.AutoStance && config.ExtraContentLevel >= Features;
 
-    /// <summary>True while the mod takes the next food when the chosen one runs out.</summary>
-    public static bool SwitchesFood(RemoteConfigData config) => config.AutoNextFood && config.ExtraContentLevel >= Features;
-
-    /// <summary>True while the mod stops what costs health when no food is left.</summary>
-    public static bool StopsWithoutFood(RemoteConfigData config) => config.StopWithoutFood && config.ExtraContentLevel >= Features;
+    /// <summary>True while the mod takes the next food when one runs out, and stops what costs health once all is gone.</summary>
+    public static bool ManagesFood(RemoteConfigData config) => config.OptimalFood && config.ExtraContentLevel >= Features;
 
     /// <summary>True when going to this level switches off an eating strategy that is in use.</summary>
     public static bool StopsEatingStrategy(RemoteConfigData config, int level) =>
@@ -65,8 +62,7 @@ public static class ExtraContent
         foreach (var (isOn, zhName, enName) in new (Func<RemoteConfigData, bool>, string, string)[]
         {
             (PicksStance, "自動選擇姿態", "Automatic stance"),
-            (SwitchesFood, "自動換下一項食物", "Automatic next food"),
-            (StopsWithoutFood, "食物耗盡時停止", "Stopping without food")
+            (ManagesFood, "食物最佳化", "Optimal food")
         })
         {
             if (isOn(now) == isOn(old)) continue;

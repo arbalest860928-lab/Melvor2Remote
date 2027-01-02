@@ -330,8 +330,7 @@ public sealed class MelvorGameBridge : IGameBridge
         try
         {
             if (FoodGuard.HasFood(food)) return;
-            var (switchFood, stop) = _config.Read(static c => (ExtraContent.SwitchesFood(c), ExtraContent.StopsWithoutFood(c)));
-            if (!switchFood && !stop) return;
+            if (!_config.Read(ExtraContent.ManagesFood)) return;
 
             // Hours of ticks are replayed at once after offline time: look again only when something changed.
             if (System.Environment.CurrentManagedThreadId != _mainThreadId)
@@ -341,7 +340,7 @@ public sealed class MelvorGameBridge : IGameBridge
                 _lastOfflineFoodCheck = current;
             }
 
-            if (FoodGuard.Tick(food, action, _combat.Player.Health, switchFood, stop, () => EatingLineHp(food)) != FoodGuard.Outcome.Stopped) return;
+            if (FoodGuard.Tick(food, action, _combat.Player.Health, () => EatingLineHp(food)) != FoodGuard.Outcome.Stopped) return;
             _stoppedWithoutFood = (action.Entity.DisplayName?.Text ?? "", food == _combat.Food ? "combat" : "skills");
             _log($"Stopped {action.Entity.Id}: no food left and health at the eating line.");
         }
@@ -409,7 +408,7 @@ public sealed class MelvorGameBridge : IGameBridge
 
     /// <summary>With another food to switch to, a small rest of this one needs no attention.</summary>
     private bool HasFoodToSwitchTo(FoodComponent food) =>
-        _config.Read(ExtraContent.SwitchesFood) && FoodGuard.FindNext(food) != null;
+        _config.Read(ExtraContent.ManagesFood) && FoodGuard.FindNext(food) != null;
 
     private void OnBankItemQuantityChanged(object? sender, ItemQuantityChangedEventArgs e)
     {
@@ -1401,8 +1400,7 @@ public sealed class MelvorGameBridge : IGameBridge
                     "eat_once" => CmdEatOnce(req.SkillId),
                     "eat_mode" => CmdEatMode(req),
                     "select_food" => CmdSelectFood(game, req.SkillId, req.ItemId),
-                    "food_auto_next" => CmdFoodAutoNext(req.Flag),
-                    "food_auto_stop" => CmdFoodAutoStop(req.Flag),
+                    "food_optimal" => CmdFoodOptimal(req.Flag),
                     "select_stance" => CmdSelectStance(req.StanceId),
                     "stance_mode" => CmdStanceMode(game, req.StanceMode),
                     "start_fight" => CmdStartFight(req.AreaId, req.EnemyId, req.DungeonId),
@@ -1521,16 +1519,10 @@ public sealed class MelvorGameBridge : IGameBridge
         return CommandResult.Success($"Selected {SafePlural(item.DisplayName, 1)}.");
     }
 
-    private CommandResult CmdFoodAutoNext(bool enabled)
+    private CommandResult CmdFoodOptimal(bool enabled)
     {
-        _config.Update(c => c.AutoNextFood = enabled);
-        return CommandResult.Success(enabled ? "Next food is automatic." : "Next food is manual.");
-    }
-
-    private CommandResult CmdFoodAutoStop(bool enabled)
-    {
-        _config.Update(c => c.StopWithoutFood = enabled);
-        return CommandResult.Success(enabled ? "Stops when food runs out." : "Goes on when food runs out.");
+        _config.Update(c => c.OptimalFood = enabled);
+        return CommandResult.Success(enabled ? "Optimal food is on." : "Optimal food is off.");
     }
 
     private CommandResult CmdSelectStance(string? stanceId)
@@ -2773,7 +2765,7 @@ public sealed class MelvorGameBridge : IGameBridge
         var food = entity.Components.Values.OfType<FoodComponent>().FirstOrDefault();
         if (food == null || _combat == null) return null;
         var dto = new SkillFoodDto { Options = BuildFoods(food, out var selected), Selected = selected };
-        if (selected != null || _config.Read(ExtraContent.StopsWithoutFood)) dto.AutoEatHp = EatingLineHp(food);
+        if (selected != null || _config.Read(ExtraContent.ManagesFood)) dto.AutoEatHp = EatingLineHp(food);
         return dto;
     }
 
@@ -2920,8 +2912,7 @@ public sealed class MelvorGameBridge : IGameBridge
             SelectedFood = selectedFood,
             AvailableFoods = foods,
             IsStanceAutomatic = ExtraContent.PicksStance(cfg),
-            IsNextFoodAutomatic = ExtraContent.SwitchesFood(cfg),
-            StopsWithoutFood = ExtraContent.StopsWithoutFood(cfg),
+            IsFoodOptimal = ExtraContent.ManagesFood(cfg),
             SkillFoodIds = _foodOwners.Where(o => o.Value != _combat.Food && o.Value.SelectedFood != null)
                 .ToDictionary(o => o.Key.Entity.Id, o => o.Value.SelectedFood!.Item.Id)
         };

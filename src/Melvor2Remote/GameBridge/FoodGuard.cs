@@ -9,7 +9,7 @@ using Melvor2Remote.Core;
 namespace Melvor2Remote.GameBridge;
 
 /// <summary>
-/// What the mod does once the chosen food has run out: take the next one, or stop the action before it kills the player.
+/// What the mod does once the chosen food has run out: take the next one, or with none left stop the action before it kills the player.
 /// Runs from the action's own tick, which the game also raises while it catches up on offline time. At that point no
 /// hit or meal is half done, so changing the food or stopping is as safe as doing it by hand.
 /// </summary>
@@ -23,12 +23,12 @@ public static class FoodGuard
         food.SelectedFood != null && food.Inventory.GetQuantity(food.SelectedFood.Item) > 0;
 
     /// <param name="eatingLineHp">Only read when it is needed.</param>
-    public static Outcome Tick(FoodComponent food, ActionComponent action, ICharacterHealth health, bool switchFood, bool stopWithoutFood, Func<int> eatingLineHp)
+    public static Outcome Tick(FoodComponent food, ActionComponent action, ICharacterHealth health, Func<int> eatingLineHp)
     {
         if (HasFood(food) || health.Current <= 0) return Outcome.Nothing;
 
         // Without any choice made by the player there is nothing to continue.
-        if (switchFood && food.SelectedFood != null && FindNext(food) is { } next)
+        if (food.SelectedFood != null && FindNext(food) is { } next)
         {
             food.SelectFood(next);
             // The game only eats on the next hit, and the last of the old food may have been too little.
@@ -37,7 +37,7 @@ public static class FoodGuard
             return Outcome.Switched;
         }
 
-        if (!stopWithoutFood || health.Current > eatingLineHp()) return Outcome.Nothing;
+        if (health.Current > eatingLineHp()) return Outcome.Nothing;
         action.QueueOrTryStop();
         return Outcome.Stopped;
     }

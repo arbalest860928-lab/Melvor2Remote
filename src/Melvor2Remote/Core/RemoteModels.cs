@@ -204,10 +204,8 @@ public sealed class CombatSnapshotDto
     public FoodSlotDto? SelectedFood { get; set; }
     /// <summary>In the order of the game's own food list.</summary>
     public List<FoodSlotDto> AvailableFoods { get; set; } = new();
-    /// <summary>The mod takes the next food when one runs out. Also applies to skills that use food.</summary>
-    public bool IsNextFoodAutomatic { get; set; }
-    /// <summary>The mod stops combat and skills that cost health when no food is left.</summary>
-    public bool StopsWithoutFood { get; set; }
+    /// <summary>The mod takes the next food when one runs out, and stops once all is gone. Also applies to skills that use food.</summary>
+    public bool IsFoodOptimal { get; set; }
     /// <summary>The food each skill has chosen, by skill id, as the skill list is refreshed less often.</summary>
     public Dictionary<string, string> SkillFoodIds { get; set; } = new();
     public List<StanceDto> Stances { get; set; } = new();

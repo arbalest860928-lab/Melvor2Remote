@@ -30,32 +30,45 @@ public class FoodOrderTests
         Assert.Null(FoodOrder.Next(new[] { Food(Shrimp, 30), Food(Apple, 90, hidden: true) }, Shrimp));
     }
 
-    [Fact]
-    public void FoodSwitches_AreFeatures_AndComeBackWithTheLevel()
+    private static void InTempDir(Action<string> test)
     {
-        foreach (string action in new[] { "food_auto_next", "food_auto_stop" })
-        {
-            Assert.True(ExtraContent.IsFeatureCommand(new CommandRequest { Action = action, Flag = true }));
-            Assert.False(ExtraContent.IsFeatureCommand(new CommandRequest { Action = action }));
-        }
-
         string dir = Path.Combine(Path.GetTempPath(), "melvor2remote_test_" + Guid.NewGuid().ToString("N"));
-        try
-        {
-            var config = new RemoteConfig(dir);
-            Assert.False(config.Read(c => c.AutoNextFood || c.StopWithoutFood));
-            config.Update(c => { c.ExtraContentLevel = ExtraContent.Features; c.AutoNextFood = true; c.StopWithoutFood = true; });
-            string? off = ExtraContent.SetLevel(config, ExtraContent.Information, false, true).Message;
-            Assert.Contains("已停用自動換下一項食物", off);
-            Assert.Contains("已停用食物耗盡時停止", off);
-            var saved = new RemoteConfig(dir);
-            Assert.False(saved.Read(ExtraContent.SwitchesFood) || saved.Read(ExtraContent.StopsWithoutFood));
-            Assert.Contains("已恢復食物耗盡時停止", ExtraContent.SetLevel(config, ExtraContent.Features, false, true).Message);
-            saved = new RemoteConfig(dir);
-            Assert.True(saved.Read(ExtraContent.SwitchesFood) && saved.Read(ExtraContent.StopsWithoutFood));
-        }
+        Directory.CreateDirectory(dir);
+        try { test(dir); }
         finally { Directory.Delete(dir, true); }
     }
+
+    [Fact]
+    public void OptimalFood_IsAFeature_AndComesBackWithTheLevel() => InTempDir(dir =>
+    {
+        Assert.True(ExtraContent.IsFeatureCommand(new CommandRequest { Action = "food_optimal", Flag = true }));
+        Assert.False(ExtraContent.IsFeatureCommand(new CommandRequest { Action = "food_optimal" }));
+
+        var config = new RemoteConfig(dir);
+        Assert.False(config.Read(c => c.OptimalFood));
+        config.Update(c => { c.ExtraContentLevel = ExtraContent.Features; c.OptimalFood = true; });
+        Assert.Contains("已停用食物最佳化", ExtraContent.SetLevel(config, ExtraContent.Information, false, true).Message);
+        Assert.False(new RemoteConfig(dir).Read(ExtraContent.ManagesFood));
+        Assert.Contains("已恢復食物最佳化", ExtraContent.SetLevel(config, ExtraContent.Features, false, true).Message);
+        Assert.True(new RemoteConfig(dir).Read(ExtraContent.ManagesFood));
+    });
+
+    [Theory]
+    [InlineData(true, true, true)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(false, false, false)]
+    public void TwoOldSwitches_BecomeOne_AndDoNotTurnItOnAgain(bool next, bool stop, bool expected) => InTempDir(dir =>
+    {
+        string file = Path.Combine(dir, "remote-config.json");
+        File.WriteAllText(file, $$"""{ "extraContentLevel": 2, "autoNextFood": {{(next ? "true" : "false")}}, "stopWithoutFood": {{(stop ? "true" : "false")}} }""");
+        var config = new RemoteConfig(dir);
+        Assert.Equal(expected, config.Read(c => c.OptimalFood));
+        config.Update(c => c.OptimalFood = false);
+        Assert.DoesNotContain("autoNextFood", File.ReadAllText(file));
+        Assert.DoesNotContain("stopWithoutFood", File.ReadAllText(file));
+        Assert.False(new RemoteConfig(dir).Read(c => c.OptimalFood));
+    });
 
     [Fact]
     public void FoodStopAlert_OnlyExistsWithFeatures()

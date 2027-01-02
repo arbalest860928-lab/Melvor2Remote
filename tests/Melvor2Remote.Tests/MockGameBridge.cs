@@ -324,8 +324,7 @@ public sealed class MockGameBridge : IGameBridge
         {
             IsFighting = true,
             IsSpawning = IsSpawning,
-            IsNextFoodAutomatic = Config?.Read(ExtraContent.SwitchesFood) == true,
-            StopsWithoutFood = Config?.Read(ExtraContent.StopsWithoutFood) == true,
+            IsFoodOptimal = Config?.Read(ExtraContent.ManagesFood) == true,
             IsStanceAutomatic = Config != null && ExtraContent.PicksStance(Config.Snapshot()),
             StateLabel = IsSpawning ? "正在生成……" : "戰鬥中",
             AreaId = "frost_woods",
@@ -1677,11 +1676,8 @@ public sealed class MockGameBridge : IGameBridge
                     if (!string.IsNullOrEmpty(req.StanceId)) _selectedStance = req.StanceId;
                     Config?.Update(c => c.AutoStance = false);
                     return CommandResult.Success("已切換戰鬥姿態");
-                case "food_auto_next":
-                    Config?.Update(c => c.AutoNextFood = req.Flag);
-                    return CommandResult.Success("ok");
-                case "food_auto_stop":
-                    Config?.Update(c => c.StopWithoutFood = req.Flag);
+                case "food_optimal":
+                    Config?.Update(c => c.OptimalFood = req.Flag);
                     return CommandResult.Success("ok");
                 case "stance_mode":
                     Config?.Update(c => c.AutoStance = req.StanceMode == "optimal");
