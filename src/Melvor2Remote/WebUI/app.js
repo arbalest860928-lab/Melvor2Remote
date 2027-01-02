@@ -2602,7 +2602,8 @@
     el.querySelectorAll('[data-q-claim]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'quest_claim', questId: b.dataset.qClaim })));
     el.querySelectorAll('[data-q-confirm]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'quest_confirm', questId: b.dataset.qId, taskId: b.dataset.qConfirm })));
     el.querySelectorAll('[data-q-deliver]').forEach((b) => on(b, 'click', () => {
-      openModal(T('確認交付物品', 'Confirm Delivery'), `<p>${T('交付物品後無法復原，確定要交付嗎？', 'Handing in items consumes them. Continue?')}</p>`,
+      const task = state.quests?.inProgress.find((x) => x.id === b.dataset.qId)?.activeTasks.find((x) => x.id === b.dataset.qDeliver);
+      openModal(T('確認交付物品', 'Confirm Delivery'), `${task ? renderQuestCosts(task.deliveryCosts) : ''}<p>${T('交付物品後無法復原，確定要交付嗎？', 'Handing in items consumes them. Continue?')}</p>`,
         `<button type="button" class="pill-btn grow" id="q-cancel">${T('取消', 'Cancel')}</button><button type="button" class="pill-btn go grow" id="q-ok">${T('確認交付', 'Deliver')}</button>`);
       on(document.getElementById('q-cancel'), 'click', closeModal);
       on(document.getElementById('q-ok'), 'click', async () => {
@@ -2715,6 +2716,32 @@
     return html;
   }
 
+  // What a quest step asks to hand in. Like the game, always with how many are owned, in green or red.
+  function renderQuestCosts(costs, delivered) {
+    const rows = costs.map((c, n) => `<span class="need-label">${n === 0 ? T('需要', 'Needs') : ''}</span>${imgTag(c.iconUrl, 'game-icon xs')}
+      <span class="need-body"><span>${esc(c.name)} <strong>×${fmt(c.required)}</strong></span>${delivered ? '<span class="need-right enough">✓</span>'
+        : `<span class="need-right ${c.insufficient ? 'short' : 'enough'}">${T('持有', 'Owned')} ${fmt(c.available)}</span>`}</span>`).join('');
+    return `<div class="recipe-info ${delivered ? 'is-done' : ''}"><div class="need-grid">${rows}</div></div>`;
+  }
+
+  function renderQuestGoals(goals) {
+    return goals.map((g) => `<div class="quest-goal ${g.isComplete ? 'is-done' : ''}"><span class="quest-check">${g.isComplete ? '✓' : ''}</span><span>${g.isOr ? `${T('或', 'or')} ` : ''}${esc(g.text)}</span></div>`).join('');
+  }
+
+  // Same order as the game: goals with their progress, goals to confirm, then items to hand in.
+  function renderQuestTask(entry, tk) {
+    const ids = `data-q-id="${esc(entry.id)}"`;
+    const conditions = tk.conditionGoals || [], costs = tk.deliveryCosts || [];
+    return `
+          ${tk.description ? `<div class="small quest-step">${esc(tk.description)}</div>` : ''}
+          ${renderQuestGoals(tk.goals || [])}
+          ${conditions.length ? `<div class="quest-row"><div>${renderQuestGoals(conditions)}</div>
+            ${tk.conditionGoalsConfirmed ? '<span class="tiny green">✓</span>'
+              : `<button type="button" class="pill-btn sm go" ${ids} data-q-confirm="${esc(tk.id)}" ${tk.needsConfirmation ? '' : 'disabled'}>${T('確認', 'Confirm')}</button>`}</div>` : ''}
+          ${costs.length ? `<div class="quest-row">${renderQuestCosts(costs, !tk.hasDeliveryCosts)}
+            ${tk.hasDeliveryCosts ? `<button type="button" class="pill-btn sm go" ${ids} data-q-deliver="${esc(tk.id)}" ${tk.costsMet ? '' : 'disabled'}>${T('交付', 'Deliver')}</button>` : ''}</div>` : ''}`;
+  }
+
   function renderQuestsBody() {
     const q = state.quests;
     if (!q) return `<div class="card muted">${T('載入任務中...', 'Loading quests...')}</div>`;
@@ -2728,13 +2755,7 @@
         </div>
         <div class="small muted">${esc(entry.description)}</div>
         ${entry.rewardTexts?.length ? `<div class="tiny muted" style="margin-top:4px">${T('獎勵', 'Rewards')}: ${esc(entry.rewardTexts.join(' · '))}</div>` : ''}
-        ${(entry.activeTasks || []).map((tk) => `
-          <div class="row-between" style="margin-top:6px;padding-top:6px;border-top:1px solid var(--border)">
-            <span class="small">${esc(tk.description)}</span>
-            ${tk.hasDeliveryCosts ? `<button type="button" class="pill-btn sm go" data-q-id="${esc(entry.id)}" data-q-deliver="${esc(tk.id)}" ${tk.costsMet ? '' : 'disabled'}>${T('交付', 'Deliver')}</button>`
-              : tk.needsConfirmation ? `<button type="button" class="pill-btn sm go" data-q-id="${esc(entry.id)}" data-q-confirm="${esc(tk.id)}">${T('確認', 'Confirm')}</button>`
-              : tk.isComplete ? `<span class="tiny green">✓</span>` : ''}
-          </div>`).join('')}
+        ${(entry.activeTasks || []).map((tk) => renderQuestTask(entry, tk)).join('')}
       </div>`;
 
     let html = '';

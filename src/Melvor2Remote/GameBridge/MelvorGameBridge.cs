@@ -862,7 +862,7 @@ public sealed class MelvorGameBridge : IGameBridge
                 {
                     Id = q.Data.Id,
                     Name = q.DisplayName?.Text ?? q.Data.LocalId,
-                    Description = StripBbCode(q.Description?.Text ?? ""),
+                    Description = QuestText(q.Description?.Text),
                     StepsDone = q.GetDisplayedStepIndex(q.CompletedSteps),
                     StepCount = q.DisplayedStepCount,
                     RewardTexts = ExtractRewards(q.Rewards)
@@ -884,20 +884,36 @@ public sealed class MelvorGameBridge : IGameBridge
                     foreach (var step in q.ActiveSteps)
                     {
                         if (step.State != QuestStepState.Active) continue;
+                        // The game writes the step's description once, above everything its tasks ask for.
+                        string description = QuestText(step.Description?.Text ?? q.DisplayName?.Text);
                         foreach (var task in step.ActiveTasks)
                         {
                             if (!task.TaskVisible) continue;
-                            var costs = task.Costs != null ? ExtractCosts(task.Costs) : new List<IngredientCostDto>();
+                            bool active = task.State == QuestStepState.Active;
+                            var costs = ExtractCosts(task.Costs);
                             dto.ActiveTasks.Add(new QuestTaskDto
                             {
                                 Id = task.Id,
-                                Description = StripBbCode(step.Description?.Text ?? q.DisplayName?.Text ?? ""),
+                                Description = description,
                                 IsComplete = task.State == QuestStepState.Complete,
-                                NeedsConfirmation = task.ConditionGoals != null && task.ConditionGoals.Conditions.Count > 0 && !task.ConditionGoalsConfirmed && task.ConditionGoals.AreMet,
+                                Goals = task.ActiveGoals.Select(g => new QuestGoalDto
+                                {
+                                    Text = StripBbCode(g.GetDescription()),
+                                    IsComplete = g.IsComplete
+                                }).ToList(),
+                                ConditionGoals = (task.ConditionGoals?.Conditions ?? []).Select(c => new QuestGoalDto
+                                {
+                                    Text = StripBbCode(c.GetDescription(false, false)),
+                                    IsComplete = c.IsMet,
+                                    IsOr = c.IsOr
+                                }).ToList(),
+                                ConditionGoalsConfirmed = task.ConditionGoalsConfirmed,
+                                NeedsConfirmation = active && task.ConditionGoals is { Conditions.Count: > 0, AreMet: true } && !task.ConditionGoalsConfirmed,
                                 HasDeliveryCosts = costs.Count > 0 && !task.CostsMet,
-                                CostsMet = costs.Count == 0 || costs.All(c => !c.Insufficient),
+                                CostsMet = active && costs.All(c => !c.Insufficient),
                                 DeliveryCosts = costs
                             });
+                            description = "";
                         }
                     }
                     result.InProgress.Add(dto);
@@ -921,6 +937,9 @@ public sealed class MelvorGameBridge : IGameBridge
             return result;
         }, label: "GetQuestsSnapshot");
     }
+
+    /// <summary>Quest texts hold placeholders for characters the player can name; the game fills them in when it shows them.</summary>
+    private string QuestText(string? text) => StripBbCode(_quests!.Quests.ReplaceCustomNPCNames(text ?? ""));
 
     public CompletionSnapshotDto GetCompletionSnapshot()
     {
@@ -2280,6 +2299,8 @@ public sealed class MelvorGameBridge : IGameBridge
         var q = _quests.Quests.ActiveQuests.Values.FirstOrDefault(x => x.Data.Id == questId);
         var task = q?.ActiveSteps.SelectMany(s => s.ActiveTasks).FirstOrDefault(t => t.Id == taskId);
         if (task == null) return CommandResult.Fail("Task not found.");
+        // The game takes the items again when asked twice; its own button is off once they are handed in.
+        if (task.State != QuestStepState.Active || task.CostsMet) return CommandResult.Fail("Nothing to hand in.");
         bool ok = _quests.Quests.ExecuteTaskCosts(task);
         return ok ? CommandResult.Success("Items delivered.") : CommandResult.Fail("Missing required items.");
     }
@@ -2291,7 +2312,9 @@ public sealed class MelvorGameBridge : IGameBridge
         var q = _quests.Quests.ActiveQuests.Values.FirstOrDefault(x => x.Data.Id == questId);
         var task = q?.ActiveSteps.SelectMany(s => s.ActiveTasks).FirstOrDefault(t => t.Id == taskId);
         if (task == null) return CommandResult.Fail("Task not found.");
+        if (task.State != QuestStepState.Active) return CommandResult.Fail("Task is not active.");
         task.ConfirmConditionGoals();
+        if (!task.ConditionGoalsConfirmed) return CommandResult.Fail("Requirements not met.");
         return CommandResult.Success("Task confirmed.");
     }
 
