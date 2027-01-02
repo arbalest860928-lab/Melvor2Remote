@@ -1127,7 +1127,20 @@
       seconds(d.intervalSeconds, d.maxIntervalSeconds) + (d.batchSize > 1 ? ` ×${d.batchSize}` : ''), hunting);
     if (hunting) add(T('誘捕', 'Trapping'), icons.interval, seconds(d.trapSeconds, d.maxTrapSeconds), true);
     if (showsExtra(EXTRA_INFO) && d.xpPerSecond != null) add(T('XP/秒', 'XP/s'), null, `+${fmtRate(d.xpPerSecond)}`, true, 'is-extra');
-    return `<div class="card-drawer" data-key="drawer:${esc(rec.id)}">${cells.join('')}</div>`;
+    return `<div class="card-drawer" data-key="drawer:${esc(rec.id)}">${cells.join('')}${d.loot?.length ? renderLoot(d.loot) : ''}</div>`;
+  }
+
+  // Two decimals, and more for very small chances, as the game writes them.
+  const fmtLootChance = (chance) => `${Number((chance * 100).toFixed(chance >= 0.001 || chance <= 0 ? 2 : chance >= 0.0001 ? 3 : 4))}%`;
+
+  // What a theft can give, as in the game's rewards window: how likely each table gives something, and under it how
+  // its items share that chance. Common and rare stand side by side.
+  function renderLoot(loot) {
+    const labels = { common: T('普通', 'Common'), rare: T('稀有', 'Rare'), completion: T('完成獎勵', 'Reward') };
+    const item = (i, chance) => `<div class="loot-item">${imgTag(i.iconUrl, 'game-icon sm')}<div class="loot-name">${esc(i.name)}</div>
+      <div class="loot-numbers"><span>×${dropQuantity(i)}</span><strong>${fmtLootChance(chance)}</strong></div></div>`;
+    return `<div class="drawer-loot">${loot.map((table) => `<div class="loot-table ${table.kind}">${table.kind === 'currency' ? table.drops.map((i) => item(i, table.chance)).join('')
+      : `<div class="loot-head"><span>${labels[table.kind]}</span>${table.kind === 'completion' ? '' : `<strong>${fmtLootChance(table.chance)}</strong>`}</div>${table.drops.map((i) => item(i, i.chance)).join('')}`}</div>`).join('')}</div>`;
   }
 
   function renderAmountRows(label, items, right = () => '') {
@@ -2207,9 +2220,12 @@
   // This mod's own advice: for each combat skill, the monster and stance with the most XP per hour that cannot kill the player.
   const ADVICE_NOTES = () => ({
     searching: T('正在尋找推薦怪物……', 'Finding the best monsters...'),
-    no_food: T('選好食物後才會推薦怪物', 'Select food to see the best monsters'),
+    no_food: T('尚未選擇食物，選好後才會推薦怪物', 'Select food to see the best monsters'),
+    food_empty: T('選擇的食物已用完，換成其他食物後才會推薦怪物', 'The selected food ran out. Select other food to see the best monsters'),
     cannot_attack: T('備妥彈藥或咒語後才會推薦怪物', 'Equip ammo or a spell to see the best monsters'),
-    none: T('目前沒有安全的怪物可推薦', 'No monster is safe right now')
+    unsafe: T('沒有符合安全條件的怪物可推薦：傷害上限可能超過進食線', 'No monster is safe enough: the biggest hit can go over your eating line'),
+    no_match: T('目前的武器沒有可推薦的怪物', 'No monster to recommend for this weapon'),
+    failed: T('無法計算推薦怪物，原因已寫入模組記錄檔', 'Could not work out the best monsters. The reason is in the mod log')
   });
   const skillIcon = (b) => `<span role="img" title="${esc(b.skillName)}" aria-label="${esc(b.skillName)}">${imgTag(b.iconUrl, 'game-icon xs')}</span>`;
 
@@ -2301,9 +2317,10 @@
         state.selectedAreaCatId = acats[0]?.id || '';
       const acat = acats.find((a) => a.id === state.selectedAreaCatId) || acats[0];
       if (acats.length > 0) {
-        const advice = showsExtra(EXTRA_INFO) ? ADVICE_NOTES()[c.monsterAdvice] || '' : '';
-        html += `<div class="section-label"><span>${T('區域與怪物', 'Areas')}</span>${advice ? `<span>${advice}</span>` : ''}</div>`;
+        const advice = showsExtra(EXTRA_INFO) && acat?.isAdvised ? ADVICE_NOTES()[c.monsterAdvice] || '' : '';
+        html += `<div class="section-label"><span>${T('區域與怪物', 'Areas')}</span></div>`;
         html += `<div class="h-tabs">${acats.map((a) => `<button type="button" class="h-tab ${a.id === acat?.id ? 'is-active' : ''}" data-acat="${esc(a.id)}">${esc(a.name)}</button>`).join('')}</div>`;
+        if (advice) html += `<div class="advice-note" role="status">${c.monsterAdvice === 'searching' ? '' : WARN_ICON}<span>${advice}</span></div>`;
         for (const area of acat?.areas || []) {
           const enemies = area.enemies || [];
           const canFold = enemies.length > 0;

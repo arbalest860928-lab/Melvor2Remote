@@ -211,7 +211,7 @@ public sealed class CombatSnapshotDto
     public List<EquipmentSlotSummaryDto> EquipmentSlots { get; set; } = new();
     public List<BuffGroupDto> BuffGroups { get; set; } = new();
     public List<SlayerMasterDto> SlayerMasters { get; set; } = new();
-    public string MonsterAdvice { get; set; } = ""; // Why no monster is marked: searching, no_food, cannot_attack or none.
+    public string MonsterAdvice { get; set; } = ""; // Why no monster is marked: searching, no_food, food_empty, cannot_attack, unsafe, no_match or failed.
     public List<CombatAreaCategoryDto> AreaCategories { get; set; } = new();
 }
 
@@ -422,6 +422,7 @@ public sealed class CombatAreaCategoryDto
     public string Name { get; set; } = "";
     public bool IsLocked { get; set; }
     public List<string> UnlockConditions { get; set; } = new();
+    public bool IsAdvised { get; set; } // The tab whose monsters are compared.
     public List<CombatAreaDto> Areas { get; set; } = new();
 }
 
@@ -773,6 +774,23 @@ public sealed class RecipeDetailsDto
     public double? TrapSeconds { get; set; }
     public double? MaxTrapSeconds { get; set; }
     public double? XpPerSecond { get; set; } // The mod's own average. Only filled in with the mod's information on.
+    public List<LootTableDto>? Loot { get; set; } // Thieving.
+}
+
+/// <summary>One of the rolls a successful theft makes. At most one of its drops is given.</summary>
+public sealed class LootTableDto
+{
+    public const string Currency = "currency";
+    public const string Common = "common";
+    public const string Rare = "rare";
+    public const string Completion = "completion"; // Rolled once at the end of a heist.
+
+    public string Kind { get; set; } = "";
+    public double Chance { get; set; } = 1; // 0..1, that the table gives anything.
+    public List<ItemDropDto> Drops { get; set; } = new(); // Their chances are shares of the table, as the game lists them.
+
+    /// <summary>What the player's Fortune makes of a quantity, rounded as the game does.</summary>
+    public static int WithFortune(int quantity, double fortune) => (int)Math.Floor(quantity * (1.0 + fortune / 100.0));
 }
 
 /// <summary>What the Overview shows for a skill that runs by itself, without being the active action.</summary>
@@ -929,8 +947,8 @@ public sealed class ItemDropDto
 {
     public string Name { get; set; } = "";
     public string? IconUrl { get; set; }
-    public int MinQuantity { get; set; }
-    public int MaxQuantity { get; set; }
+    public long MinQuantity { get; set; }
+    public long MaxQuantity { get; set; }
     /// <summary>1 for what is always inside.</summary>
     public double Chance { get; set; }
 }

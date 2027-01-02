@@ -623,6 +623,8 @@ a.pill-btn { flex: none; display: inline-flex; align-items: center; text-decorat
 .card.area-card.is-unfolded { padding-bottom: 6px; }
 .area-side { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 600; }
 .area-caret { color: var(--text-muted); font-weight: 400; }
+.advice-note { display: flex; gap: 4px; margin: 0 2px 10px; font-size: 15px; line-height: 1.4; color: var(--text); }
+.advice-note .warn-icon { flex: none; margin-top: 3px; }
 .best-for { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; vertical-align: middle; }
 .best-for > span { display: inline-flex; }
 /* The fight button of an enemy, or the words in its place: the same box, so the row keeps its height and both line up. */
@@ -1092,6 +1094,22 @@ a.pill-btn { flex: none; display: inline-flex; align-items: center; text-decorat
 .drawer-stat strong { font-variant-numeric: tabular-nums; }
 .drawer-label { font-size: 12px; color: var(--text-muted); }
 .drawer-stat.is-extra .drawer-label { color: var(--text); }
+/* Thieving rewards: common and rare share the width, everything else has a row of its own. */
+.drawer-loot { flex: 1 0 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 14px; margin-top: 4px; font-size: 13px; }
+.loot-table { min-width: 0; grid-column: 1 / -1; }
+.loot-table.common:has(+ .rare), .loot-table.common + .rare { grid-column: auto; }
+.loot-head { display: flex; justify-content: space-between; gap: 6px; padding-bottom: 4px; border-bottom: 1px solid var(--border); color: var(--text-muted); }
+.loot-head strong { color: var(--text); font-variant-numeric: tabular-nums; }
+.loot-table.rare .loot-head span { color: var(--cream); }
+.loot-item { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 7px; margin-top: 7px; }
+.loot-item .game-icon { grid-row: span 2; }
+.loot-name { overflow-wrap: break-word; }
+.loot-numbers { grid-column: 2; display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 6px; font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+/* Money has the whole width, so it fits on one line. */
+.loot-table.currency .loot-item { grid-template-columns: auto auto minmax(0, 1fr); margin-top: 0; }
+.loot-table.currency .loot-item .game-icon { grid-row: auto; }
+.loot-table.currency .loot-numbers { grid-column: 3; font-size: inherit; }
+.loot-numbers strong { color: var(--text); }
 /* Both sides of a fight: mine on the left, the enemy on the right, what is compared in the middle. */
 .card-drawer.versus { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 7px 12px; font-size: 14px; }
 .versus > * { min-width: 0; }
