@@ -2142,7 +2142,7 @@
     const cat = selectedFarmCategory(farm);
     let html = `<div class="row-between" style="margin-bottom:8px">
       <strong>${T('農耕', 'Farming')} Lv.${farm.level}</strong>
-      ${showsExtra(EXTRA_FEATURES) ? `<button type="button" class="pill-btn sm go" data-cmd="farm_harvest_all">${T('全部收穫', 'Harvest All')}</button>` : ''}
+      ${state.snapshot?.farmingSummary?.readyCount > 0 && showsExtra(EXTRA_FEATURES) ? `<button type="button" class="pill-btn sm go" data-cmd="farm_harvest_all">${T('全部收穫', 'Harvest All')}</button>` : ''}
     </div>`;
     if (cat) {
       if (cat.isLocked) html += renderLockedCard(cat.name, cat.unlockConditions);
