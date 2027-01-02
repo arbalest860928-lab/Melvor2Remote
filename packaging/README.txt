@@ -1,4 +1,4 @@
-Melvor2Remote v1.3.1 (MIT License)
+Melvor2Remote v1.4.0 (MIT License)
 ===================================
 
 [繁體中文安裝與使用說明]
