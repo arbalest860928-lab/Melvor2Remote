@@ -679,7 +679,8 @@ a.pill-btn { flex: none; display: inline-flex; align-items: center; text-decorat
 .tab-level > .tab-xp { line-height: 1; text-align: center; }
 
 /* ---- Skill and category tabs: separate buttons of the navigation bar's glass, floating over the list ----
-   Nothing is drawn behind or between them, and only the buttons themselves take taps, so the cards stay visible and usable. */
+   Nothing is drawn behind or between them. The bar lets taps through and each row is only as wide as its buttons, so the
+   cards stay visible and usable. */
 .skill-bar {
   position: sticky;
   z-index: 3;
@@ -688,11 +689,11 @@ a.pill-btn { flex: none; display: inline-flex; align-items: center; text-decorat
   padding-bottom: 2px;
   pointer-events: none;
 }
-/* The room above and below is for the shadows, which the sideways scrolling would cut off. */
-.skill-bar .h-tabs { padding: 6px 16px 10px; }
+/* A row must take touches itself: iOS turns off the scrolling of an element with pointer-events: none, even when what is
+   in it takes touches. The room above and below is for the shadows, which the sideways scrolling would cut off. */
+.skill-bar .h-tabs { width: fit-content; max-width: 100%; padding: 6px 16px 10px; pointer-events: auto; }
 .skill-bar .skill-cat-tabs { margin-top: -10px; }
 .skill-bar .h-tab {
-  pointer-events: auto;
   border: 1px solid var(--glass-edge);
   background: var(--glass);
   color: var(--text);
