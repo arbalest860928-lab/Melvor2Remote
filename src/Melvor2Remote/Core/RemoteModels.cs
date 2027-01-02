@@ -468,6 +468,7 @@ public sealed class SkillsSnapshotDto
     public List<SkillListEntryDto> Skills { get; set; } = new();
     public StatIconsDto StatIcons { get; set; } = new();
     public FarmingDetailDto Farming { get; set; } = new();
+    public RanchingDetailDto Ranching { get; set; } = new();
 }
 
 /// <summary>The icons the game puts in front of a number on its skill screens.</summary>
@@ -496,6 +497,7 @@ public sealed class SkillListEntryDto
     public bool IsActive { get; set; }
     public bool IsLocked { get; set; }
     public bool IsFarming { get; set; }
+    public bool IsRanching { get; set; }
     public List<string> UnlockConditions { get; set; } = new();
     public string ActiveCategoryId { get; set; } = "";
     public List<SkillCategoryDto> Categories { get; set; } = new();
@@ -898,6 +900,41 @@ public sealed class FarmingPlotDto
     public bool CanHarvest { get; set; }
     public bool CanPlant { get; set; }
     public bool CanWater { get; set; }
+    public bool IsWatered { get; set; }
+    public bool CanCompost { get; set; } // The game takes compost on an empty plot only, once per planting.
+}
+
+public sealed class RanchingDetailDto
+{
+    /// <summary>In the order the player gave them in the game.</summary>
+    public List<RanchingLandDto> Lands { get; set; } = new();
+}
+
+public sealed class RanchingLandDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public bool IsLocked { get; set; }
+    public List<string> UnlockConditions { get; set; } = new();
+    public bool IsPurchased { get; set; }
+    public string? PurchaseCostText { get; set; }
+    public string? EnclosureName { get; set; } // Null while nothing is built on the land.
+    public string? EnclosureIconUrl { get; set; }
+    public int AnimalCount { get; set; }
+    public int AnimalLimit { get; set; }
+    public double Happiness { get; set; } // This and the three below: 0..1
+    public double Hunger { get; set; } // 1 is well fed.
+    public double Maintenance { get; set; }
+    public double Satisfaction { get; set; }
+    public int AnimalsWantingPets { get; set; }
+    public List<RanchingAnimalCountDto> Animals { get; set; } = new();
+}
+
+public sealed class RanchingAnimalCountDto
+{
+    public string Name { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public int Count { get; set; }
 }
 
 public sealed class FarmingSeedDto
@@ -1041,6 +1078,16 @@ public sealed class ShopCategoryDto
     public List<ShopPurchaseDto> Purchases { get; set; } = new();
 }
 
+/// <summary>An item or a currency that a purchase gives, with what the game's own tooltip says the item does.</summary>
+public sealed class ShopProvidedDto
+{
+    public string Name { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public long Quantity { get; set; }
+    public int HealAmount { get; set; }
+    public List<string> Effects { get; set; } = new();
+}
+
 public sealed class ShopPurchaseDto
 {
     public string Id { get; set; } = "";
@@ -1054,6 +1101,9 @@ public sealed class ShopPurchaseDto
     public int MaxAffordable { get; set; }
     public bool IsLocked { get; set; }
     public List<string> UnlockConditions { get; set; } = new();
+    /// <summary>The permanent bonuses of the purchase itself.</summary>
+    public List<string> Effects { get; set; } = new();
+    public List<ShopProvidedDto> Provides { get; set; } = new();
     public List<IngredientCostDto> UnitCosts { get; set; } = new();
 }
 

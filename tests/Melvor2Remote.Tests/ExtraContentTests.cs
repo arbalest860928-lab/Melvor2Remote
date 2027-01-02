@@ -126,10 +126,17 @@ public class ExtraContentTests : IDisposable
         Assert.All(gameOnly.ActiveActivities, a => Assert.Null(a.ItemInfo?.CraftableTimes));
         Assert.DoesNotContain(gameOnly.Alerts, a => a.ActionCommand != "");
 
+        // Watering and composting are the game's own buttons, so they work at every level.
+        Assert.Equal(HttpStatusCode.OK, await Send(new { action = "farm_water", plotId = "plot_2" }));
+        Assert.Equal(HttpStatusCode.BadRequest, await Send(new { action = "farm_water", plotId = "plot_2" }));
+        Assert.Equal(HttpStatusCode.OK, await Send(new { action = "farm_compost", plotId = "plot_3", compostId = "compost" }));
+        Assert.Equal(HttpStatusCode.BadRequest, await Send(new { action = "farm_compost", plotId = "plot_3", compostId = "compost" }));
+
         foreach (int level in new[] { 0, 1 })
         {
             Assert.Equal(HttpStatusCode.OK, await Send(new { action = "extra_level", level }));
             Assert.Equal(HttpStatusCode.BadRequest, await Send(new { action = "farm_harvest_all" }));
+            Assert.Equal(HttpStatusCode.BadRequest, await Send(new { action = "farm_water_all" }));
             Assert.Equal(HttpStatusCode.BadRequest, await Send(new { action = "ranch_repair_critical" }));
             Assert.Equal(HttpStatusCode.BadRequest, await Send(new { action = "equip_required", skillId = "mining", recipeId = "fallen_star" }));
             Assert.DoesNotContain("requiredGear\":{", await http.GetStringAsync("/api/skills"));
@@ -151,6 +158,7 @@ public class ExtraContentTests : IDisposable
         Assert.NotNull(features.RanchingSummary.CriticalRepair);
         Assert.Contains(features.RanchingSummary.Issues, i => i.Kind == "repair_best");
         Assert.Equal(HttpStatusCode.OK, await Send(new { action = "farm_harvest_all" }));
+        Assert.Equal(HttpStatusCode.OK, await Send(new { action = "farm_water_all" }));
         Assert.Contains("requiredGear\":{", await http.GetStringAsync("/api/skills"));
     }
 
