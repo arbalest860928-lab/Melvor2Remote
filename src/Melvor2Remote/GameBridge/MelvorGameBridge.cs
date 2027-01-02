@@ -56,6 +56,8 @@ using GamesByMalcs.Melvor2.ItemCapabilities;
 using GamesByMalcs.Melvor2.Modifiers;
 using GamesByMalcs.Melvor2.ScalingFactors;
 using GamesByMalcs.Melvor2.Settings;
+using GamesByMalcs.Melvor2.Data.DropTables;
+using GamesByMalcs.Melvor2.Random;
 using Godot;
 using Melvor2Remote.Core;
 
@@ -81,6 +83,7 @@ public sealed class MelvorGameBridge : IGameBridge
     private string _lastStanceError = "";
     private string _lastDetailsError = "";
     private string _lastAdviceError = "";
+    private string? _lastAdvice;
     private readonly IconCache _icons;
     private readonly CombatDetailsReader _combatDetails;
     private readonly DiscordAlertNotifier _discord;
@@ -652,6 +655,45 @@ public sealed class MelvorGameBridge : IGameBridge
         Chance = chance
     };
 
+    /// <summary>The tables of the game's own rewards window. It hides nothing once the target is unlocked.</summary>
+    private List<LootTableDto> BuildThievingLoot(ActiveThievingRecipe active)
+    {
+        var (recipe, stats) = (active.Recipe, active.Stats);
+        double fortune = stats.Fortune.Value;
+        var loot = new List<LootTableDto>();
+        var money = stats.CurrencyReward.Value;
+        if (money.MaxQuantity > 0)
+        {
+            loot.Add(new LootTableDto
+            {
+                Kind = LootTableDto.Currency,
+                Chance = stats.CurrencyLootChance.Value,
+                Drops =
+                [
+                    new ItemDropDto
+                    {
+                        Name = money.Currency.DisplayName?.Text ?? "",
+                        IconUrl = _icons.Register("cur_" + money.Currency.Id, money.Currency.Icon),
+                        MinQuantity = money.MinQuantity,
+                        MaxQuantity = money.MaxQuantity,
+                        Chance = 1
+                    }
+                ]
+            });
+        }
+        AddItems(LootTableDto.Common, stats.CommonLootChance.Value, recipe.CommonDropTable);
+        AddItems(LootTableDto.Rare, stats.RareLootChance.Value, recipe.RareDropTable);
+        AddItems(LootTableDto.Completion, 1, recipe.CompletionDropTable);
+        return loot;
+
+        void AddItems(string kind, double chance, IReadOnlyWeightedTable<WeightedItemDrop> table)
+        {
+            var drops = table.GetItemsSortedByWeight().Select(d => BuildDrop(d.Item,
+                LootTableDto.WithFortune(d.MinQuantity, fortune), LootTableDto.WithFortune(d.MaxQuantity, fortune), table.GetItemChance(d))).ToList();
+            if (drops.Count > 0) loot.Add(new LootTableDto { Kind = kind, Chance = chance, Drops = drops });
+        }
+    }
+
     /// <summary>How often the materials last. The game multiplies in 32 bits, so its own MaxUpgradeable is a limit too.</summary>
     private int MaxUpgradeTimes(ItemUpgrade upgrade)
     {
@@ -821,7 +863,7 @@ public sealed class MelvorGameBridge : IGameBridge
                 {
                     Id = q.Data.Id,
                     Name = q.DisplayName?.Text ?? q.Data.LocalId,
-                    Description = StripBbCode(q.Description?.Text ?? ""),
+                    Description = QuestText(q.Description?.Text),
                     StepsDone = q.GetDisplayedStepIndex(q.CompletedSteps),
                     StepCount = q.DisplayedStepCount,
                     RewardTexts = ExtractRewards(q.Rewards)
@@ -843,20 +885,36 @@ public sealed class MelvorGameBridge : IGameBridge
                     foreach (var step in q.ActiveSteps)
                     {
                         if (step.State != QuestStepState.Active) continue;
+                        // The game writes the step's description once, above everything its tasks ask for.
+                        string description = QuestText(step.Description?.Text ?? q.DisplayName?.Text);
                         foreach (var task in step.ActiveTasks)
                         {
                             if (!task.TaskVisible) continue;
-                            var costs = task.Costs != null ? ExtractCosts(task.Costs) : new List<IngredientCostDto>();
+                            bool active = task.State == QuestStepState.Active;
+                            var costs = ExtractCosts(task.Costs);
                             dto.ActiveTasks.Add(new QuestTaskDto
                             {
                                 Id = task.Id,
-                                Description = StripBbCode(step.Description?.Text ?? q.DisplayName?.Text ?? ""),
+                                Description = description,
                                 IsComplete = task.State == QuestStepState.Complete,
-                                NeedsConfirmation = task.ConditionGoals != null && task.ConditionGoals.Conditions.Count > 0 && !task.ConditionGoalsConfirmed && task.ConditionGoals.AreMet,
+                                Goals = task.ActiveGoals.Select(g => new QuestGoalDto
+                                {
+                                    Text = StripBbCode(g.GetDescription()),
+                                    IsComplete = g.IsComplete
+                                }).ToList(),
+                                ConditionGoals = (task.ConditionGoals?.Conditions ?? []).Select(c => new QuestGoalDto
+                                {
+                                    Text = StripBbCode(c.GetDescription(false, false)),
+                                    IsComplete = c.IsMet,
+                                    IsOr = c.IsOr
+                                }).ToList(),
+                                ConditionGoalsConfirmed = task.ConditionGoalsConfirmed,
+                                NeedsConfirmation = active && task.ConditionGoals is { Conditions.Count: > 0, AreMet: true } && !task.ConditionGoalsConfirmed,
                                 HasDeliveryCosts = costs.Count > 0 && !task.CostsMet,
-                                CostsMet = costs.Count == 0 || costs.All(c => !c.Insufficient),
+                                CostsMet = active && costs.All(c => !c.Insufficient),
                                 DeliveryCosts = costs
                             });
+                            description = "";
                         }
                     }
                     result.InProgress.Add(dto);
@@ -880,6 +938,9 @@ public sealed class MelvorGameBridge : IGameBridge
             return result;
         }, label: "GetQuestsSnapshot");
     }
+
+    /// <summary>Quest texts hold placeholders for characters the player can name; the game fills them in when it shows them.</summary>
+    private string QuestText(string? text) => StripBbCode(_quests!.Quests.ReplaceCustomNPCNames(text ?? ""));
 
     public CompletionSnapshotDto GetCompletionSnapshot()
     {
@@ -1954,8 +2015,8 @@ public sealed class MelvorGameBridge : IGameBridge
         if (_ranching == null) return CommandResult.Fail("Ranching unavailable.");
         if (!IsSkillUnlocked(_ranching)) return CommandResult.Fail("Skill is locked.");
         bool zh = IsChinese(GetLocale());
-        var plan = BuildCriticalRepair(out var enclosures, out var cost);
-        if (plan == null) return CommandResult.Fail(zh ? "目前沒有危急的圍欄" : "No enclosure is in a critical state.");
+        var plan = BuildRepair(out var enclosures, out var cost);
+        if (plan == null) return CommandResult.Fail(zh ? "目前沒有需要修理的圍欄" : "No enclosure needs a repair yet.");
         if (plan.PlanId != planId)
             return CommandResult.Fail(zh ? "圍欄狀況或費用已改變，請重新確認" : "The enclosures or costs changed. Please check again.");
         // Everything together must be affordable first, so it never pays for some and then runs out.
@@ -1968,8 +2029,19 @@ public sealed class MelvorGameBridge : IGameBridge
             : CommandResult.Fail(zh ? $"圍欄只修好 {done}/{enclosures.Count}，請在遊戲中確認" : $"Repaired only {done} of {enclosures.Count}. Please check in the game.");
     }
 
+    /// <summary>Every enclosure worth repairing, or only the critical ones when there is not enough for all.</summary>
+    private RepairPlanDto? BuildRepair(out List<ActiveRanchingEnclosure> enclosures, out InventoryWalletTransaction cost)
+    {
+        var all = BuildRepair(RepairPlanner.IsWorthRepairing, out enclosures, out cost);
+        if (all is null or { CanAfford: true }) return all;
+        var critical = BuildRepair(RepairPlanner.IsCritical, out var criticalEnclosures, out var criticalCost);
+        if (critical == null) return all;
+        (enclosures, cost) = (criticalEnclosures, criticalCost);
+        return critical;
+    }
+
     /// <param name="cost">All repairs as one transaction, to check that the whole plan can be paid. Never executed.</param>
-    private RepairPlanDto? BuildCriticalRepair(out List<ActiveRanchingEnclosure> enclosures, out InventoryWalletTransaction cost)
+    private RepairPlanDto? BuildRepair(Func<double, bool> include, out List<ActiveRanchingEnclosure> enclosures, out InventoryWalletTransaction cost)
     {
         var ranch = _ranching!.Passive;
         enclosures = new List<ActiveRanchingEnclosure>();
@@ -1980,7 +2052,7 @@ public sealed class MelvorGameBridge : IGameBridge
         {
             // An enclosure without animals does not wear down and nothing in it suffers.
             if (!land.IsPurchased || land.ActiveEnclosure is not { ActiveAnimals.Count: > 0 } enclosure) continue;
-            if (!RepairPlanner.IsCritical(enclosure.Maintenance)) continue;
+            if (!include(enclosure.Maintenance)) continue;
             enclosures.Add(enclosure);
             targets.Add((land.Land.Id, new RepairTargetDto
             {
@@ -2270,6 +2342,8 @@ public sealed class MelvorGameBridge : IGameBridge
         var q = _quests.Quests.ActiveQuests.Values.FirstOrDefault(x => x.Data.Id == questId);
         var task = q?.ActiveSteps.SelectMany(s => s.ActiveTasks).FirstOrDefault(t => t.Id == taskId);
         if (task == null) return CommandResult.Fail("Task not found.");
+        // The game takes the items again when asked twice; its own button is off once they are handed in.
+        if (task.State != QuestStepState.Active || task.CostsMet) return CommandResult.Fail("Nothing to hand in.");
         bool ok = _quests.Quests.ExecuteTaskCosts(task);
         return ok ? CommandResult.Success("Items delivered.") : CommandResult.Fail("Missing required items.");
     }
@@ -2281,7 +2355,9 @@ public sealed class MelvorGameBridge : IGameBridge
         var q = _quests.Quests.ActiveQuests.Values.FirstOrDefault(x => x.Data.Id == questId);
         var task = q?.ActiveSteps.SelectMany(s => s.ActiveTasks).FirstOrDefault(t => t.Id == taskId);
         if (task == null) return CommandResult.Fail("Task not found.");
+        if (task.State != QuestStepState.Active) return CommandResult.Fail("Task is not active.");
         task.ConfirmConditionGoals();
+        if (!task.ConditionGoalsConfirmed) return CommandResult.Fail("Requirements not met.");
         return CommandResult.Success("Task confirmed.");
     }
 
@@ -2836,7 +2912,8 @@ public sealed class MelvorGameBridge : IGameBridge
             var catDto = new CombatAreaCategoryDto
             {
                 Id = cat.Category.Id,
-                Name = cat.Category.DisplayName?.Text ?? cat.Category.LocalId
+                Name = cat.Category.DisplayName?.Text ?? cat.Category.LocalId,
+                IsAdvised = cat == advised
             };
 
             foreach (var area in cat.Areas)
@@ -2890,7 +2967,11 @@ public sealed class MelvorGameBridge : IGameBridge
             {
                 if (ex.Message != _lastAdviceError) _log($"Monster advice skipped: {ex.Message}");
                 _lastAdviceError = ex.Message;
+                dto.MonsterAdvice = "failed";
             }
+            // So the log tells why a player saw no monster marked.
+            if (dto.MonsterAdvice != "searching" && dto.MonsterAdvice != _lastAdvice)
+                _log($"Monster advice: {((_lastAdvice = dto.MonsterAdvice) == "" ? "found" : dto.MonsterAdvice)}");
         }
         return dto;
     }
@@ -2907,7 +2988,8 @@ public sealed class MelvorGameBridge : IGameBridge
     private string AddMonsterAdvice(Game game, CombatEntity combat, RemoteConfigData cfg, AutoEatMode mode, FoodSlotDto? food,
         List<(ActiveCombatArea Area, Enemy Enemy)> monsters, Dictionary<(string AreaId, string EnemyId), CombatEnemyDto> rows)
     {
-        if (food is not { Quantity: > 0, HealAmount: > 0 } || combat.Food.Stats == null) return "no_food";
+        if (combat.Food.SelectedFood == null || combat.Food.Stats == null) return "no_food";
+        if (food is not { Quantity: > 0, HealAmount: > 0 }) return "food_empty";
         var weapon = combat.Equipment.CurrentWeapon.Weapon;
         bool usesSpells = combat.Player.Stats.CombatStyle.Value.UsesSpells;
         if ((weapon.RequiredAmmoType != null && !combat.Equipment.IsAmmoEquipped(weapon.RequiredAmmoType))
@@ -2930,7 +3012,7 @@ public sealed class MelvorGameBridge : IGameBridge
                 StanceName = pick.Stance.DisplayName?.Text ?? pick.Stance.LocalId
             });
         }
-        return picks.Count == 0 ? "none" : "";
+        return picks.Count == 0 ? _monsters.NoPickReason : "";
     }
 
     /// <summary>Farming and Ranching have no action to start. Their own pages come separately.</summary>
@@ -3098,6 +3180,8 @@ public sealed class MelvorGameBridge : IGameBridge
                             bool ok = AreConditionsMet(r.Recipe.Requirements) && AreConditionsMet(r.Recipe.AccessRequirements);
                             var conds = ExtractConditions(r.Recipe.Requirements);
                             conds.AddRange(ExtractConditions(r.Recipe.AccessRequirements));
+                            var details = ok ? RecipeDetailsReader.Read(r, rate) : null;
+                            if (details != null) details.Loot = BuildThievingLoot(r);
                             return new SkillRecipeDto
                             {
                                 Id = r.Recipe.Id,
@@ -3108,7 +3192,7 @@ public sealed class MelvorGameBridge : IGameBridge
                                 IsLocked = !ok,
                                 CanStart = ok,
                                 UnlockConditions = conds,
-                                Details = ok ? RecipeDetailsReader.Read(r, rate) : null
+                                Details = details
                             };
                         },
                         th.CurrentRecipe?.Recipe.Category?.Id,
@@ -3484,6 +3568,7 @@ public sealed class MelvorGameBridge : IGameBridge
             string name = enclosure.CurrentEnclosure.DisplayName?.Text ?? "";
             bool worn = enclosure.Maintenance <= AttentionLevel, hungry = enclosure.AvgHunger <= AttentionLevel;
             if (worn) s.Issues.Add(new EnclosureIssueDto { Name = name, Kind = RepairPlanner.IsCritical(enclosure.Maintenance) ? "critical" : "repair", Value = enclosure.Maintenance });
+            else if (RepairPlanner.IsWorthRepairing(enclosure.Maintenance)) s.Issues.Add(new EnclosureIssueDto { Name = name, Kind = "repair_best", Value = enclosure.Maintenance });
             if (hungry) s.Issues.Add(new EnclosureIssueDto { Name = name, Kind = "hungry", Value = enclosure.AvgHunger });
             // Low happiness follows from the two above; name it only when it has another cause.
             if (!worn && !hungry && (enclosure.AvgHappiness <= AttentionLevel || enclosure.AvgSatisfaction <= AttentionLevel))
@@ -3499,7 +3584,7 @@ public sealed class MelvorGameBridge : IGameBridge
             ranch.FoodConsumptionTimer.WaitTime / 1000.0);
         s.FeedSeconds = supply?.Seconds;
         s.IsFeedShort = supply?.NextMealShort ?? false;
-        s.CriticalRepair = BuildCriticalRepair(out _, out _);
+        s.CriticalRepair = BuildRepair(out _, out _);
         return s;
     }
 

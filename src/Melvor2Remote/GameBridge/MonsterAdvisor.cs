@@ -39,6 +39,8 @@ public sealed class MonsterAdvisor(Action<string> log)
 
     /// <summary>Null while there is no answer for the current setup yet.</summary>
     public IReadOnlyCollection<Pick>? Picks => _picks?.Values;
+    /// <summary>Why there is no pick: unsafe, no_match or failed.</summary>
+    public string NoPickReason { get; private set; } = "";
 
     /// <summary>Called whenever a phone asks. Starts over when something that matters has changed.</summary>
     public void Request(Game game, CombatEntity combat, Setup setup, IReadOnlyList<(ActiveCombatArea Area, Enemy Enemy)> monsters)
@@ -75,6 +77,7 @@ public sealed class MonsterAdvisor(Action<string> log)
             {
                 if (_job.Step()) continue;
                 _picks = _job.Best;
+                NoPickReason = _job.FoundUnsafe ? "unsafe" : _job.Error != "" ? "failed" : "no_match";
                 if (_job.Error != "" && _job.Error != _lastError) log($"Monster advice left some monsters out: {_lastError = _job.Error}");
                 if (!_isLogged) log($"Monster advice: {_job.Steps} steps, {_job.TotalMs:0} ms in all, {_job.LongestMs:0.0} ms at most.");
                 _isLogged = true;
@@ -87,6 +90,7 @@ public sealed class MonsterAdvisor(Action<string> log)
             if (ex.Message != _lastError) log($"Monster advice skipped: {ex}");
             _lastError = ex.Message;
             _picks = new();
+            NoPickReason = "failed";
             Stop();
         }
     }
@@ -122,6 +126,7 @@ public sealed class MonsterAdvisor(Action<string> log)
 
         public Dictionary<GameEntity, Pick> Best { get; } = new();
         public string Error { get; private set; } = "";
+        public bool FoundUnsafe { get; private set; }
         public int Steps { get; private set; }
         public double TotalMs { get; private set; }
         public double LongestMs { get; private set; }
@@ -251,7 +256,7 @@ public sealed class MonsterAdvisor(Action<string> log)
 
                     int hit = MaxHit(attacks, enemy, now);
                     var effects = Effects(attacks);
-                    if (effects == null) return; // An effect this mod does not know.
+                    if (effects == null) { FoundUnsafe = true; return; } // An effect this mod does not know.
                     bool isInstant = false;
                     foreach (var e in effects)
                     {
@@ -262,7 +267,7 @@ public sealed class MonsterAdvisor(Action<string> log)
                     box.Settle(fight);
                     int worst = Math.Max(hit, MaxHit(attacks, enemy, now));
                     int tick = effects.Where(e => e.OnPlayer && e.Damage != null).Select(e => TickDamage(e, enemy, now)).DefaultIfEmpty(0).Max();
-                    if (!MonsterMath.IsSafe(new EnemyDanger(hit, worst, tick, isInstant), now.Player.MaxHitpoints.Value, setup.EatingLine, setup.EatMode, setup.CustomPercent)) return;
+                    if (!MonsterMath.IsSafe(new EnemyDanger(hit, worst, tick, isInstant), now.Player.MaxHitpoints.Value, setup.EatingLine, setup.EatMode, setup.CustomPercent)) { FoundUnsafe = true; return; }
                     Undo(common);
                 }
             }

@@ -1127,7 +1127,20 @@
       seconds(d.intervalSeconds, d.maxIntervalSeconds) + (d.batchSize > 1 ? ` ×${d.batchSize}` : ''), hunting);
     if (hunting) add(T('誘捕', 'Trapping'), icons.interval, seconds(d.trapSeconds, d.maxTrapSeconds), true);
     if (showsExtra(EXTRA_INFO) && d.xpPerSecond != null) add(T('XP/秒', 'XP/s'), null, `+${fmtRate(d.xpPerSecond)}`, true, 'is-extra');
-    return `<div class="card-drawer" data-key="drawer:${esc(rec.id)}">${cells.join('')}</div>`;
+    return `<div class="card-drawer" data-key="drawer:${esc(rec.id)}">${cells.join('')}${d.loot?.length ? renderLoot(d.loot) : ''}</div>`;
+  }
+
+  // Two decimals, and more for very small chances, as the game writes them.
+  const fmtLootChance = (chance) => `${Number((chance * 100).toFixed(chance >= 0.001 || chance <= 0 ? 2 : chance >= 0.0001 ? 3 : 4))}%`;
+
+  // What a theft can give, as in the game's rewards window: how likely each table gives something, and under it how
+  // its items share that chance. Common and rare stand side by side.
+  function renderLoot(loot) {
+    const labels = { common: T('普通', 'Common'), rare: T('稀有', 'Rare'), completion: T('完成獎勵', 'Reward') };
+    const item = (i, chance) => `<div class="loot-item">${imgTag(i.iconUrl, 'game-icon sm')}<div class="loot-name">${esc(i.name)}</div>
+      <div class="loot-numbers"><span>×${dropQuantity(i)}</span><strong>${fmtLootChance(chance)}</strong></div></div>`;
+    return `<div class="drawer-loot">${loot.map((table) => `<div class="loot-table ${table.kind}">${table.kind === 'currency' ? table.drops.map((i) => item(i, table.chance)).join('')
+      : `<div class="loot-head"><span>${labels[table.kind]}</span>${table.kind === 'completion' ? '' : `<strong>${fmtLootChance(table.chance)}</strong>`}</div>${table.drops.map((i) => item(i, i.chance)).join('')}`}</div>`).join('')}</div>`;
   }
 
   function renderAmountRows(label, items, right = () => '') {
@@ -1740,7 +1753,7 @@
       <div class="section-label">${T(`要修理的圍欄（${plan.enclosures.length}）`, `Enclosures to repair (${plan.enclosures.length})`)}</div>
       ${plan.enclosures.map((e) => `<div class="repair-line">
         <span class="grow"><strong>${esc(e.name)}</strong>${e.landName ? ` <span class="small muted">${esc(e.landName)}</span>` : ''}</span>
-        <span><span class="red">${pct(e.maintenance)}</span> <span class="muted">→</span> <span class="green">100%</span></span>
+        <span><span class="${e.maintenance < 0.5 ? 'red' : 'amber'}">${pct(e.maintenance)}</span> <span class="muted">→</span> <span class="green">100%</span></span>
       </div>`).join('')}
       <div class="section-label">${T('總共花費', 'Total cost')}</div>
       ${plan.costs.map((c) => `<div class="repair-line">
@@ -1748,7 +1761,7 @@
         <span class="repair-cost"><strong class="${c.insufficient ? 'red' : ''}">${fmtFull(c.required)}</strong><span class="tiny muted">${T('持有', 'Owned')} ${fmt(c.available)}</span></span>
       </div>`).join('')}
       ${plan.canAfford ? '' : `<div class="passive-note red">${T('資源不足，無法修理。', 'Not enough resources to repair.')}</div>`}`;
-    openModal(T('修理危急圍欄', 'Repair critical enclosures'), body,
+    openModal(T('修理圍欄', 'Repair enclosures'), body,
       `<button type="button" class="pill-btn grow" id="repair-cancel">${T('取消', 'Cancel')}</button><button type="button" class="pill-btn go grow" id="repair-ok" ${plan.canAfford ? '' : 'disabled'}>${T('確認修理', 'Repair')}</button>`);
     on(document.getElementById('repair-cancel'), 'click', closeModal);
     on(document.getElementById('repair-ok'), 'click', () => {
@@ -1788,9 +1801,10 @@
       return { chip: ['', r.enclosureCount > 0 ? T('尚無動物', 'No animals') : T('尚無圍欄', 'No enclosure')], body: '' };
     }
     const notes = [];
+    const isCritical = r.issues.some((i) => i.kind === 'critical');
     if (r.isFeedShort) notes.push(['red', T('食物不夠下一餐', 'Not enough feed for the next meal')]);
     // Enclosures wear down together, so name the worst one and count the rest instead of listing them all.
-    for (const kind of hasCards ? [] : ['hungry', 'critical', 'repair', 'unhappy']) {
+    for (const kind of hasCards ? ['repair_best'] : ['hungry', 'critical', 'repair', 'repair_best', 'unhappy']) {
       const found = r.issues.filter((i) => i.kind === kind).sort((x, y) => x.value - y.value);
       if (!found.length) continue;
       const name = esc(found[0].name), value = pct(found[0].value), n = found.length;
@@ -1798,11 +1812,12 @@
       const low = n > 1 ? '最低' : '', lowEn = n > 1 ? 'lowest ' : '';
       notes.push(kind === 'critical' ? ['red', T(`需要修理：${zh}，${low}完好度 ${value}`, `Critical wear: ${en}, ${lowEn}${value}`)]
         : kind === 'repair' ? ['amber', T(`需要修理：${zh}，${low}完好度 ${value}`, `Needs repair: ${en}, ${lowEn}${value}`)]
+        : kind === 'repair_best' ? ['amber', T(`最划算的修理時機：${zh}，${low}完好度 ${value}，再降會減產`, `Best time to repair: ${en}, ${lowEn}${value}. Below this, output drops`)]
         : kind === 'hungry' ? ['red', T(`動物餓了：${zh}，${low}飽食度 ${value}`, `Hungry animals: ${en}, ${lowEn}${value} fed`)]
         : ['amber', T(`動物幸福度偏低：${zh}，${low}幸福度 ${value}`, `Unhappy animals: ${en}, ${lowEn}${value}`)]);
     }
     if (r.animalsWantingPets > 0) notes.push(['amber', T(`想讓你摸摸的動物 ×${fmt(r.animalsWantingPets)}`, `${fmt(r.animalsWantingPets)} animals want to be petted`)]);
-    const chip = notes.length || r.requiresAttention ? [r.isFeedShort || r.criticalRepair ? 'red' : 'amber', T('需要照料', 'Needs care')] : ['green', T('不需照料', 'No care needed')];
+    const chip = notes.length || r.requiresAttention ? [r.isFeedShort || isCritical ? 'red' : 'amber', T('需要照料', 'Needs care')] : ['green', T('不需照料', 'No care needed')];
     return {
       chip,
       body: passiveStats([
@@ -1811,7 +1826,7 @@
         ...(showsExtra(EXTRA_INFO) ? [[T('食物可撐', 'Food lasts'), r.feedSeconds == null ? T('無', 'None') : fmtLongTime(r.feedSeconds), r.isFeedShort ? 'red' : '']] : []),
       ]) + passiveNotes(notes) + passiveActions([
         ...(r.animalsWantingPets > 0 ? [passiveButton('ranch_pet_all', 'go', HEART_ICON, T('撫摸所有動物', 'Pet all'))] : []),
-        ...(r.criticalRepair ? [passiveButton('ranch_repair_critical', 'danger', WRENCH_ICON, T('修理危急圍欄', 'Repair critical'))] : []),
+        ...(r.criticalRepair ? [passiveButton('ranch_repair_critical', isCritical ? 'danger' : 'go', WRENCH_ICON, T('修理圍欄', 'Repair enclosures'))] : []),
       ]),
     };
   }
@@ -2283,9 +2298,12 @@
   // This mod's own advice: for each combat skill, the monster and stance with the most XP per hour that cannot kill the player.
   const ADVICE_NOTES = () => ({
     searching: T('正在尋找推薦怪物……', 'Finding the best monsters...'),
-    no_food: T('選好食物後才會推薦怪物', 'Select food to see the best monsters'),
+    no_food: T('尚未選擇食物，選好後才會推薦怪物', 'Select food to see the best monsters'),
+    food_empty: T('選擇的食物已用完，換成其他食物後才會推薦怪物', 'The selected food ran out. Select other food to see the best monsters'),
     cannot_attack: T('備妥彈藥或咒語後才會推薦怪物', 'Equip ammo or a spell to see the best monsters'),
-    none: T('目前沒有安全的怪物可推薦', 'No monster is safe right now')
+    unsafe: T('沒有符合安全條件的怪物可推薦：傷害上限可能超過進食線', 'No monster is safe enough: the biggest hit can go over your eating line'),
+    no_match: T('目前的武器沒有可推薦的怪物', 'No monster to recommend for this weapon'),
+    failed: T('無法計算推薦怪物，原因已寫入模組記錄檔', 'Could not work out the best monsters. The reason is in the mod log')
   });
   const skillIcon = (b) => `<span role="img" title="${esc(b.skillName)}" aria-label="${esc(b.skillName)}">${imgTag(b.iconUrl, 'game-icon xs')}</span>`;
 
@@ -2377,9 +2395,10 @@
         state.selectedAreaCatId = acats[0]?.id || '';
       const acat = acats.find((a) => a.id === state.selectedAreaCatId) || acats[0];
       if (acats.length > 0) {
-        const advice = showsExtra(EXTRA_INFO) ? ADVICE_NOTES()[c.monsterAdvice] || '' : '';
-        html += `<div class="section-label"><span>${T('區域與怪物', 'Areas')}</span>${advice ? `<span>${advice}</span>` : ''}</div>`;
+        const advice = showsExtra(EXTRA_INFO) && acat?.isAdvised ? ADVICE_NOTES()[c.monsterAdvice] || '' : '';
+        html += `<div class="section-label"><span>${T('區域與怪物', 'Areas')}</span></div>`;
         html += `<div class="h-tabs">${acats.map((a) => `<button type="button" class="h-tab ${a.id === acat?.id ? 'is-active' : ''}" data-acat="${esc(a.id)}">${esc(a.name)}</button>`).join('')}</div>`;
+        if (advice) html += `<div class="advice-note" role="status">${c.monsterAdvice === 'searching' ? '' : WARN_ICON}<span>${advice}</span></div>`;
         for (const area of acat?.areas || []) {
           const enemies = area.enemies || [];
           const canFold = enemies.length > 0;
@@ -2661,7 +2680,8 @@
     el.querySelectorAll('[data-q-claim]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'quest_claim', questId: b.dataset.qClaim })));
     el.querySelectorAll('[data-q-confirm]').forEach((b) => on(b, 'click', () => sendCommand({ action: 'quest_confirm', questId: b.dataset.qId, taskId: b.dataset.qConfirm })));
     el.querySelectorAll('[data-q-deliver]').forEach((b) => on(b, 'click', () => {
-      openModal(T('確認交付物品', 'Confirm Delivery'), `<p>${T('交付物品後無法復原，確定要交付嗎？', 'Handing in items consumes them. Continue?')}</p>`,
+      const task = state.quests?.inProgress.find((x) => x.id === b.dataset.qId)?.activeTasks.find((x) => x.id === b.dataset.qDeliver);
+      openModal(T('確認交付物品', 'Confirm Delivery'), `${task ? renderQuestCosts(task.deliveryCosts) : ''}<p>${T('交付物品後無法復原，確定要交付嗎？', 'Handing in items consumes them. Continue?')}</p>`,
         `<button type="button" class="pill-btn grow" id="q-cancel">${T('取消', 'Cancel')}</button><button type="button" class="pill-btn go grow" id="q-ok">${T('確認交付', 'Deliver')}</button>`);
       on(document.getElementById('q-cancel'), 'click', closeModal);
       on(document.getElementById('q-ok'), 'click', async () => {
@@ -2774,6 +2794,32 @@
     return html;
   }
 
+  // What a quest step asks to hand in. Like the game, always with how many are owned, in green or red.
+  function renderQuestCosts(costs, delivered) {
+    const rows = costs.map((c, n) => `<span class="need-label">${n === 0 ? T('需要', 'Needs') : ''}</span>${imgTag(c.iconUrl, 'game-icon xs')}
+      <span class="need-body"><span>${esc(c.name)} <strong>×${fmt(c.required)}</strong></span>${delivered ? '<span class="need-right enough">✓</span>'
+        : `<span class="need-right ${c.insufficient ? 'short' : 'enough'}">${T('持有', 'Owned')} ${fmt(c.available)}</span>`}</span>`).join('');
+    return `<div class="recipe-info ${delivered ? 'is-done' : ''}"><div class="need-grid">${rows}</div></div>`;
+  }
+
+  function renderQuestGoals(goals) {
+    return goals.map((g) => `<div class="quest-goal ${g.isComplete ? 'is-done' : ''}"><span class="quest-check">${g.isComplete ? '✓' : ''}</span><span>${g.isOr ? `${T('或', 'or')} ` : ''}${esc(g.text)}</span></div>`).join('');
+  }
+
+  // Same order as the game: goals with their progress, goals to confirm, then items to hand in.
+  function renderQuestTask(entry, tk) {
+    const ids = `data-q-id="${esc(entry.id)}"`;
+    const conditions = tk.conditionGoals || [], costs = tk.deliveryCosts || [];
+    return `
+          ${tk.description ? `<div class="small quest-step">${esc(tk.description)}</div>` : ''}
+          ${renderQuestGoals(tk.goals || [])}
+          ${conditions.length ? `<div class="quest-row"><div>${renderQuestGoals(conditions)}</div>
+            ${tk.conditionGoalsConfirmed ? '<span class="tiny green">✓</span>'
+              : `<button type="button" class="pill-btn sm go" ${ids} data-q-confirm="${esc(tk.id)}" ${tk.needsConfirmation ? '' : 'disabled'}>${T('確認', 'Confirm')}</button>`}</div>` : ''}
+          ${costs.length ? `<div class="quest-row">${renderQuestCosts(costs, !tk.hasDeliveryCosts)}
+            ${tk.hasDeliveryCosts ? `<button type="button" class="pill-btn sm go" ${ids} data-q-deliver="${esc(tk.id)}" ${tk.costsMet ? '' : 'disabled'}>${T('交付', 'Deliver')}</button>` : ''}</div>` : ''}`;
+  }
+
   function renderQuestsBody() {
     const q = state.quests;
     if (!q) return `<div class="card muted">${T('載入任務中...', 'Loading quests...')}</div>`;
@@ -2787,13 +2833,7 @@
         </div>
         <div class="small muted">${esc(entry.description)}</div>
         ${entry.rewardTexts?.length ? `<div class="tiny muted" style="margin-top:4px">${T('獎勵', 'Rewards')}: ${esc(entry.rewardTexts.join(' · '))}</div>` : ''}
-        ${(entry.activeTasks || []).map((tk) => `
-          <div class="row-between" style="margin-top:6px;padding-top:6px;border-top:1px solid var(--border)">
-            <span class="small">${esc(tk.description)}</span>
-            ${tk.hasDeliveryCosts ? `<button type="button" class="pill-btn sm go" data-q-id="${esc(entry.id)}" data-q-deliver="${esc(tk.id)}" ${tk.costsMet ? '' : 'disabled'}>${T('交付', 'Deliver')}</button>`
-              : tk.needsConfirmation ? `<button type="button" class="pill-btn sm go" data-q-id="${esc(entry.id)}" data-q-confirm="${esc(tk.id)}">${T('確認', 'Confirm')}</button>`
-              : tk.isComplete ? `<span class="tiny green">✓</span>` : ''}
-          </div>`).join('')}
+        ${(entry.activeTasks || []).map((tk) => renderQuestTask(entry, tk)).join('')}
       </div>`;
 
     let html = '';
@@ -3108,7 +3148,7 @@
       <div class="level-list" role="radiogroup" aria-label="${T('模組額外內容', 'Extra mod content')}">
         ${row(0, T('只有遊戲內容', 'Game only'), T('只顯示遊戲本身提供的內容', 'Only what the game itself provides'))}
         ${row(1, T('加上資訊', 'Add information'), T('食物與閒置提醒、可做數量、產能、倉庫分類、優勢與劣勢姿態', 'Food and idle alerts, how many you can make, gains, bank sorting, best and worst stance'))}
-        ${row(2, `${T('加上功能', 'Add features')}${WARN_ICON}`, T('進食策略、自動選擇姿態、全部收穫、修理危急圍欄、裝備解鎖所需物品；可能影響遊戲玩法', 'Eating strategy, automatic stance, harvest all, repair critical enclosures, equip what an entry needs; can affect gameplay'))}
+        ${row(2, `${T('加上功能', 'Add features')}${WARN_ICON}`, T('進食策略、自動選擇姿態、全部收穫、圍欄修理時機與修理、裝備解鎖所需物品；可能影響遊戲玩法', 'Eating strategy, automatic stance, harvest all, when to repair enclosures and doing so, equip what an entry needs; can affect gameplay'))}
       </div>
     </div>`;
   }

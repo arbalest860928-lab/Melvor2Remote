@@ -211,7 +211,7 @@ public sealed class CombatSnapshotDto
     public List<EquipmentSlotSummaryDto> EquipmentSlots { get; set; } = new();
     public List<BuffGroupDto> BuffGroups { get; set; } = new();
     public List<SlayerMasterDto> SlayerMasters { get; set; } = new();
-    public string MonsterAdvice { get; set; } = ""; // Why no monster is marked: searching, no_food, cannot_attack or none.
+    public string MonsterAdvice { get; set; } = ""; // Why no monster is marked: searching, no_food, food_empty, cannot_attack, unsafe, no_match or failed.
     public List<CombatAreaCategoryDto> AreaCategories { get; set; } = new();
 }
 
@@ -422,6 +422,7 @@ public sealed class CombatAreaCategoryDto
     public string Name { get; set; } = "";
     public bool IsLocked { get; set; }
     public List<string> UnlockConditions { get; set; } = new();
+    public bool IsAdvised { get; set; } // The tab whose monsters are compared.
     public List<CombatAreaDto> Areas { get; set; } = new();
 }
 
@@ -775,6 +776,23 @@ public sealed class RecipeDetailsDto
     public double? TrapSeconds { get; set; }
     public double? MaxTrapSeconds { get; set; }
     public double? XpPerSecond { get; set; } // The mod's own average. Only filled in with the mod's information on.
+    public List<LootTableDto>? Loot { get; set; } // Thieving.
+}
+
+/// <summary>One of the rolls a successful theft makes. At most one of its drops is given.</summary>
+public sealed class LootTableDto
+{
+    public const string Currency = "currency";
+    public const string Common = "common";
+    public const string Rare = "rare";
+    public const string Completion = "completion"; // Rolled once at the end of a heist.
+
+    public string Kind { get; set; } = "";
+    public double Chance { get; set; } = 1; // 0..1, that the table gives anything.
+    public List<ItemDropDto> Drops { get; set; } = new(); // Their chances are shares of the table, as the game lists them.
+
+    /// <summary>What the player's Fortune makes of a quantity, rounded as the game does.</summary>
+    public static int WithFortune(int quantity, double fortune) => (int)Math.Floor(quantity * (1.0 + fortune / 100.0));
 }
 
 /// <summary>What the Overview shows for a skill that runs by itself, without being the active action.</summary>
@@ -813,7 +831,8 @@ public sealed class RanchingSummaryDto : PassiveSkillSummaryDto
     public bool RequiresAttention { get; set; } // The game's own marker.
     public int AnimalsWantingPets { get; set; }
     public List<EnclosureIssueDto> Issues { get; set; } = new();
-    public RepairPlanDto? CriticalRepair { get; set; } // Null when no enclosure is in a critical state.
+    /// <summary>Null when no enclosure is worth repairing yet. Named before it covered more than critical ones; kept for phone pages of other versions.</summary>
+    public RepairPlanDto? CriticalRepair { get; set; }
 }
 
 public sealed class RepairPlanDto
@@ -834,7 +853,7 @@ public sealed class RepairTargetDto
 public sealed class EnclosureIssueDto
 {
     public string Name { get; set; } = "";
-    public string Kind { get; set; } = ""; // critical | repair | hungry | unhappy
+    public string Kind { get; set; } = ""; // critical | repair | repair_best | hungry | unhappy
     public double Value { get; set; } // 0..1
 }
 
@@ -966,8 +985,8 @@ public sealed class ItemDropDto
 {
     public string Name { get; set; } = "";
     public string? IconUrl { get; set; }
-    public int MinQuantity { get; set; }
-    public int MaxQuantity { get; set; }
+    public long MinQuantity { get; set; }
+    public long MaxQuantity { get; set; }
     /// <summary>1 for what is always inside.</summary>
     public double Chance { get; set; }
 }
@@ -1094,12 +1113,29 @@ public sealed class QuestEntryDto
 public sealed class QuestTaskDto
 {
     public string Id { get; set; } = "";
+    /// <summary>The step's description, on the first task of the step only.</summary>
     public string Description { get; set; } = "";
     public bool IsComplete { get; set; }
+    /// <summary>What has to be done, with its progress, in the game's words.</summary>
+    public List<QuestGoalDto> Goals { get; set; } = new();
+    /// <summary>What has to be reached and then confirmed by the player.</summary>
+    public List<QuestGoalDto> ConditionGoals { get; set; } = new();
+    public bool ConditionGoalsConfirmed { get; set; }
+    /// <summary>All condition goals are met and only the player's confirmation is missing.</summary>
     public bool NeedsConfirmation { get; set; }
+    /// <summary>There are items to hand in and they have not been handed in yet.</summary>
     public bool HasDeliveryCosts { get; set; }
+    /// <summary>The items can be handed in now.</summary>
     public bool CostsMet { get; set; }
     public List<IngredientCostDto> DeliveryCosts { get; set; } = new();
+}
+
+public sealed class QuestGoalDto
+{
+    public string Text { get; set; } = "";
+    public bool IsComplete { get; set; }
+    /// <summary>An alternative to the goal before it.</summary>
+    public bool IsOr { get; set; }
 }
 
 public sealed class CompletionSnapshotDto

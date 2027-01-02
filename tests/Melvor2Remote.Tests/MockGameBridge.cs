@@ -282,7 +282,7 @@ public sealed class MockGameBridge : IGameBridge
                     FeedSeconds = 190800,
                     RequiresAttention = true,
                     AnimalsWantingPets = 3,
-                    Issues = new() { new EnclosureIssueDto { Name = "雞舍", Kind = "critical", Value = 0.42 } },
+                    Issues = new() { new EnclosureIssueDto { Name = "雞舍", Kind = "repair_best", Value = 0.76 } },
                     CriticalRepair = CriticalPlan()
                 },
                 Tracker = !ShowsGameOnly ? null : new TrackerDto
@@ -453,6 +453,7 @@ public sealed class MockGameBridge : IGameBridge
                 {
                     Id = "wilds",
                     Name = "野外區域",
+                    IsAdvised = true,
                     Areas = new()
                     {
                         new CombatAreaDto
@@ -899,13 +900,38 @@ public sealed class MockGameBridge : IGameBridge
         return CommandResult.Success($"已裝備：{string.Join("、", plan.Dto.Items.Select(i => i.Name))}" + (back == "" ? "" : $"，已放回倉庫：{back}"));
     }
 
+    /// <summary>A pickpocket target with money, a heist with a reward at the end, and a target with common loot only.</summary>
+    private static List<LootTableDto> BuildLoot(string id)
+    {
+        static ItemDropDto Drop(string icon, string name, long min, long max, double chance) =>
+            new() { Name = name, IconUrl = "/api/icon/" + icon, MinQuantity = min, MaxQuantity = max, Chance = chance };
+        var common = new LootTableDto
+        {
+            Kind = LootTableDto.Common, Chance = 0.75,
+            Drops = [Drop("item_copper_ore", "銅礦", 1, 3, 0.625), Drop("item_bronze_bar", "青銅錠", 1, 1, 0.25), Drop("item_lockpick", "撬鎖器", 1, 1, 0.125)]
+        };
+        if (id == "apprentice") return [common];
+        var loot = new List<LootTableDto>
+        {
+            new() { Kind = LootTableDto.Currency, Chance = 1, Drops = [Drop("cur_gp", "金幣", 1, 1250000, 1)] },
+            common,
+            new()
+            {
+                Kind = LootTableDto.Rare, Chance = 0.0125,
+                Drops = [Drop("item_thug_key", "惡棍寶箱鑰匙", 1, 1, 0.995), Drop("item_wizard_robes", "烈火巫師長袍", 1, 1, 0.005)]
+            }
+        };
+        if (id == "thug_chest") loot.Add(new() { Kind = LootTableDto.Completion, Drops = [Drop("item_gold_bar", "金錠", 10, 20, 1)] });
+        return loot;
+    }
+
     private SkillListEntryDto BuildThieving()
     {
         bool tower = HasGearFor("thieving", "mage_tower"), chest = HasGearFor("thieving", "thug_chest");
         SkillRecipeDto Target(string category, string id, string name, bool open) => new()
         {
             Id = id, CategoryId = category, Name = name, IconUrl = "/api/icon/rec_" + id, CanStart = open, IsLocked = !open, IsActive = _activeSkill == "thieving" && _activeRecipe == id,
-            Details = !open ? null : new() { SuccessChance = 0.7, Xp = 12, IntervalSeconds = 3, XpPerSecond = 2.8 },
+            Details = !open ? null : new() { SuccessChance = 0.7, Xp = 12, IntervalSeconds = 3, XpPerSecond = 2.8, Loot = BuildLoot(id) },
             UnlockConditions = open ? [] : ["撬鎖器裝備在偷竊工具帶上", "惡棍寶箱鑰匙裝備在偷竊工具帶上"], RequiredGear = open ? null : PlanGear("thieving", id)?.Dto
         };
         return new SkillListEntryDto
@@ -1367,7 +1393,48 @@ public sealed class MockGameBridge : IGameBridge
                                 Description = "交付 5 個鐵錠",
                                 HasDeliveryCosts = true,
                                 CostsMet = _bank["bar_iron"].Qty >= 5,
-                                DeliveryCosts = new() { new IngredientCostDto { Id = "bar_iron", Name = "鐵錠", Required = 5, Available = _bank["bar_iron"].Qty } }
+                                DeliveryCosts = new() { new IngredientCostDto { Id = "bar_iron", Name = "鐵錠", Required = 5, Available = _bank["bar_iron"].Qty, Insufficient = _bank["bar_iron"].Qty < 5 } }
+                            }
+                        }
+                    },
+                    new QuestEntryDto
+                    {
+                        Id = "q_goals",
+                        Name = "逃出地下城",
+                        Description = "為囚犯找到一條逃離堡壘的路。",
+                        State = "in_progress",
+                        StepsDone = 0, StepCount = 2,
+                        ActiveTasks = new()
+                        {
+                            new QuestTaskDto
+                            {
+                                Id = "t_kill",
+                                Description = "金幣還不夠，對吧？",
+                                Goals = new() { new QuestGoalDto { Text = "擊殺 20 / 20 哥布林", IsComplete = true }, new QuestGoalDto { Text = "擊殺 3 / 10 堡壘守衛" } },
+                                ConditionGoalsConfirmed = true
+                            },
+                            new QuestTaskDto
+                            {
+                                Id = "t_level",
+                                ConditionGoals = new() { new QuestGoalDto { Text = "伐木等級 20", IsComplete = true }, new QuestGoalDto { Text = "採礦等級 20", IsOr = true } }
+                            },
+                            new QuestTaskDto
+                            {
+                                Id = "t_gold",
+                                ConditionGoalsConfirmed = true,
+                                HasDeliveryCosts = true,
+                                DeliveryCosts = new()
+                                {
+                                    new IngredientCostDto { Id = "gp", Name = "金幣", Required = 50000, Available = 1234567, IsCurrency = true },
+                                    new IngredientCostDto { Id = "log_oak", Name = "橡樹原木", Required = 500, Available = 120, Insufficient = true }
+                                }
+                            },
+                            new QuestTaskDto
+                            {
+                                Id = "t_given",
+                                ConditionGoalsConfirmed = true,
+                                IsComplete = true,
+                                DeliveryCosts = new() { new IngredientCostDto { Id = "bar_iron", Name = "鐵錠", Required = 5, Available = 0, Insufficient = true } }
                             }
                         }
                     }
@@ -1543,11 +1610,11 @@ public sealed class MockGameBridge : IGameBridge
     public List<string?> RepairRequests { get; } = new();
 
     private static RepairPlanDto? CriticalPlan() => RepairPlanner.Build(
-        new[] { ("land_1", new RepairTargetDto { Name = "雞舍", LandName = "北側草地", Maintenance = 0.42 }) },
+        new[] { ("land_1", new RepairTargetDto { Name = "雞舍", LandName = "北側草地", Maintenance = 0.76 }) },
         new[]
         {
-            new IngredientCostDto { Id = "bar_iron", Name = "鐵錠", IconUrl = "/api/icon/bar_iron", Required = 58, Available = 1200 },
-            new IngredientCostDto { Id = "gp", Name = "金幣", IconUrl = "/api/icon/gp", Required = 11600, Available = 125400, IsCurrency = true }
+            new IngredientCostDto { Id = "bar_iron", Name = "鐵錠", IconUrl = "/api/icon/bar_iron", Required = 1, Available = 1200 },
+            new IngredientCostDto { Id = "gp", Name = "金幣", IconUrl = "/api/icon/gp", Required = 1225, Available = 125400, IsCurrency = true }
         });
 
     public CommandResult ExecuteCommand(CommandRequest req)
