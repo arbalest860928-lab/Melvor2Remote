@@ -1650,10 +1650,7 @@
         switchTab('skills');
       });
     });
-    el.querySelectorAll('[data-passive]').forEach((b) => on(b, 'click', () => {
-      if (b.dataset.passive === 'ranch_repair_critical') openRepairConfirm();
-      else sendPassiveCommand({ action: b.dataset.passive });
-    }));
+    wirePassiveButtons(el);
     const winBtn = document.getElementById('gains-win-btn');
     if (winBtn) on(winBtn, 'click', openGainsWindowModal);
   }
@@ -1731,6 +1728,13 @@
     `<button type="button" class="pill-btn passive-btn ${tone}" data-passive="${action}" ${state.pendingPassive ? 'disabled' : ''}>${icon}<span>${state.pendingPassive === action ? T('處理中…', 'Working…') : label}</span></button>`;
   const passiveActions = (buttons) => (buttons.length ? `<div class="passive-actions">${buttons.join('')}</div>` : '');
 
+  function wirePassiveButtons(el) {
+    el.querySelectorAll('[data-passive]').forEach((b) => on(b, 'click', () => {
+      if (b.dataset.passive === 'ranch_repair_critical') openRepairConfirm();
+      else sendPassiveCommand({ action: b.dataset.passive });
+    }));
+  }
+
   async function sendPassiveCommand(payload) {
     if (state.pendingPassive) return;
     state.pendingPassive = payload.action;
@@ -1793,7 +1797,8 @@
     return { chip, body: passiveStats(stats) + next + passiveNotes(notes) + passiveActions(actions) };
   }
 
-  function ranchingStatus(r) {
+  // On the Ranching page every enclosure has its own card with these numbers, so they are not repeated above the cards.
+  function ranchingStatus(r, hasCards = false) {
     if (r.animalCount === 0) {
       return { chip: ['', r.enclosureCount > 0 ? T('尚無動物', 'No animals') : T('尚無圍欄', 'No enclosure')], body: '' };
     }
@@ -1801,7 +1806,7 @@
     const isCritical = r.issues.some((i) => i.kind === 'critical');
     if (r.isFeedShort) notes.push(['red', T('食物不夠下一餐', 'Not enough feed for the next meal')]);
     // Enclosures wear down together, so name the worst one and count the rest instead of listing them all.
-    for (const kind of ['hungry', 'critical', 'repair', 'repair_best', 'unhappy']) {
+    for (const kind of hasCards ? ['repair_best'] : ['hungry', 'critical', 'repair', 'repair_best', 'unhappy']) {
       const found = r.issues.filter((i) => i.kind === kind).sort((x, y) => x.value - y.value);
       if (!found.length) continue;
       const name = esc(found[0].name), value = pct(found[0].value), n = found.length;
@@ -1818,7 +1823,7 @@
     return {
       chip,
       body: passiveStats([
-        [T('最低幸福度', 'Lowest happiness'), pct(r.happiness), r.happiness <= 0.75 ? 'amber' : ''],
+        ...(hasCards ? [] : [[T('最低幸福度', 'Lowest happiness'), pct(r.happiness), r.happiness <= 0.75 ? 'amber' : '']]),
         [T('下次生產', 'Next produce'), fmtTime(r.nextProductSeconds)],
         ...(showsExtra(EXTRA_INFO) ? [[T('食物可撐', 'Food lasts'), r.feedSeconds == null ? T('無', 'None') : fmtLongTime(r.feedSeconds), r.isFeedShort ? 'red' : '']] : []),
       ]) + passiveNotes(notes) + passiveActions([
@@ -2012,6 +2017,9 @@
       if (skill.gear?.length) html += renderSkillGear(skill);
       catTabs = renderFarmingTabs(data.farming);
       html += renderFarmingContent(data.farming);
+    } else if (skill.isRanching) {
+      if (skill.gear?.length) html += renderSkillGear(skill);
+      html += renderRanchingContent(data.ranching);
     } else {
       const cats = skill.categories || [];
       if (!state.selectedSkillCatId || !cats.some((c) => c.id === state.selectedSkillCatId)) {
@@ -2121,9 +2129,12 @@
       on(b, 'click', () => {
         const op = b.dataset.farmOp;
         if (op === 'plant') openPlantModal(b.dataset.plotId, b.dataset.farmCatId);
+        else if (op === 'compost') openCompostMenu(b);
+        else if (op === 'water') sendPlotCommand({ action: 'farm_water', plotId: b.dataset.plotId });
         else sendCommand({ action: 'farm_' + op, plotId: b.dataset.plotId });
       });
     });
+    wirePassiveButtons(el);
     wireCommonButtons(el);
   }
 
@@ -2146,9 +2157,14 @@
   function renderFarmingContent(farm) {
     if (!farm) return '';
     const cat = selectedFarmCategory(farm);
+    // Both buttons cover every category, and only show while there is something to do.
+    const sum = state.snapshot?.farmingSummary, all = showsExtra(EXTRA_FEATURES);
     let html = `<div class="row-between" style="margin-bottom:8px">
       <strong>${T('農耕', 'Farming')} Lv.${farm.level}</strong>
-      ${showsExtra(EXTRA_FEATURES) ? `<button type="button" class="pill-btn sm go" data-cmd="farm_harvest_all">${T('全部收穫', 'Harvest All')}</button>` : ''}
+      <div class="row">
+        ${all && sum?.waterableCount > 0 ? `<button type="button" class="pill-btn sm go" data-cmd="farm_water_all">${T('全部澆水', 'Water All')}</button>` : ''}
+        ${all && sum?.readyCount > 0 ? `<button type="button" class="pill-btn sm go" data-cmd="farm_harvest_all">${T('全部收穫', 'Harvest All')}</button>` : ''}
+      </div>
     </div>`;
     if (cat) {
       if (cat.isLocked) html += renderLockedCard(cat.name, cat.unlockConditions);
@@ -2158,13 +2174,14 @@
             <div class="row grow">${imgTag(p.recipeIconUrl)}<div class="grow">
               <div class="bold">${esc(p.name)}${p.recipeName ? ' · ' + esc(p.recipeName) : ''}</div>
               ${p.isLocked ? `<div class="lock-conditions">${esc(p.unlockConditions.join(' · '))}</div>`
-                : p.state === 'growing' ? `<div class="small muted">${fmtTime(p.remainingSeconds)}${p.compostName ? ' · ' + esc(p.compostName) : ''}</div>`
+                : p.state === 'growing' ? `<div class="small muted">${[fmtTime(p.remainingSeconds), esc(p.compostName || ''), p.isWatered ? T('已澆水', 'Watered') : ''].filter(Boolean).join(' · ')}</div>`
                 : p.state === 'ready' ? `<div class="small green">${T('可收穫', 'Ready!')}</div>`
                 : !p.isPurchased ? `<div class="small">${esc(p.purchaseCostText || '')}</div>`
-                : `<div class="small muted">${T('空', 'Empty')}</div>`}
+                : `<div class="small muted">${T('空', 'Empty')}${p.compostName ? ' · ' + T(`已施肥：${esc(p.compostName)}`, `Compost: ${esc(p.compostName)}`) : ''}</div>`}
             </div></div>
-            ${p.canHarvest ? `<button type="button" class="pill-btn sm go" data-farm-op="harvest" data-plot-id="${esc(p.id)}">${T('收穫', 'Harvest')}</button>`
-              : p.canPlant ? `<button type="button" class="pill-btn sm go" data-farm-op="plant" data-plot-id="${esc(p.id)}" data-farm-cat-id="${esc(cat.id)}">${T('種植', 'Plant')}</button>`
+            ${state.pendingSkill?.recId === 'plot:' + p.id ? `<button type="button" class="pill-btn sm pending" disabled>${T('處理中…', 'Working…')}</button>` : p.canHarvest ? `<button type="button" class="pill-btn sm go" data-farm-op="harvest" data-plot-id="${esc(p.id)}">${T('收穫', 'Harvest')}</button>`
+              : p.canWater ? `<button type="button" class="pill-btn sm go" data-farm-op="water" data-plot-id="${esc(p.id)}">${T('澆水', 'Water')}</button>`
+              : p.canPlant ? `${p.canCompost ? `<button type="button" class="pill-btn sm" data-farm-op="compost" data-plot-id="${esc(p.id)}" aria-haspopup="true">${T('施肥', 'Compost')}</button>` : ''}<button type="button" class="pill-btn sm go" data-farm-op="plant" data-plot-id="${esc(p.id)}" data-farm-cat-id="${esc(cat.id)}">${T('種植', 'Plant')}</button>`
               : p.canPurchase ? `<button type="button" class="pill-btn sm go" data-farm-op="buy" data-plot-id="${esc(p.id)}">${T('購買', 'Buy')}</button>`
               : p.isLocked ? `<span class="lock-badge">🔒</span>` : ''}
           </div>
@@ -2175,12 +2192,76 @@
     return html;
   }
 
+  // Waits for the list, so the card never shows the old button again after the answer.
+  async function sendPlotCommand(payload) {
+    const pending = { recId: 'plot:' + payload.plotId };
+    state.pendingSkill = pending;
+    renderCurrentTab(true);
+    try {
+      await sendCommand(payload);
+      await fetchTabData('skills');
+    } finally {
+      if (state.pendingSkill === pending) state.pendingSkill = null;
+      renderCurrentTab(true);
+    }
+  }
+
+  // Compost is used up at once, so the menu says how many it takes and the tap on a compost is the go-ahead.
+  function openCompostMenu(anchor) {
+    const plotId = anchor.dataset.plotId;
+    const composts = state.skills?.farming?.composts || [];
+    openDropdown(anchor, T('選擇堆肥（消耗 ×1）', 'Select Compost (uses 1)'),
+      composts.map((c) => fishingOption(c, false, '', `×${fmt(c.quantity)}`)).join('')
+      || `<div class="muted dropdown-empty">${T('倉庫沒有堆肥', 'No compost in the bank')}</div>`);
+    wireFishingOptions((compostId) => {
+      closeDropdown();
+      sendPlotCommand({ action: 'farm_compost', plotId, compostId });
+    });
+  }
+
+  // Building, buying animals and moving them stay in the game. The phone shows how every enclosure is doing.
+  function renderRanchingContent(ranching) {
+    const sum = state.snapshot?.ranchingSummary;
+    const level = (v) => (v <= 0.5 ? 'red' : v <= 0.75 ? 'amber' : '');
+    let html = '';
+    if (sum?.isVisible) {
+      const status = ranchingStatus(sum, true);
+      html += `<div class="card passive-card" data-key="ranch-status">
+        <div class="row-between"><strong>${T(`動物 ×${fmt(sum.animalCount)}`, `${fmt(sum.animalCount)} animals`)}</strong><span class="passive-chip ${status.chip[0]}">${status.chip[1]}</span></div>
+        ${status.body}
+      </div>`;
+    }
+    for (const l of ranching?.lands || []) {
+      if (l.isLocked) { html += renderLockedCard(l.name, l.unlockConditions); continue; }
+      html += `<div class="card" data-key="land:${esc(l.id)}">
+        <div class="row">
+          ${l.enclosureName ? `<span class="icon-tile md">${imgTag(l.enclosureIconUrl)}</span>` : ''}
+          <div class="grow">
+            <div class="bold">${esc(l.name)}</div>
+            <div class="small muted">${l.enclosureName ? `${esc(l.enclosureName)} · ${T('動物', 'Animals')} ${fmt(l.animalCount)}/${fmt(l.animalLimit)}`
+              : l.isPurchased ? T('尚無圍欄', 'No enclosure') : T(`未購買：${esc(l.purchaseCostText)}`, `Not bought: ${esc(l.purchaseCostText)}`)}</div>
+          </div>
+        </div>
+        ${l.animals.length ? `<div class="animal-list small">${l.animals.map((a) => `<span class="animal-count">${imgTag(a.iconUrl, 'game-icon sm')}<span>${esc(a.name)} ×${fmt(a.count)}</span></span>`).join('')}</div>` : ''}
+        ${l.animalCount > 0 ? passiveStats([
+          [T('幸福度', 'Happiness'), pct(l.happiness), level(l.happiness)],
+          [T('飽食度', 'Fed'), pct(l.hunger), level(l.hunger)],
+          [T('完好度', 'Condition'), pct(l.maintenance), level(l.maintenance)],
+          [T('滿意度', 'Satisfaction'), pct(l.satisfaction), level(l.satisfaction)],
+        ]) : ''}
+        ${l.animalsWantingPets > 0 ? passiveNotes([['amber', T(`想讓你摸摸的動物 ×${fmt(l.animalsWantingPets)}`, `${fmt(l.animalsWantingPets)} animals want to be petted`)]]) : ''}
+      </div>`;
+    }
+    return html;
+  }
+
   function openPlantModal(plotId, catId) {
     const farm = state.skills?.farming;
     const cat = farm?.categories?.find((c) => c.id === catId);
     if (!cat) return;
     let selectedCompost = '';
-    const compostHtml = (farm.composts || []).length === 0 ? '' : `
+    const plot = cat.plots.find((p) => p.id === plotId);
+    const compostHtml = !plot?.canCompost || (farm.composts || []).length === 0 ? '' : `
       <div class="section-label">${T('堆肥（選填）', 'Compost (optional)')}</div>
       <div class="h-tabs">${`<button type="button" class="h-tab is-active" data-compost="">${T('無', 'None')}</button>` +
         farm.composts.map((co) => `<button type="button" class="h-tab" data-compost="${esc(co.id)}">${esc(co.name)} ×${fmt(co.quantity)}</button>`).join('')}</div>`;
@@ -3102,7 +3183,7 @@
       <div class="level-list" role="radiogroup" aria-label="${T('模組額外內容', 'Extra mod content')}">
         ${row(0, T('只有遊戲內容', 'Game only'), T('只顯示遊戲本身提供的內容', 'Only what the game itself provides'))}
         ${row(1, T('加上資訊', 'Add information'), T('食物與閒置提醒、可做數量、產能、倉庫分類、優勢與劣勢姿態', 'Food and idle alerts, how many you can make, gains, bank sorting, best and worst stance'))}
-        ${row(2, `${T('加上功能', 'Add features')}${WARN_ICON}`, T('進食策略、自動選擇姿態、全部收穫、圍欄修理時機與修理、裝備解鎖所需物品；可能影響遊戲玩法', 'Eating strategy, automatic stance, harvest all, when to repair enclosures and doing so, equip what an entry needs; can affect gameplay'))}
+        ${row(2, `${T('加上功能', 'Add features')}${WARN_ICON}`, T('進食策略、自動選擇姿態、全部收穫、全部澆水、圍欄修理時機與修理、裝備解鎖所需物品；可能影響遊戲玩法', 'Eating strategy, automatic stance, harvest all, water all, when to repair enclosures and doing so, equip what an entry needs; can affect gameplay'))}
       </div>
     </div>`;
   }
