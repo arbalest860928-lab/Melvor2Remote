@@ -1749,7 +1749,7 @@
       <div class="section-label">${T(`要修理的圍欄（${plan.enclosures.length}）`, `Enclosures to repair (${plan.enclosures.length})`)}</div>
       ${plan.enclosures.map((e) => `<div class="repair-line">
         <span class="grow"><strong>${esc(e.name)}</strong>${e.landName ? ` <span class="small muted">${esc(e.landName)}</span>` : ''}</span>
-        <span><span class="red">${pct(e.maintenance)}</span> <span class="muted">→</span> <span class="green">100%</span></span>
+        <span><span class="${e.maintenance < 0.5 ? 'red' : 'amber'}">${pct(e.maintenance)}</span> <span class="muted">→</span> <span class="green">100%</span></span>
       </div>`).join('')}
       <div class="section-label">${T('總共花費', 'Total cost')}</div>
       ${plan.costs.map((c) => `<div class="repair-line">
@@ -1757,7 +1757,7 @@
         <span class="repair-cost"><strong class="${c.insufficient ? 'red' : ''}">${fmtFull(c.required)}</strong><span class="tiny muted">${T('持有', 'Owned')} ${fmt(c.available)}</span></span>
       </div>`).join('')}
       ${plan.canAfford ? '' : `<div class="passive-note red">${T('資源不足，無法修理。', 'Not enough resources to repair.')}</div>`}`;
-    openModal(T('修理危急圍欄', 'Repair critical enclosures'), body,
+    openModal(T('修理圍欄', 'Repair enclosures'), body,
       `<button type="button" class="pill-btn grow" id="repair-cancel">${T('取消', 'Cancel')}</button><button type="button" class="pill-btn go grow" id="repair-ok" ${plan.canAfford ? '' : 'disabled'}>${T('確認修理', 'Repair')}</button>`);
     on(document.getElementById('repair-cancel'), 'click', closeModal);
     on(document.getElementById('repair-ok'), 'click', () => {
@@ -1796,9 +1796,10 @@
       return { chip: ['', r.enclosureCount > 0 ? T('尚無動物', 'No animals') : T('尚無圍欄', 'No enclosure')], body: '' };
     }
     const notes = [];
+    const isCritical = r.issues.some((i) => i.kind === 'critical');
     if (r.isFeedShort) notes.push(['red', T('食物不夠下一餐', 'Not enough feed for the next meal')]);
     // Enclosures wear down together, so name the worst one and count the rest instead of listing them all.
-    for (const kind of ['hungry', 'critical', 'repair', 'unhappy']) {
+    for (const kind of ['hungry', 'critical', 'repair', 'repair_best', 'unhappy']) {
       const found = r.issues.filter((i) => i.kind === kind).sort((x, y) => x.value - y.value);
       if (!found.length) continue;
       const name = esc(found[0].name), value = pct(found[0].value), n = found.length;
@@ -1806,11 +1807,12 @@
       const low = n > 1 ? '最低' : '', lowEn = n > 1 ? 'lowest ' : '';
       notes.push(kind === 'critical' ? ['red', T(`需要修理：${zh}，${low}完好度 ${value}`, `Critical wear: ${en}, ${lowEn}${value}`)]
         : kind === 'repair' ? ['amber', T(`需要修理：${zh}，${low}完好度 ${value}`, `Needs repair: ${en}, ${lowEn}${value}`)]
+        : kind === 'repair_best' ? ['amber', T(`最划算的修理時機：${zh}，${low}完好度 ${value}，再降會減產`, `Best time to repair: ${en}, ${lowEn}${value}. Below this, output drops`)]
         : kind === 'hungry' ? ['red', T(`動物餓了：${zh}，${low}飽食度 ${value}`, `Hungry animals: ${en}, ${lowEn}${value} fed`)]
         : ['amber', T(`動物幸福度偏低：${zh}，${low}幸福度 ${value}`, `Unhappy animals: ${en}, ${lowEn}${value}`)]);
     }
     if (r.animalsWantingPets > 0) notes.push(['amber', T(`想讓你摸摸的動物 ×${fmt(r.animalsWantingPets)}`, `${fmt(r.animalsWantingPets)} animals want to be petted`)]);
-    const chip = notes.length || r.requiresAttention ? [r.isFeedShort || r.criticalRepair ? 'red' : 'amber', T('需要照料', 'Needs care')] : ['green', T('不需照料', 'No care needed')];
+    const chip = notes.length || r.requiresAttention ? [r.isFeedShort || isCritical ? 'red' : 'amber', T('需要照料', 'Needs care')] : ['green', T('不需照料', 'No care needed')];
     return {
       chip,
       body: passiveStats([
@@ -1819,7 +1821,7 @@
         ...(showsExtra(EXTRA_INFO) ? [[T('食物可撐', 'Food lasts'), r.feedSeconds == null ? T('無', 'None') : fmtLongTime(r.feedSeconds), r.isFeedShort ? 'red' : '']] : []),
       ]) + passiveNotes(notes) + passiveActions([
         ...(r.animalsWantingPets > 0 ? [passiveButton('ranch_pet_all', 'go', HEART_ICON, T('撫摸所有動物', 'Pet all'))] : []),
-        ...(r.criticalRepair ? [passiveButton('ranch_repair_critical', 'danger', WRENCH_ICON, T('修理危急圍欄', 'Repair critical'))] : []),
+        ...(r.criticalRepair ? [passiveButton('ranch_repair_critical', isCritical ? 'danger' : 'go', WRENCH_ICON, T('修理圍欄', 'Repair enclosures'))] : []),
       ]),
     };
   }
@@ -3070,7 +3072,7 @@
       <div class="level-list" role="radiogroup" aria-label="${T('模組額外內容', 'Extra mod content')}">
         ${row(0, T('只有遊戲內容', 'Game only'), T('只顯示遊戲本身提供的內容', 'Only what the game itself provides'))}
         ${row(1, T('加上資訊', 'Add information'), T('食物與閒置提醒、可做數量、產能、倉庫分類、優勢與劣勢姿態', 'Food and idle alerts, how many you can make, gains, bank sorting, best and worst stance'))}
-        ${row(2, `${T('加上功能', 'Add features')}${WARN_ICON}`, T('進食策略、自動選擇姿態、全部收穫、修理危急圍欄、裝備解鎖所需物品；可能影響遊戲玩法', 'Eating strategy, automatic stance, harvest all, repair critical enclosures, equip what an entry needs; can affect gameplay'))}
+        ${row(2, `${T('加上功能', 'Add features')}${WARN_ICON}`, T('進食策略、自動選擇姿態、全部收穫、圍欄修理時機與修理、裝備解鎖所需物品；可能影響遊戲玩法', 'Eating strategy, automatic stance, harvest all, when to repair enclosures and doing so, equip what an entry needs; can affect gameplay'))}
       </div>
     </div>`;
   }

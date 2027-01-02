@@ -143,10 +143,13 @@ public class ExtraContentTests : IDisposable
         Assert.NotEmpty(information.Gains.Items);
         Assert.Contains(Monsters(information), m => m.BestFor.Count > 0);
         Assert.Null(information.RanchingSummary.CriticalRepair);
+        Assert.DoesNotContain(information.RanchingSummary.Issues, i => i.Kind == "repair_best");
 
         Assert.Equal(HttpStatusCode.OK, await Send(new { action = "extra_level", level = 2 }));
         Assert.Equal(HttpStatusCode.OK, await Send(new { action = "eat_mode", eatMode = "optimal" }));
-        Assert.NotNull((await Snapshot()).RanchingSummary.CriticalRepair);
+        var features = await Snapshot();
+        Assert.NotNull(features.RanchingSummary.CriticalRepair);
+        Assert.Contains(features.RanchingSummary.Issues, i => i.Kind == "repair_best");
         Assert.Equal(HttpStatusCode.OK, await Send(new { action = "farm_harvest_all" }));
         Assert.Contains("requiredGear\":{", await http.GetStringAsync("/api/skills"));
     }

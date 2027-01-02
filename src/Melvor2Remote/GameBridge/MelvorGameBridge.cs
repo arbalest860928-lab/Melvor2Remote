@@ -2013,8 +2013,8 @@ public sealed class MelvorGameBridge : IGameBridge
         if (_ranching == null) return CommandResult.Fail("Ranching unavailable.");
         if (!IsSkillUnlocked(_ranching)) return CommandResult.Fail("Skill is locked.");
         bool zh = IsChinese(GetLocale());
-        var plan = BuildCriticalRepair(out var enclosures, out var cost);
-        if (plan == null) return CommandResult.Fail(zh ? "目前沒有危急的圍欄" : "No enclosure is in a critical state.");
+        var plan = BuildRepair(out var enclosures, out var cost);
+        if (plan == null) return CommandResult.Fail(zh ? "目前沒有需要修理的圍欄" : "No enclosure needs a repair yet.");
         if (plan.PlanId != planId)
             return CommandResult.Fail(zh ? "圍欄狀況或費用已改變，請重新確認" : "The enclosures or costs changed. Please check again.");
         // Everything together must be affordable first, so it never pays for some and then runs out.
@@ -2027,8 +2027,19 @@ public sealed class MelvorGameBridge : IGameBridge
             : CommandResult.Fail(zh ? $"圍欄只修好 {done}/{enclosures.Count}，請在遊戲中確認" : $"Repaired only {done} of {enclosures.Count}. Please check in the game.");
     }
 
+    /// <summary>Every enclosure worth repairing, or only the critical ones when there is not enough for all.</summary>
+    private RepairPlanDto? BuildRepair(out List<ActiveRanchingEnclosure> enclosures, out InventoryWalletTransaction cost)
+    {
+        var all = BuildRepair(RepairPlanner.IsWorthRepairing, out enclosures, out cost);
+        if (all is null or { CanAfford: true }) return all;
+        var critical = BuildRepair(RepairPlanner.IsCritical, out var criticalEnclosures, out var criticalCost);
+        if (critical == null) return all;
+        (enclosures, cost) = (criticalEnclosures, criticalCost);
+        return critical;
+    }
+
     /// <param name="cost">All repairs as one transaction, to check that the whole plan can be paid. Never executed.</param>
-    private RepairPlanDto? BuildCriticalRepair(out List<ActiveRanchingEnclosure> enclosures, out InventoryWalletTransaction cost)
+    private RepairPlanDto? BuildRepair(Func<double, bool> include, out List<ActiveRanchingEnclosure> enclosures, out InventoryWalletTransaction cost)
     {
         var ranch = _ranching!.Passive;
         enclosures = new List<ActiveRanchingEnclosure>();
@@ -2039,7 +2050,7 @@ public sealed class MelvorGameBridge : IGameBridge
         {
             // An enclosure without animals does not wear down and nothing in it suffers.
             if (!land.IsPurchased || land.ActiveEnclosure is not { ActiveAnimals.Count: > 0 } enclosure) continue;
-            if (!RepairPlanner.IsCritical(enclosure.Maintenance)) continue;
+            if (!include(enclosure.Maintenance)) continue;
             enclosures.Add(enclosure);
             targets.Add((land.Land.Id, new RepairTargetDto
             {
@@ -3523,6 +3534,7 @@ public sealed class MelvorGameBridge : IGameBridge
             string name = enclosure.CurrentEnclosure.DisplayName?.Text ?? "";
             bool worn = enclosure.Maintenance <= AttentionLevel, hungry = enclosure.AvgHunger <= AttentionLevel;
             if (worn) s.Issues.Add(new EnclosureIssueDto { Name = name, Kind = RepairPlanner.IsCritical(enclosure.Maintenance) ? "critical" : "repair", Value = enclosure.Maintenance });
+            else if (RepairPlanner.IsWorthRepairing(enclosure.Maintenance)) s.Issues.Add(new EnclosureIssueDto { Name = name, Kind = "repair_best", Value = enclosure.Maintenance });
             if (hungry) s.Issues.Add(new EnclosureIssueDto { Name = name, Kind = "hungry", Value = enclosure.AvgHunger });
             // Low happiness follows from the two above; name it only when it has another cause.
             if (!worn && !hungry && (enclosure.AvgHappiness <= AttentionLevel || enclosure.AvgSatisfaction <= AttentionLevel))
@@ -3538,7 +3550,7 @@ public sealed class MelvorGameBridge : IGameBridge
             ranch.FoodConsumptionTimer.WaitTime / 1000.0);
         s.FeedSeconds = supply?.Seconds;
         s.IsFeedShort = supply?.NextMealShort ?? false;
-        s.CriticalRepair = BuildCriticalRepair(out _, out _);
+        s.CriticalRepair = BuildRepair(out _, out _);
         return s;
     }
 

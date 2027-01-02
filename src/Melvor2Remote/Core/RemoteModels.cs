@@ -829,7 +829,8 @@ public sealed class RanchingSummaryDto : PassiveSkillSummaryDto
     public bool RequiresAttention { get; set; } // The game's own marker.
     public int AnimalsWantingPets { get; set; }
     public List<EnclosureIssueDto> Issues { get; set; } = new();
-    public RepairPlanDto? CriticalRepair { get; set; } // Null when no enclosure is in a critical state.
+    /// <summary>Null when no enclosure is worth repairing yet. Named before it covered more than critical ones; kept for phone pages of other versions.</summary>
+    public RepairPlanDto? CriticalRepair { get; set; }
 }
 
 public sealed class RepairPlanDto
@@ -850,7 +851,7 @@ public sealed class RepairTargetDto
 public sealed class EnclosureIssueDto
 {
     public string Name { get; set; } = "";
-    public string Kind { get; set; } = ""; // critical | repair | hungry | unhappy
+    public string Kind { get; set; } = ""; // critical | repair | repair_best | hungry | unhappy
     public double Value { get; set; } // 0..1
 }
 

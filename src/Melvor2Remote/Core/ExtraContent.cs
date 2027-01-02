@@ -73,6 +73,7 @@ public static class ExtraContent
                 alert.Detail = "";
             }
             snap.RanchingSummary.CriticalRepair = null;
+            snap.RanchingSummary.Issues.RemoveAll(i => i.Kind == "repair_best");
         }
         if (level >= Information) return;
 
