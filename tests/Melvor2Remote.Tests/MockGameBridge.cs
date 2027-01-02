@@ -283,7 +283,7 @@ public sealed class MockGameBridge : IGameBridge
                     FeedSeconds = 190800,
                     RequiresAttention = true,
                     AnimalsWantingPets = 3,
-                    Issues = new() { new EnclosureIssueDto { Name = "雞舍", Kind = "critical", Value = 0.42 } },
+                    Issues = new() { new EnclosureIssueDto { Name = "雞舍", Kind = "repair_best", Value = 0.76 } },
                     CriticalRepair = CriticalPlan()
                 },
                 Tracker = !ShowsGameOnly ? null : new TrackerDto
@@ -1592,11 +1592,11 @@ public sealed class MockGameBridge : IGameBridge
     public List<string?> RepairRequests { get; } = new();
 
     private static RepairPlanDto? CriticalPlan() => RepairPlanner.Build(
-        new[] { ("land_1", new RepairTargetDto { Name = "雞舍", LandName = "北側草地", Maintenance = 0.42 }) },
+        new[] { ("land_1", new RepairTargetDto { Name = "雞舍", LandName = "北側草地", Maintenance = 0.76 }) },
         new[]
         {
-            new IngredientCostDto { Id = "bar_iron", Name = "鐵錠", IconUrl = "/api/icon/bar_iron", Required = 58, Available = 1200 },
-            new IngredientCostDto { Id = "gp", Name = "金幣", IconUrl = "/api/icon/gp", Required = 11600, Available = 125400, IsCurrency = true }
+            new IngredientCostDto { Id = "bar_iron", Name = "鐵錠", IconUrl = "/api/icon/bar_iron", Required = 1, Available = 1200 },
+            new IngredientCostDto { Id = "gp", Name = "金幣", IconUrl = "/api/icon/gp", Required = 1225, Available = 125400, IsCurrency = true }
         });
 
     public CommandResult ExecuteCommand(CommandRequest req)

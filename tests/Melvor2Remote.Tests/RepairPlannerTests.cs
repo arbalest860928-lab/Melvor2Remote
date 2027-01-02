@@ -17,7 +17,23 @@ public class RepairPlannerTests
         Assert.Equal(critical, RepairPlanner.IsCritical(maintenance));
 
     [Fact]
-    public void NoPlanWithoutCriticalEnclosures() =>
+    public void BestMomentIsTheLastWearStepBeforeAnimalsLoseHappiness()
+    {
+        // Wears down the way the game does, so rounding errors add up as they do there.
+        double maintenance = 1, before;
+        do
+        {
+            before = maintenance;
+            maintenance -= 0.01;
+            if (maintenance >= 0.75 && maintenance - 0.01 >= 0.75) Assert.False(RepairPlanner.IsWorthRepairing(maintenance));
+        } while (maintenance >= 0.75);
+        Assert.Equal(0.76, before, 6);
+        Assert.True(RepairPlanner.IsWorthRepairing(before));
+        Assert.True(RepairPlanner.IsWorthRepairing(maintenance));
+    }
+
+    [Fact]
+    public void NoPlanWithoutEnclosures() =>
         Assert.Null(RepairPlanner.Build(Array.Empty<(string, RepairTargetDto)>(), Array.Empty<IngredientCostDto>()));
 
     [Fact]
