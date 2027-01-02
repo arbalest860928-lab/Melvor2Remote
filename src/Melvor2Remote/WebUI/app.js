@@ -1466,8 +1466,6 @@
   }
 
   const CARET_ICON = '<svg class="caret" viewBox="0 0 8 8" aria-hidden="true"><path d="M1 2.5h6L4 6Z" fill="currentColor"/></svg>';
-  const PLUS_ICON = '<svg viewBox="0 0 12 12" aria-hidden="true"><path stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M1.500 6h9M6 1.500v9"/></svg>';
-  const MINUS_ICON = '<svg viewBox="0 0 12 12" aria-hidden="true"><path stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M1.500 6h9"/></svg>';
   const BEST_ICON = '<svg viewBox="0 0 12 12" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M2.500 6 6 2.500 9.500 6M2.500 10 6 6.500 9.500 10"/></svg>';
   const SWAP_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M2 5.5h11M10.5 3 13 5.5 10.5 8M14 10.5H3M5.5 8 3 10.5 5.5 13"/></svg>';
   const SLIDERS_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M2 5h5M11 5h3M2 11h2M8 11h6"/><circle cx="9" cy="5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="6" cy="11" r="1.8" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>';
@@ -2025,11 +2023,11 @@
             const canOpen = hasDetails(rec);
             const open = canOpen && state.openDetails.has(rec.id);
             const equip = locked ? renderEquipRequired(rec) : '';
-            html += `<div class="card ${locked ? 'is-locked' : ''} ${equip ? 'can-equip' : ''} ${canOpen ? 'can-open' : ''} ${open ? 'is-open' : ''}" data-key="rec:${esc(rec.id)}">
-              ${rec.isBestXp && showsExtra(EXTRA_INFO) ? `<span class="best-xp" title="${T('目前能進行的項目中，平均每秒經驗最多', 'Most XP per second of what you can start now')}">${BEST_ICON}XP</span>` : ''}
+            const bestXp = rec.isBestXp && showsExtra(EXTRA_INFO) ? `<span class="best-xp" title="${T('目前能進行的項目中，平均每秒經驗最多', 'Most XP per second of what you can start now')}">${BEST_ICON}XP</span>` : '';
+            html += `<div class="card skill-card ${locked ? 'is-locked' : ''} ${equip ? 'can-equip' : ''} ${open ? 'is-open' : ''}" data-key="rec:${esc(rec.id)}">
               <div class="recipe-row">
                 <div class="row grow"><span class="icon-tile md">${renderEntryIcon(rec)}</span><div class="grow">
-                  <div class="bold">${esc(rec.name)}</div>
+                  <div class="bold">${esc(rec.name)}${canOpen ? `<button type="button" class="card-toggle" data-open-rec="${esc(rec.id)}" aria-expanded="${open}" aria-label="${esc(rec.name)} ${T('詳細資訊', 'Details')}">${CARET_ICON}</button>` : ''}${bestXp}</div>
                   ${locked ? renderUnlockConditions(rec.unlockConditions) : rec.fishing ? renderFishingSpot(rec) : rec.constellation ? ''
                     : rec.agility ? (rec.itemInfo?.ingredients?.length ? renderRecipeCountLines({ ...rec.itemInfo, owned: null }, T('可跑', 'Runs')) : '')
                     : renderRecipeCountLines(rec.itemInfo)}
@@ -2042,7 +2040,6 @@
                   : `<button type="button" class="pill-btn sm go" data-start-skill="${esc(skill.id)}" data-start-cat="${esc(cat.id)}" data-start-rec="${esc(rec.id)}">${T('開始', 'Start')}</button>`}
               </div>
               ${rec.fishing ? renderPriorityPicker(rec) : ''}${rec.trap ? renderTrapPicker(rec, skill.traps || []) : ''}${rec.agility ? renderCourse(rec) : ''}${rec.constellation ? renderConstellation(rec) : ''}
-              ${canOpen ? `<button type="button" class="drawer-btn" data-open-rec="${esc(rec.id)}" aria-expanded="${open}" aria-label="${T('詳細資訊', 'Details')}">${open ? MINUS_ICON : PLUS_ICON}</button>` : ''}
             </div>${open ? renderDetails(rec) : ''}`;
           }
         }
@@ -2250,8 +2247,9 @@
 
     if (state.combatSub === 'fight') {
       const detailsOpen = !!c.details && state.openDetails.has(COMBAT_DRAWER);
-      html += `<div class="card ${c.details ? 'can-open' : ''} ${detailsOpen ? 'is-open' : ''}" data-key="fight-card">${renderDualHpBars(c)}${renderEatControls(c)}
-        ${c.details ? `<button type="button" class="drawer-btn" data-combat-drawer aria-expanded="${detailsOpen}" aria-label="${T('詳細資訊', 'Details')}">${detailsOpen ? MINUS_ICON : PLUS_ICON}</button>` : ''}
+      html += `<div class="card fight-card ${detailsOpen ? 'is-open' : ''}" data-key="fight-card">
+        ${c.details ? `<div class="hp-toggle-area">${renderDualHpBars(c)}<button type="button" class="hp-toggle" data-combat-drawer aria-expanded="${detailsOpen}" aria-label="${T('詳細資訊', 'Details')}"></button></div>` : renderDualHpBars(c)}
+        ${renderEatControls(c)}
       </div>${detailsOpen ? renderCombatDetails(c.details) : ''}`;
 
       // Full-width Stance rows (name and matchup left, skill icons + % and bonuses right; a side with one line is centred).
@@ -2284,9 +2282,9 @@
       const xpSkills = (c.combatSkills || []).filter((sk) => !xpFolded || sk.isGaining);
       html += foldHeader('xp', T('戰鬥技能經驗', 'Combat XP'));
       if (xpSkills.length) {
-        html += `<div class="card">`;
+        html += `<div class="card combat-xp-card">`;
         for (const sk of xpSkills) {
-          html += `<div style="margin-bottom:8px">
+          html += `<div>
             <div class="row-between">
               <div class="row">${imgTag(sk.iconUrl, 'game-icon sm')}<span class="${sk.isGaining ? 'bold' : ''}">${esc(sk.name)} Lv.${sk.level}</span></div>
               ${sk.isGaining ? `<span class="small muted">${T('再', '')} ${fmt(sk.xpToNext)} XP ${T('升級', 'to next')}</span>` : ''}
@@ -2310,7 +2308,7 @@
           const enemies = area.enemies || [];
           const canFold = enemies.length > 0;
           const open = !canFold || state.openAreas.has(area.id);
-          html += `<div class="card ${area.isLocked ? 'is-locked' : ''}">
+          html += `<div class="card area-card ${canFold ? 'can-fold' : ''} ${open && canFold ? 'is-unfolded' : ''} ${area.isLocked ? 'is-locked' : ''}">
             ${canFold ? `<button type="button" class="area-head" data-area="${esc(area.id)}" aria-expanded="${open}">
               <strong>${esc(area.name)}</strong>${renderBestIcons(enemies)}
               <span class="area-side">${!open && enemies.some((en) => en.isFighting) ? `<span class="green">${T('戰鬥中', 'Fighting')}</span>` : ''}<span class="area-caret" aria-hidden="true">${open ? '▲' : '▼'}</span></span>
