@@ -2465,7 +2465,8 @@
     } catch { }
   }
 
-  function openFoodMenu(anchor) {
+  // Only choosing a food closes the menu. The switches stay in view and show their new state in place.
+  function openFoodMenu(anchor, isOpen = false) {
     const c = state.snapshot?.combat;
     const skillId = anchor.dataset.foodSkill || null;
     const own = skillId && state.skills?.skills.find((s) => s.id === skillId)?.food;
@@ -2492,12 +2493,17 @@
           <span class="eat-stats green">×${fmt(f.quantity)} · +${fmt(f.healAmount)} HP</span>
         </button>`;
       }).join(''));
-    openDropdown(anchor, T('選擇食物', 'Select Food'), html);
+    const box = document.getElementById('dropdown');
+    if (isOpen) box.querySelector('.food-menu').innerHTML = html;
+    else openDropdown(anchor, T('選擇食物', 'Select Food'), `<div class="food-menu">${html}</div>`);
     document.querySelectorAll('[data-food-toggle]').forEach((b) => on(b, 'click', async () => {
       const flag = b.getAttribute('aria-checked') !== 'true';
       const isNext = b.dataset.foodToggle === 'food_auto_next';
-      closeDropdown();
-      if (!await sendCommand({ action: b.dataset.foodToggle, flag }, true)) return;
+      b.disabled = true;
+      const ok = await sendCommand({ action: b.dataset.foodToggle, flag }, true);
+      // The menu may have been closed, or another one opened, before the answer came.
+      if (b.isConnected && !document.getElementById('dropdown-layer').classList.contains('hidden')) openFoodMenu(anchor, true);
+      if (!ok) return;
       if (!flag) showToast(isNext ? T('已停用自動換下一項食物', 'Automatic next food is off') : T('已停用食物耗盡時停止', 'Stopping without food is off'));
       // Explained on switching it on, like the eating strategies.
       else showToast(isNext
