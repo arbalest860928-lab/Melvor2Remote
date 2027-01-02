@@ -1127,7 +1127,20 @@
       seconds(d.intervalSeconds, d.maxIntervalSeconds) + (d.batchSize > 1 ? ` ×${d.batchSize}` : ''), hunting);
     if (hunting) add(T('誘捕', 'Trapping'), icons.interval, seconds(d.trapSeconds, d.maxTrapSeconds), true);
     if (showsExtra(EXTRA_INFO) && d.xpPerSecond != null) add(T('XP/秒', 'XP/s'), null, `+${fmtRate(d.xpPerSecond)}`, true, 'is-extra');
-    return `<div class="card-drawer" data-key="drawer:${esc(rec.id)}">${cells.join('')}</div>`;
+    return `<div class="card-drawer" data-key="drawer:${esc(rec.id)}">${cells.join('')}${d.loot?.length ? renderLoot(d.loot) : ''}</div>`;
+  }
+
+  // Two decimals, and more for very small chances, as the game writes them.
+  const fmtLootChance = (chance) => `${Number((chance * 100).toFixed(chance >= 0.001 || chance <= 0 ? 2 : chance >= 0.0001 ? 3 : 4))}%`;
+
+  // What a theft can give, as in the game's rewards window: how likely each table gives something, and under it how
+  // its items share that chance. Common and rare stand side by side.
+  function renderLoot(loot) {
+    const labels = { common: T('普通', 'Common'), rare: T('稀有', 'Rare'), completion: T('完成獎勵', 'Reward') };
+    const item = (i, chance) => `<div class="loot-item">${imgTag(i.iconUrl, 'game-icon sm')}<div class="loot-name">${esc(i.name)}</div>
+      <div class="loot-numbers"><span>×${dropQuantity(i)}</span><strong>${fmtLootChance(chance)}</strong></div></div>`;
+    return `<div class="drawer-loot">${loot.map((table) => `<div class="loot-table ${table.kind}">${table.kind === 'currency' ? table.drops.map((i) => item(i, table.chance)).join('')
+      : `<div class="loot-head"><span>${labels[table.kind]}</span>${table.kind === 'completion' ? '' : `<strong>${fmtLootChance(table.chance)}</strong>`}</div>${table.drops.map((i) => item(i, i.chance)).join('')}`}</div>`).join('')}</div>`;
   }
 
   function renderAmountRows(label, items, right = () => '') {
