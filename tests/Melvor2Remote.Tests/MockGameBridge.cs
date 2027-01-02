@@ -1333,9 +1333,30 @@ public sealed class MockGameBridge : IGameBridge
                                 Name = "自動進食 II",
                                 Description = "提高自動進食效率",
                                 IsUpgrade = true,
+                                Effects = new() { "自動進食門檻 +10%" },
                                 IsLocked = true,
                                 UnlockConditions = new() { "已購買自動進食 I", "總等級達到 250" },
                                 UnitCosts = new() { new IngredientCostDto { Id = "gp", Name = "GP", Required = 500000, Available = _gold, IsCurrency = true } }
+                            },
+                            new ShopPurchaseDto
+                            {
+                                Id = "auto_eat_t1",
+                                Name = "自動進食 I",
+                                IsUpgrade = true,
+                                IsPurchased = true,
+                                BuyLimit = 1,
+                                PurchasedCount = 1,
+                                Effects = new() { "自動進食門檻 +20%" },
+                                UnitCosts = new() { new IngredientCostDto { Id = "gp", Name = "GP", Required = 100000, Available = _gold, IsCurrency = true } }
+                            },
+                            new ShopPurchaseDto
+                            {
+                                Id = "iron_axe",
+                                Name = "鐵斧",
+                                BuyLimit = 0,
+                                MaxAffordable = 1,
+                                Provides = new() { new ShopProvidedDto { Name = "鐵斧", Quantity = 1, Effects = new() { "伐木間隔 -5%" } } },
+                                UnitCosts = new() { new IngredientCostDto { Id = "gp", Name = "GP", Required = 2000, Available = _gold, IsCurrency = true } }
                             }
                         }
                     }
