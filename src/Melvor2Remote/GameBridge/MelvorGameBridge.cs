@@ -79,6 +79,11 @@ public sealed class MelvorGameBridge : IGameBridge
     private readonly StanceController _stances = new();
     private readonly MonsterAdvisor _monsters;
     private string _lastStanceError = "";
+    private string _lastFoodGuardError = "";
+    private readonly Dictionary<ActionComponent, FoodComponent> _foodOwners = new();
+    private (FoodComponent?, FoodItem?, int Hp, object? Enemy) _lastOfflineFoodCheck;
+    private FoodItem? _anyFood;
+    private (string Name, string Tab)? _stoppedWithoutFood; // What was stopped, until something else is started.
     private string _lastDetailsError = "";
     private string _lastAdviceError = "";
     private readonly IconCache _icons;
@@ -200,6 +205,14 @@ public sealed class MelvorGameBridge : IGameBridge
             try { _combat.Player.Health.Damaged -= OnPlayerDamaged; } catch { }
             try { _combat.Action.Ticked -= OnCombatTicked; } catch { }
         }
+        foreach (var action in _foodOwners.Keys)
+        {
+            try { action.Ticked -= OnFoodOwnerTicked; } catch { }
+        }
+        _foodOwners.Clear();
+        _lastOfflineFoodCheck = default;
+        _anyFood = null;
+        _stoppedWithoutFood = null;
 
         _bank = null;
         _combat = null;
@@ -250,6 +263,11 @@ public sealed class MelvorGameBridge : IGameBridge
 
                 if (HasActiveSkillAction(entity) || entity is FarmingEntity)
                     _skillEntities.Add(entity);
+
+                // Only what can hurt the player has food of its own: combat, Agility and Thieving.
+                if (entity.Components.Values.OfType<FoodComponent>().FirstOrDefault() is { } food
+                    && entity.Components.Values.OfType<ActionComponent>().FirstOrDefault() is { } foodAction)
+                    _foodOwners[foodAction] = food;
             }
 
             if (navOrder.Count > 0)
@@ -269,6 +287,7 @@ public sealed class MelvorGameBridge : IGameBridge
                 _combat.Player.Health.Damaged += OnPlayerDamaged;
                 _combat.Action.Ticked += OnCombatTicked;
             }
+            foreach (var action in _foodOwners.Keys) action.Ticked += OnFoodOwnerTicked;
         }
         catch (Exception ex)
         {
@@ -301,6 +320,93 @@ public sealed class MelvorGameBridge : IGameBridge
         _lastOfflineCheck = current;
         TickAutoEat(_boundGame);
     }
+
+    private void OnFoodOwnerTicked(object? sender, ActionTickedEventArgs e)
+    {
+        if (_combat == null || sender is not ActionComponent action || !_foodOwners.TryGetValue(action, out var food)) return;
+        try
+        {
+            if (FoodGuard.HasFood(food)) return;
+            var (switchFood, stop) = _config.Read(static c => (ExtraContent.SwitchesFood(c), ExtraContent.StopsWithoutFood(c)));
+            if (!switchFood && !stop) return;
+
+            // Hours of ticks are replayed at once after offline time: look again only when something changed.
+            if (System.Environment.CurrentManagedThreadId != _mainThreadId)
+            {
+                var current = (food, food.SelectedFood, _combat.Player.Health.Current, (object?)_combat.Enemy.Enemy);
+                if (current == _lastOfflineFoodCheck) return;
+                _lastOfflineFoodCheck = current;
+            }
+
+            if (FoodGuard.Tick(food, action, _combat.Player.Health, switchFood, stop, () => EatingLineHp(food)) != FoodGuard.Outcome.Stopped) return;
+            _stoppedWithoutFood = (action.Entity.DisplayName?.Text ?? "", food == _combat.Food ? "combat" : "skills");
+            _log($"Stopped {action.Entity.Id}: no food left and health at the eating line.");
+        }
+        catch (Exception ex)
+        {
+            if (ex.Message == _lastFoodGuardError) return;
+            _lastFoodGuardError = ex.Message;
+            _log($"Food check skipped: {ex.Message}");
+        }
+    }
+
+    /// <summary>The game's own eating line with the shop's upgrades, as a share of health. The game only works it out while food is chosen.</summary>
+    private double GameEatingLine(FoodComponent food)
+    {
+        double line = food.BaseAutoEatThreshold;
+        if (food.Stats != null) line = food.Stats.AutoEatThreshold.Value;
+        else if (AnyFood() is { } any)
+        {
+            var stats = food.CreateStats(any);
+            try { line = stats.AutoEatThreshold.Value; }
+            finally { stats.Destroy(); }
+        }
+        return food == _combat?.Food ? _autoEat.GameThreshold(line) : line;
+    }
+
+    private FoodItem? AnyFood()
+    {
+        if (_anyFood != null || _boundGame == null) return _anyFood;
+        foreach (var item in _boundGame.Data.GetDataRegistryOutput<Item>().GetAllObjects())
+            if (item.Capabilities.TryGet<FoodCapability>(out var capability)) return _anyFood = new FoodItem(item, capability);
+        return null;
+    }
+
+    /// <summary>The health at or below which this owner eats. The mod's eating strategies only apply to combat.</summary>
+    private int EatingLineHp(FoodComponent food)
+    {
+        if (_combat == null) return 0;
+        int maxHp = Math.Max(1, _combat.Player.Health.Max);
+        double gameLine = GameEatingLine(food);
+        if (food != _combat.Food) return (int)Math.Round(gameLine * maxHp);
+        var cfg = _config.Snapshot();
+        ReadEnemyDamageProfile(_combat, out int maxHit, out double critChance, out double critMult);
+        return AutoEatPlanner.Compute(ParseEatMode(cfg.AutoEatMode), cfg.CustomAutoEatPercent, _combat.Player.Health.Current, maxHp,
+            maxHit, critChance, critMult, 0, gameLine, 1.0, 1.0).TriggerHp;
+    }
+
+    /// <summary>Told until something is started again, as the player was probably away when it happened.</summary>
+    private AlertDto? BuildFoodStopAlert(Game game, bool zh)
+    {
+        if (_stoppedWithoutFood is not { } stopped) return null;
+        if (game.ActionManager.ActiveActions.Count > 0)
+        {
+            _stoppedWithoutFood = null;
+            return null;
+        }
+        return new AlertDto
+        {
+            Id = "food_stop",
+            Severity = "danger",
+            Title = zh ? "食物耗盡，已自動停止" : "Out of food, stopped automatically",
+            Detail = stopped.Name,
+            ActionTab = stopped.Tab
+        };
+    }
+
+    /// <summary>With another food to switch to, a small rest of this one needs no attention.</summary>
+    private bool HasFoodToSwitchTo(FoodComponent food) =>
+        _config.Read(ExtraContent.SwitchesFood) && FoodGuard.FindNext(food) != null;
 
     private void OnBankItemQuantityChanged(object? sender, ItemQuantityChangedEventArgs e)
     {
@@ -398,7 +504,7 @@ public sealed class MelvorGameBridge : IGameBridge
                 {
                     alerts.Add(new AlertDto { Id = "no_food", Severity = "danger", Title = zh ? "食物已耗盡" : "Out of food", Detail = zh ? "戰鬥中沒有可用食物" : "No food equipped during combat", ActionTab = "combat" });
                 }
-                else if (foodQty < 10)
+                else if (foodQty < 10 && !HasFoodToSwitchTo(_combat.Food))
                 {
                     string fName = SafePlural(selFood.Item.DisplayName, foodQty);
                     alerts.Add(new AlertDto { Id = "low_food", Severity = "warn", Title = zh ? "食物數量偏低" : "Low food", Detail = $"{fName} ×{foodQty}", ActionTab = "combat" });
@@ -414,7 +520,11 @@ public sealed class MelvorGameBridge : IGameBridge
                 }
             }
 
-            if (game.ActionManager.ActiveActions.Count == 0)
+            var foodStop = BuildFoodStopAlert(game, zh);
+            if (foodStop != null) alerts.Add(foodStop);
+
+            // Being told why it stopped also says that it is idle, unless that kind of notification is off.
+            if (game.ActionManager.ActiveActions.Count == 0 && (foodStop == null || !_config.Read(static c => c.DiscordNotifyCombat)))
             {
                 alerts.Add(new AlertDto { Id = "idle", Severity = "warn", Title = zh ? "角色目前閒置" : "Character is idle", Detail = zh ? "前往技能或戰鬥開始活動" : "Start a skill or fight", ActionTab = "skills" });
             }
@@ -493,6 +603,7 @@ public sealed class MelvorGameBridge : IGameBridge
 
             BuildActiveActivities(game, snap.ActiveActivities);
             snap.Combat = BuildCombatSnapshot(game, zh);
+            if (BuildFoodStopAlert(game, zh) is { } foodStop) snap.Alerts.Add(foodStop);
             BuildAlerts(snap, zh);
             if (_config.Snapshot().ExtraContentLevel is not >= ExtraContent.Information) snap.Tracker = BuildTracker(game);
             return snap;
@@ -1162,6 +1273,8 @@ public sealed class MelvorGameBridge : IGameBridge
                     "eat_once" => CmdEatOnce(req.SkillId),
                     "eat_mode" => CmdEatMode(req),
                     "select_food" => CmdSelectFood(game, req.SkillId, req.ItemId),
+                    "food_auto_next" => CmdFoodAutoNext(req.Flag),
+                    "food_auto_stop" => CmdFoodAutoStop(req.Flag),
                     "select_stance" => CmdSelectStance(req.StanceId),
                     "stance_mode" => CmdStanceMode(game, req.StanceMode),
                     "start_fight" => CmdStartFight(req.AreaId, req.EnemyId, req.DungeonId),
@@ -1276,6 +1389,18 @@ public sealed class MelvorGameBridge : IGameBridge
             return CommandResult.Fail("Food item not found.");
         food.SelectFood(item);
         return CommandResult.Success($"Selected {SafePlural(item.DisplayName, 1)}.");
+    }
+
+    private CommandResult CmdFoodAutoNext(bool enabled)
+    {
+        _config.Update(c => c.AutoNextFood = enabled);
+        return CommandResult.Success(enabled ? "Next food is automatic." : "Next food is manual.");
+    }
+
+    private CommandResult CmdFoodAutoStop(bool enabled)
+    {
+        _config.Update(c => c.StopWithoutFood = enabled);
+        return CommandResult.Success(enabled ? "Stops when food runs out." : "Goes on when food runs out.");
     }
 
     private CommandResult CmdSelectStance(string? stanceId)
@@ -2312,13 +2437,13 @@ public sealed class MelvorGameBridge : IGameBridge
         {
             if (c.SelectedFood == null || c.SelectedFood.Quantity <= 0)
                 snap.Alerts.Add(new AlertDto { Id = "no_food", Severity = "danger", Title = zh ? "食物已耗盡" : "Out of food", Detail = zh ? "戰鬥中沒有可用食物" : "No food equipped during combat", ActionTab = "combat" });
-            else if (c.SelectedFood.Quantity < 10)
+            else if (c.SelectedFood.Quantity < 10 && !HasFoodToSwitchTo(_combat!.Food))
                 snap.Alerts.Add(new AlertDto { Id = "low_food", Severity = "warn", Title = zh ? "食物數量偏低" : "Low food", Detail = $"{c.SelectedFood.Name} ×{c.SelectedFood.Quantity}", ActionTab = "combat" });
             if (c.CanBeOneShot)
                 snap.Alerts.Add(new AlertDto { Id = "oneshot", Severity = "danger", Title = zh ? "單擊致死警告" : "One-shot risk", Detail = zh ? $"敵人最大傷害 {c.EnemyMaxHitInclCrit} ≥ 最大血量 {c.PlayerMaxHp}" : $"Enemy hit {c.EnemyMaxHitInclCrit} ≥ Max HP {c.PlayerMaxHp}", ActionTab = "combat" });
         }
 
-        if (snap.ActiveActivities.Count == 0)
+        if (snap.ActiveActivities.Count == 0 && snap.Alerts.All(a => a.Id != "food_stop"))
             snap.Alerts.Add(new AlertDto { Id = "idle", Severity = "warn", Title = zh ? "角色目前閒置" : "Character is idle", Detail = zh ? "前往技能或戰鬥開始活動" : "Start a skill or fight", ActionTab = "skills" });
 
         if (snap.BankSummary.MaxSlots > 0 && snap.BankSummary.UsedSlots >= snap.BankSummary.MaxSlots)
@@ -2426,9 +2551,8 @@ public sealed class MelvorGameBridge : IGameBridge
         selected = null;
         var foods = new List<FoodSlotDto>();
         if (_bank == null) return foods;
-        foreach (var stack in _bank.Inventory.Stacks)
+        foreach (var stack in FoodGuard.ListFoods(food))
         {
-            if (stack.Quantity <= 0 || stack.Item == null) continue;
             if (!stack.Item.Capabilities.TryGet<FoodCapability>(out var fc)) continue;
             var stats = food.CreateStats(new FoodItem(stack.Item, fc));
             int heal, autoHeal;
@@ -2443,6 +2567,7 @@ public sealed class MelvorGameBridge : IGameBridge
                 Quantity = stack.Quantity,
                 HealAmount = heal,
                 AutoEatHealAmount = autoHeal,
+                IsHidden = stack.IsHidden,
                 Effects = ExtractModifierDescriptions(fc.Bonuses?.Modifiers)
             };
             foods.Add(dto);
@@ -2456,8 +2581,7 @@ public sealed class MelvorGameBridge : IGameBridge
         var food = entity.Components.Values.OfType<FoodComponent>().FirstOrDefault();
         if (food == null || _combat == null) return null;
         var dto = new SkillFoodDto { Options = BuildFoods(food, out var selected), Selected = selected };
-        if (selected != null && food.Stats != null)
-            dto.AutoEatHp = (int)Math.Round(food.Stats.AutoEatThreshold.Value * _combat.Player.Health.Max);
+        if (selected != null || _config.Read(ExtraContent.StopsWithoutFood)) dto.AutoEatHp = EatingLineHp(food);
         return dto;
     }
 
@@ -2547,8 +2671,8 @@ public sealed class MelvorGameBridge : IGameBridge
 
         var foods = BuildFoods(_combat.Food, out var selectedFood);
 
-        double vanillaThreshold = _combat.Food.BaseAutoEatThreshold;
-        double vanillaLimit = _combat.Food.BaseAutoEatLimit;
+        double vanillaThreshold = GameEatingLine(_combat.Food);
+        double vanillaLimit = _combat.Food.Stats?.AutoEatLimit.Value ?? _combat.Food.BaseAutoEatLimit;
         double autoEff = _combat.Food.Stats?.AutoEatEfficiency.Value ?? 1.0;
 
         var plan = AutoEatPlanner.Compute(
@@ -2603,7 +2727,11 @@ public sealed class MelvorGameBridge : IGameBridge
             },
             SelectedFood = selectedFood,
             AvailableFoods = foods,
-            IsStanceAutomatic = ExtraContent.PicksStance(cfg)
+            IsStanceAutomatic = ExtraContent.PicksStance(cfg),
+            IsNextFoodAutomatic = ExtraContent.SwitchesFood(cfg),
+            StopsWithoutFood = ExtraContent.StopsWithoutFood(cfg),
+            SkillFoodIds = _foodOwners.Where(o => o.Value != _combat.Food && o.Value.SelectedFood != null)
+                .ToDictionary(o => o.Key.Entity.Id, o => o.Value.SelectedFood!.Item.Id)
         };
 
         // Stances & Combat Skill XP

@@ -22,6 +22,10 @@ public sealed class RemoteConfigData
     public string PausedAutoEatMode { get; set; } = "";
     /// <summary>Kept while the level is too low for it; see <see cref="ExtraContent.PicksStance"/>.</summary>
     public bool AutoStance { get; set; }
+    /// <summary>Takes the next food when the chosen one runs out. Shared by everything that uses food; see <see cref="ExtraContent.SwitchesFood"/>.</summary>
+    public bool AutoNextFood { get; set; }
+    /// <summary>Stops what costs health when no food is left; see <see cref="ExtraContent.StopsWithoutFood"/>.</summary>
+    public bool StopWithoutFood { get; set; }
     public int GainsWindowMinutes { get; set; } = 60;
     /// <summary>See <see cref="ExtraContent"/>. Null only while loading a file from before levels existed.</summary>
     public int? ExtraContentLevel { get; set; }
@@ -120,6 +124,8 @@ public sealed class RemoteConfig
                 CustomAutoEatPercent = _data.CustomAutoEatPercent,
                 PausedAutoEatMode = _data.PausedAutoEatMode,
                 AutoStance = _data.AutoStance,
+                AutoNextFood = _data.AutoNextFood,
+                StopWithoutFood = _data.StopWithoutFood,
                 GainsWindowMinutes = _data.GainsWindowMinutes,
                 ExtraContentLevel = _data.ExtraContentLevel,
                 DiscordEnabled = _data.DiscordEnabled,
@@ -136,6 +142,12 @@ public sealed class RemoteConfig
                 }).ToList()
             };
         }
+    }
+
+    /// <summary>Reads a few settings without copying all of them, for code that runs on every tick of the game.</summary>
+    public T Read<T>(Func<RemoteConfigData, T> read)
+    {
+        lock (_lock) return read(_data);
     }
 
     public void Update(Action<RemoteConfigData> mutate)
@@ -164,6 +176,8 @@ public sealed class RemoteConfig
             CustomAutoEatPercent = _data.CustomAutoEatPercent,
             PausedAutoEatMode = _data.PausedAutoEatMode,
             AutoStance = _data.AutoStance,
+            AutoNextFood = _data.AutoNextFood,
+            StopWithoutFood = _data.StopWithoutFood,
             GainsWindowMinutes = _data.GainsWindowMinutes,
             ExtraContentLevel = _data.ExtraContentLevel,
             DiscordEnabled = _data.DiscordEnabled,
