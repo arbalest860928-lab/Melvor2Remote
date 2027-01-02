@@ -202,7 +202,12 @@ public sealed class CombatSnapshotDto
     public AutoEatStatusDto AutoEat { get; set; } = new();
 
     public FoodSlotDto? SelectedFood { get; set; }
+    /// <summary>In the order of the game's own food list.</summary>
     public List<FoodSlotDto> AvailableFoods { get; set; } = new();
+    /// <summary>The mod takes the next food when one runs out, and stops once all is gone. Also applies to skills that use food.</summary>
+    public bool IsFoodOptimal { get; set; }
+    /// <summary>The food each skill has chosen, by skill id, as the skill list is refreshed less often.</summary>
+    public Dictionary<string, string> SkillFoodIds { get; set; } = new();
     public List<StanceDto> Stances { get; set; } = new();
     /// <summary>The mod picks the stance with the best chance to hit each enemy.</summary>
     public bool IsStanceAutomatic { get; set; }
@@ -274,6 +279,8 @@ public sealed class FoodSlotDto
     public int Quantity { get; set; }
     public int HealAmount { get; set; }
     public int AutoEatHealAmount { get; set; }
+    /// <summary>Hidden in the game's food list, so never chosen automatically.</summary>
+    public bool IsHidden { get; set; }
     public List<string> Effects { get; set; } = new();
 }
 
@@ -511,7 +518,7 @@ public sealed class SkillFoodDto
 {
     public FoodSlotDto? Selected { get; set; }
     public List<FoodSlotDto> Options { get; set; } = new();
-    /// <summary>The game eats by itself at or below this health. 0 while no food is chosen.</summary>
+    /// <summary>The game eats by itself at or below this health, and the mod may stop there without food. 0 while neither applies.</summary>
     public int AutoEatHp { get; set; }
 }
 

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Melvor2Remote.Core;
 
@@ -22,6 +23,11 @@ public sealed class RemoteConfigData
     public string PausedAutoEatMode { get; set; } = "";
     /// <summary>Kept while the level is too low for it; see <see cref="ExtraContent.PicksStance"/>.</summary>
     public bool AutoStance { get; set; }
+    /// <summary>Shared by everything that uses food; see <see cref="ExtraContent.ManagesFood"/>.</summary>
+    public bool OptimalFood { get; set; }
+    /// <summary>Test builds had two switches for what <see cref="OptimalFood"/> does. Only read while loading.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? AutoNextFood { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? StopWithoutFood { get; set; }
     public int GainsWindowMinutes { get; set; } = 60;
     /// <summary>See <see cref="ExtraContent"/>. Null only while loading a file from before levels existed.</summary>
     public int? ExtraContentLevel { get; set; }
@@ -71,6 +77,8 @@ public sealed class RemoteConfig
                     // Anything but an explicit choice of the mod's own modes means the game's own eating rules.
                     if (loaded.AutoEatMode is not ("optimal" or "custom")) loaded.AutoEatMode = "default";
                     if (loaded.PausedAutoEatMode is not ("optimal" or "custom")) loaded.PausedAutoEatMode = "";
+                    loaded.OptimalFood |= loaded.AutoNextFood == true || loaded.StopWithoutFood == true;
+                    loaded.AutoNextFood = loaded.StopWithoutFood = null;
                     loaded.GainsWindowMinutes = Math.Clamp(loaded.GainsWindowMinutes, 1, 1440);
                     loaded.DiscordWebhookUrl ??= "";
                     loaded.ExtraContentLevel = Math.Clamp(loaded.ExtraContentLevel ?? ExtraContent.LevelBeforeLevelsExisted, ExtraContent.GameOnly, ExtraContent.Features);
@@ -120,6 +128,7 @@ public sealed class RemoteConfig
                 CustomAutoEatPercent = _data.CustomAutoEatPercent,
                 PausedAutoEatMode = _data.PausedAutoEatMode,
                 AutoStance = _data.AutoStance,
+                OptimalFood = _data.OptimalFood,
                 GainsWindowMinutes = _data.GainsWindowMinutes,
                 ExtraContentLevel = _data.ExtraContentLevel,
                 DiscordEnabled = _data.DiscordEnabled,
@@ -136,6 +145,12 @@ public sealed class RemoteConfig
                 }).ToList()
             };
         }
+    }
+
+    /// <summary>Reads a few settings without copying all of them, for code that runs on every tick of the game.</summary>
+    public T Read<T>(Func<RemoteConfigData, T> read)
+    {
+        lock (_lock) return read(_data);
     }
 
     public void Update(Action<RemoteConfigData> mutate)
@@ -164,6 +179,7 @@ public sealed class RemoteConfig
             CustomAutoEatPercent = _data.CustomAutoEatPercent,
             PausedAutoEatMode = _data.PausedAutoEatMode,
             AutoStance = _data.AutoStance,
+            OptimalFood = _data.OptimalFood,
             GainsWindowMinutes = _data.GainsWindowMinutes,
             ExtraContentLevel = _data.ExtraContentLevel,
             DiscordEnabled = _data.DiscordEnabled,

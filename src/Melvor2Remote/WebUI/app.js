@@ -1502,10 +1502,12 @@
       ? `<span class="eat-name">${esc(food.name)}</span><span class="eat-stats">${stats}</span>`
       : `<span class="eat-name">${T('選擇食物', 'Select Food')}</span>`;
     const owner = `data-food-skill="${esc(skillId)}"`;
+    const c = state.snapshot?.combat;
+    const modded = c?.isFoodOptimal;
     return `<div class="eat-group">
           <button type="button" class="eat-main" ${owner} data-action="${canEat ? 'eat-once' : 'open-food-menu'}"
             aria-label="${canEat ? `${T('食用', 'Eat one')} ${esc(food.name)} ${stats}` : T('選擇食物', 'Select Food')}">${skillId && food?.iconUrl ? imgTag(food.iconUrl, 'game-icon sm') : ''}${main}</button>
-          <button type="button" class="eat-side" ${owner} data-action="open-food-menu" aria-haspopup="true" aria-label="${T('選擇食物', 'Select Food')}">${SWAP_ICON}${CARET_ICON}</button>
+          <button type="button" class="eat-side ${modded ? 'is-modded' : ''}" ${owner} data-action="open-food-menu" aria-haspopup="true" aria-label="${T('選擇食物', 'Select Food')}">${SWAP_ICON}${CARET_ICON}</button>
           ${extra}
         </div>`;
   }
@@ -1877,6 +1879,9 @@
         // The skill list is up to 6 seconds old, and food may be eaten in between.
         const left = new Map(state.snapshot.combat.availableFoods.map((f) => [f.itemId, f.quantity]));
         for (const f of [skill.food.selected, ...skill.food.options]) if (f) f.quantity = left.get(f.itemId) || 0;
+        // The mod may have taken the next food since.
+        const chosen = state.snapshot.combat.skillFoodIds?.[skill.id];
+        if (chosen && chosen !== skill.food.selected?.itemId) skill.food.selected = skill.food.options.find((f) => f.itemId === chosen) || skill.food.selected;
       }
       if (act) {
         skill.level = act.level;
@@ -2562,24 +2567,44 @@
     } catch { }
   }
 
-  function openFoodMenu(anchor) {
+  // Only choosing a food closes the menu. The switch stays in view and shows its new state in place.
+  function openFoodMenu(anchor, isOpen = false) {
     const c = state.snapshot?.combat;
     const skillId = anchor.dataset.foodSkill || null;
     const own = skillId && state.skills?.skills.find((s) => s.id === skillId)?.food;
     const foods = (own ? own.options.filter((f) => f.quantity > 0) : c?.availableFoods) || [];
     const chosen = own ? own.selected : c?.selectedFood;
-    const html = foods.length === 0 ? `<div class="muted dropdown-empty">${T('倉庫沒有食物', 'No food in bank.')}</div>`
+    // Same choice as the mod makes: the topmost food that is left and not hidden in the game's list.
+    const next = c?.isFoodOptimal && chosen ? foods.find((f) => f.quantity > 0 && !f.isHidden && f.itemId !== chosen.itemId) : null;
+    const isOptimal = !!c?.isFoodOptimal;
+    const toggle = !c || !showsExtra(EXTRA_FEATURES) ? '' : `<div class="dropdown-toggles"><button type="button" class="dropdown-item" role="switch" aria-checked="${isOptimal}" data-food-optimal>
+          <span class="grow"><span class="bold">${WARN_ICON}${T('最佳化', 'Optimal')}</span><span class="tiny muted dropdown-note">${T('吃完換下一項，全部吃完就停止', 'Takes the next food, stops when all is gone')}</span></span>
+          <span class="pill-btn sm ${isOptimal ? 'on' : ''}" aria-hidden="true">${isOptimal ? 'ON' : 'OFF'}</span>
+        </button></div>`;
+    const html = toggle + (foods.length === 0 ? `<div class="muted dropdown-empty">${T('倉庫沒有食物', 'No food in bank.')}</div>`
       : foods.map((f) => {
         const selected = f.itemId === chosen?.itemId;
         const auto = f.autoEatHealAmount !== f.healAmount ? `${T('自動', 'Auto')} +${fmt(f.autoEatHealAmount)} HP` : '';
         const notes = [auto, ...(f.effects || [])].filter(Boolean).join(' · ');
         return `<button type="button" class="dropdown-item ${selected ? 'is-selected' : ''}" data-pick-food="${esc(f.itemId)}">
           ${imgTag(f.iconUrl)}
-          <span class="grow"><span class="bold">${esc(f.name)}</span>${notes ? `<span class="tiny muted dropdown-note">${esc(notes)}</span>` : ''}</span>
+          <span class="grow"><span class="bold">${esc(f.name)}</span>${f === next ? ` <span class="next-food">${T('下一項', 'Next')}</span>` : ''}${notes ? `<span class="tiny muted dropdown-note">${esc(notes)}</span>` : ''}</span>
           <span class="eat-stats green">×${fmt(f.quantity)} · +${fmt(f.healAmount)} HP</span>
         </button>`;
-      }).join('');
-    openDropdown(anchor, T('選擇食物', 'Select Food'), html);
+      }).join(''));
+    const box = document.getElementById('dropdown');
+    if (isOpen) box.querySelector('.food-menu').innerHTML = html;
+    else openDropdown(anchor, T('選擇食物', 'Select Food'), `<div class="food-menu">${html}</div>`);
+    document.querySelectorAll('[data-food-optimal]').forEach((b) => on(b, 'click', async () => {
+      b.disabled = true;
+      const ok = await sendCommand({ action: 'food_optimal', flag: !isOptimal }, true);
+      // The menu may have been closed, or another one opened, before the answer came.
+      if (b.isConnected && !document.getElementById('dropdown-layer').classList.contains('hidden')) openFoodMenu(anchor, true);
+      if (!ok) return;
+      if (isOptimal) showToast(T('已停用食物最佳化', 'Optimal food is off'));
+      // Explained on switching it on, like the eating strategies.
+      else showToast(T('非遊戲原有功能，食物全部吃完且血量降到進食線時，會停止目前的動作', 'Not a game feature; with all food gone and health at the eating line, it stops what you are doing'), false, 5000);
+    }));
     document.querySelectorAll('[data-pick-food]').forEach((b) => {
       b.addEventListener('click', async () => { closeDropdown(); await sendCommand({ action: 'select_food', skillId, itemId: b.dataset.pickFood }); });
     });
@@ -3183,7 +3208,7 @@
       <div class="level-list" role="radiogroup" aria-label="${T('模組額外內容', 'Extra mod content')}">
         ${row(0, T('只有遊戲內容', 'Game only'), T('只顯示遊戲本身提供的內容', 'Only what the game itself provides'))}
         ${row(1, T('加上資訊', 'Add information'), T('食物與閒置提醒、可做數量、產能、倉庫分類、優勢與劣勢姿態', 'Food and idle alerts, how many you can make, gains, bank sorting, best and worst stance'))}
-        ${row(2, `${T('加上功能', 'Add features')}${WARN_ICON}`, T('進食策略、自動選擇姿態、全部收穫、全部澆水、圍欄修理時機與修理、裝備解鎖所需物品；可能影響遊戲玩法', 'Eating strategy, automatic stance, harvest all, water all, when to repair enclosures and doing so, equip what an entry needs; can affect gameplay'))}
+        ${row(2, `${T('加上功能', 'Add features')}${WARN_ICON}`, T('進食策略、食物最佳化、自動選擇姿態、全部收穫、全部澆水、圍欄修理時機與修理、裝備解鎖所需物品；可能影響遊戲玩法', 'Eating strategy, optimal food, automatic stance, harvest all, water all, when to repair enclosures and doing so, equip what an entry needs; can affect gameplay'))}
       </div>
     </div>`;
   }

@@ -266,7 +266,7 @@ public sealed class DiscordAlertNotifier
 
     private static bool IsCategoryEnabled(string alertId, RemoteConfigData cfg) => alertId switch
     {
-        "no_food" or "low_food" or "oneshot" => cfg.DiscordNotifyCombat,
+        "no_food" or "low_food" or "food_stop" or "oneshot" => cfg.DiscordNotifyCombat,
         "idle" => cfg.DiscordNotifyIdle,
         "bank_full" => cfg.DiscordNotifyBankFull,
         "crops_ready" => cfg.DiscordNotifyFarming,

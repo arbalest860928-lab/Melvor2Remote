@@ -919,6 +919,9 @@ a.pill-btn { flex: none; display: inline-flex; align-items: center; text-decorat
 .dropdown-item:active { background: rgba(233, 223, 193, 0.08); }
 .dropdown-item.is-selected { background: rgba(255, 255, 255, 0.13); }
 .dropdown-note { display: block; margin-top: 2px; }
+.dropdown-toggles { margin-bottom: 4px; padding-bottom: 4px; border-bottom: 1px solid rgba(233, 223, 193, 0.14); }
+.dropdown-toggles .pill-btn { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; }
+.next-food { margin-left: 4px; font-size: 11px; color: var(--text-muted); white-space: nowrap; }
 
 /* ---- Stance rows (full-width) ---- */
 .stance-row {

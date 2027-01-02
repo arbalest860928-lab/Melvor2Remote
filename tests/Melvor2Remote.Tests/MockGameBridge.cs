@@ -324,6 +324,7 @@ public sealed class MockGameBridge : IGameBridge
         {
             IsFighting = true,
             IsSpawning = IsSpawning,
+            IsFoodOptimal = Config?.Read(ExtraContent.ManagesFood) == true,
             IsStanceAutomatic = Config != null && ExtraContent.PicksStance(Config.Snapshot()),
             StateLabel = IsSpawning ? "正在生成……" : "戰鬥中",
             AreaId = "frost_woods",
@@ -356,7 +357,9 @@ public sealed class MockGameBridge : IGameBridge
             },
             AvailableFoods = new()
             {
-                new FoodSlotDto { ItemId = "shrimp_cooked", Name = "烤蝦", IconUrl = "/api/icon/shrimp_cooked", Quantity = _bank["shrimp_cooked"].Qty, HealAmount = 60, AutoEatHealAmount = 60 }
+                new FoodSlotDto { ItemId = "shrimp_cooked", Name = "烤蝦", IconUrl = "/api/icon/shrimp_cooked", Quantity = _bank["shrimp_cooked"].Qty, HealAmount = 60, AutoEatHealAmount = 60 },
+                new FoodSlotDto { ItemId = "crab_cooked", Name = "烤螃蟹", IconUrl = "/api/icon/crab_cooked", Quantity = 340, HealAmount = 150, AutoEatHealAmount = 150 },
+                new FoodSlotDto { ItemId = "carrot", Name = "胡蘿蔔", IconUrl = "/api/icon/carrot", Quantity = 1240, HealAmount = 40, AutoEatHealAmount = 40 }
             },
             Stances = new()
             {
@@ -1673,6 +1676,9 @@ public sealed class MockGameBridge : IGameBridge
                     if (!string.IsNullOrEmpty(req.StanceId)) _selectedStance = req.StanceId;
                     Config?.Update(c => c.AutoStance = false);
                     return CommandResult.Success("已切換戰鬥姿態");
+                case "food_optimal":
+                    Config?.Update(c => c.OptimalFood = req.Flag);
+                    return CommandResult.Success("ok");
                 case "stance_mode":
                     Config?.Update(c => c.AutoStance = req.StanceMode == "optimal");
                     if (req.StanceMode == "optimal") _selectedStance = "slash";
