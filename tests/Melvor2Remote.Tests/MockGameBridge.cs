@@ -456,6 +456,7 @@ public sealed class MockGameBridge : IGameBridge
                 {
                     Id = "wilds",
                     Name = "野外區域",
+                    IsAdvised = true,
                     Areas = new()
                     {
                         new CombatAreaDto
@@ -881,13 +882,38 @@ public sealed class MockGameBridge : IGameBridge
         return CommandResult.Success($"已裝備：{string.Join("、", plan.Dto.Items.Select(i => i.Name))}" + (back == "" ? "" : $"，已放回倉庫：{back}"));
     }
 
+    /// <summary>A pickpocket target with money, a heist with a reward at the end, and a target with common loot only.</summary>
+    private static List<LootTableDto> BuildLoot(string id)
+    {
+        static ItemDropDto Drop(string icon, string name, long min, long max, double chance) =>
+            new() { Name = name, IconUrl = "/api/icon/" + icon, MinQuantity = min, MaxQuantity = max, Chance = chance };
+        var common = new LootTableDto
+        {
+            Kind = LootTableDto.Common, Chance = 0.75,
+            Drops = [Drop("item_copper_ore", "銅礦", 1, 3, 0.625), Drop("item_bronze_bar", "青銅錠", 1, 1, 0.25), Drop("item_lockpick", "撬鎖器", 1, 1, 0.125)]
+        };
+        if (id == "apprentice") return [common];
+        var loot = new List<LootTableDto>
+        {
+            new() { Kind = LootTableDto.Currency, Chance = 1, Drops = [Drop("cur_gp", "金幣", 1, 1250000, 1)] },
+            common,
+            new()
+            {
+                Kind = LootTableDto.Rare, Chance = 0.0125,
+                Drops = [Drop("item_thug_key", "惡棍寶箱鑰匙", 1, 1, 0.995), Drop("item_wizard_robes", "烈火巫師長袍", 1, 1, 0.005)]
+            }
+        };
+        if (id == "thug_chest") loot.Add(new() { Kind = LootTableDto.Completion, Drops = [Drop("item_gold_bar", "金錠", 10, 20, 1)] });
+        return loot;
+    }
+
     private SkillListEntryDto BuildThieving()
     {
         bool tower = HasGearFor("thieving", "mage_tower"), chest = HasGearFor("thieving", "thug_chest");
         SkillRecipeDto Target(string category, string id, string name, bool open) => new()
         {
             Id = id, CategoryId = category, Name = name, IconUrl = "/api/icon/rec_" + id, CanStart = open, IsLocked = !open, IsActive = _activeSkill == "thieving" && _activeRecipe == id,
-            Details = !open ? null : new() { SuccessChance = 0.7, Xp = 12, IntervalSeconds = 3, XpPerSecond = 2.8 },
+            Details = !open ? null : new() { SuccessChance = 0.7, Xp = 12, IntervalSeconds = 3, XpPerSecond = 2.8, Loot = BuildLoot(id) },
             UnlockConditions = open ? [] : ["撬鎖器裝備在偷竊工具帶上", "惡棍寶箱鑰匙裝備在偷竊工具帶上"], RequiredGear = open ? null : PlanGear("thieving", id)?.Dto
         };
         return new SkillListEntryDto
