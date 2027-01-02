@@ -267,7 +267,8 @@ public sealed class MockGameBridge : IGameBridge
                     TotalPlots = 4,
                     ReadyCount = _farmStates.Values.Count(s => s == "ready"),
                     GrowingCount = _farmStates.Values.Count(s => s == "growing"),
-                    EmptyCount = _farmStates.Values.Count(s => s == "empty")
+                    EmptyCount = _farmStates.Values.Count(s => s == "empty"),
+                    WaterableCount = _farmStates.Count(s => s.Value == "growing" && !_wateredPlots.Contains(s.Key))
                 },
                 RanchingSummary = new RanchingSummaryDto
                 {
@@ -1774,6 +1775,9 @@ public sealed class MockGameBridge : IGameBridge
                     return req.PlanId == CriticalPlan()!.PlanId ? CommandResult.Success("已修理圍欄 ×1") : CommandResult.Fail("請重新確認");
                 case "ranch_pet_all":
                     return CommandResult.Success("已撫摸動物 ×3");
+                case "farm_water_all":
+                    foreach (var k in _farmStates.Keys.Where(k => _farmStates[k] == "growing")) _wateredPlots.Add(k);
+                    return CommandResult.Success("已澆水的田地 ×1");
                 case "farm_harvest_all":
                     foreach (var k in _farmStates.Keys.Where(k => _farmStates[k] == "ready").ToList())
                         _farmStates[k] = "empty";

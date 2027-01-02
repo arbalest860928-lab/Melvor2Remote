@@ -2155,9 +2155,14 @@
   function renderFarmingContent(farm) {
     if (!farm) return '';
     const cat = selectedFarmCategory(farm);
+    // Both buttons cover every category, and only show while there is something to do.
+    const sum = state.snapshot?.farmingSummary, all = showsExtra(EXTRA_FEATURES);
     let html = `<div class="row-between" style="margin-bottom:8px">
       <strong>${T('農耕', 'Farming')} Lv.${farm.level}</strong>
-      ${state.snapshot?.farmingSummary?.readyCount > 0 && showsExtra(EXTRA_FEATURES) ? `<button type="button" class="pill-btn sm go" data-cmd="farm_harvest_all">${T('全部收穫', 'Harvest All')}</button>` : ''}
+      <div class="row">
+        ${all && sum?.waterableCount > 0 ? `<button type="button" class="pill-btn sm go" data-cmd="farm_water_all">${T('全部澆水', 'Water All')}</button>` : ''}
+        ${all && sum?.readyCount > 0 ? `<button type="button" class="pill-btn sm go" data-cmd="farm_harvest_all">${T('全部收穫', 'Harvest All')}</button>` : ''}
+      </div>
     </div>`;
     if (cat) {
       if (cat.isLocked) html += renderLockedCard(cat.name, cat.unlockConditions);
@@ -3148,7 +3153,7 @@
       <div class="level-list" role="radiogroup" aria-label="${T('模組額外內容', 'Extra mod content')}">
         ${row(0, T('只有遊戲內容', 'Game only'), T('只顯示遊戲本身提供的內容', 'Only what the game itself provides'))}
         ${row(1, T('加上資訊', 'Add information'), T('食物與閒置提醒、可做數量、產能、倉庫分類、優勢與劣勢姿態', 'Food and idle alerts, how many you can make, gains, bank sorting, best and worst stance'))}
-        ${row(2, `${T('加上功能', 'Add features')}${WARN_ICON}`, T('進食策略、自動選擇姿態、全部收穫、圍欄修理時機與修理、裝備解鎖所需物品；可能影響遊戲玩法', 'Eating strategy, automatic stance, harvest all, when to repair enclosures and doing so, equip what an entry needs; can affect gameplay'))}
+        ${row(2, `${T('加上功能', 'Add features')}${WARN_ICON}`, T('進食策略、自動選擇姿態、全部收穫、全部澆水、圍欄修理時機與修理、裝備解鎖所需物品；可能影響遊戲玩法', 'Eating strategy, automatic stance, harvest all, water all, when to repair enclosures and doing so, equip what an entry needs; can affect gameplay'))}
       </div>
     </div>`;
   }

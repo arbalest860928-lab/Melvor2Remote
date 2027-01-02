@@ -136,6 +136,7 @@ public class ExtraContentTests : IDisposable
         {
             Assert.Equal(HttpStatusCode.OK, await Send(new { action = "extra_level", level }));
             Assert.Equal(HttpStatusCode.BadRequest, await Send(new { action = "farm_harvest_all" }));
+            Assert.Equal(HttpStatusCode.BadRequest, await Send(new { action = "farm_water_all" }));
             Assert.Equal(HttpStatusCode.BadRequest, await Send(new { action = "ranch_repair_critical" }));
             Assert.Equal(HttpStatusCode.BadRequest, await Send(new { action = "equip_required", skillId = "mining", recipeId = "fallen_star" }));
             Assert.DoesNotContain("requiredGear\":{", await http.GetStringAsync("/api/skills"));
@@ -157,6 +158,7 @@ public class ExtraContentTests : IDisposable
         Assert.NotNull(features.RanchingSummary.CriticalRepair);
         Assert.Contains(features.RanchingSummary.Issues, i => i.Kind == "repair_best");
         Assert.Equal(HttpStatusCode.OK, await Send(new { action = "farm_harvest_all" }));
+        Assert.Equal(HttpStatusCode.OK, await Send(new { action = "farm_water_all" }));
         Assert.Contains("requiredGear\":{", await http.GetStringAsync("/api/skills"));
     }
 

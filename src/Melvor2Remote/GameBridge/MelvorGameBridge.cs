@@ -1243,6 +1243,7 @@ public sealed class MelvorGameBridge : IGameBridge
                     "toggle_buff" => CmdToggleBuff(req.BuffType, req.BuffId),
                     "slayer_action" => CmdSlayerAction(req.MasterId, req.BuffType),
                     "farm_harvest_all" => CmdFarmHarvestAll(),
+                    "farm_water_all" => CmdFarmWaterAll(),
                     "ranch_pet_all" => CmdRanchPetAll(),
                     "ranch_repair_critical" => CmdRanchRepairCritical(req.PlanId),
                     "farm_harvest" => CmdFarmPlotAction(req.PlotId, "harvest"),
@@ -1997,6 +1998,23 @@ public sealed class MelvorGameBridge : IGameBridge
         if (left > 0)
             return CommandResult.Fail(zh ? $"倉庫空間不足：已收穫田地 ×{count}，剩餘 ×{left}" : $"Bank is full: harvested {count}, {left} left.");
         return CommandResult.Success(zh ? $"已收穫田地 ×{count}" : $"Harvested {count} plot(s).");
+    }
+
+    /// <summary>Watering is free in the game, so nothing is spent here.</summary>
+    private CommandResult CmdFarmWaterAll()
+    {
+        if (_farming == null) return CommandResult.Fail("Farming unavailable.");
+        if (!IsSkillUnlocked(_farming)) return CommandResult.Fail("Skill is locked.");
+        bool zh = IsChinese(GetLocale());
+        int count = 0;
+        foreach (var plot in _farming.Passive.ActivePlots.Values.ToList())
+        {
+            if (!plot.CanWater) continue;
+            plot.Water();
+            count++;
+        }
+        if (count == 0) return CommandResult.Success(zh ? "目前沒有可澆水的田地" : "No plot can be watered now.");
+        return CommandResult.Success(zh ? $"已澆水的田地 ×{count}" : $"Watered {count} plot(s).");
     }
 
     private CommandResult CmdRanchPetAll()
