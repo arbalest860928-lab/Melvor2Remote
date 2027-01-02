@@ -772,8 +772,7 @@
   });
 
   // ---- Dropdown menu (attached to the button that opened it) ----
-  // Normally as wide as the card around the button. A fitted one is as wide as what is in it.
-  function openDropdown(anchor, title, bodyHtml, fitted = false) {
+  function openDropdown(anchor, title, bodyHtml) {
     const box = document.getElementById('dropdown');
     const layer = document.getElementById('dropdown-layer');
     box.setAttribute('aria-label', title);
@@ -793,8 +792,8 @@
     const below = nav.top - rect.bottom - gap * 2;
     const above = rect.top - topEdge - gap * 2;
     const openUp = below < Math.min(box.scrollHeight, 260) && above > below;
-    box.style.width = fitted ? 'max-content' : card.width + 'px';
-    box.style.left = (fitted ? Math.max(14, Math.min(rect.left, layerRect.right - box.offsetWidth - 14)) : card.left) + 'px';
+    box.style.left = card.left + 'px';
+    box.style.width = card.width + 'px';
     box.style.maxHeight = Math.max(120, openUp ? above : below) + 'px';
     box.style.top = openUp ? 'auto' : rect.bottom + gap + 'px';
     box.style.bottom = openUp ? layerRect.bottom - rect.top + gap + 'px' : 'auto';
@@ -1443,23 +1442,11 @@
 
   // The helmet and the round slots below it look like the game's own equipment column.
   function renderGearButton(skill) {
-    return `<button type="button" class="h-tab gear-btn" data-key="gear:${esc(skill.id)}" data-skill-gear="${esc(skill.id)}" aria-haspopup="true" aria-label="${T('裝備', 'Gear')}">${HELMET_ICON}</button>`;
-  }
-
-  function openGearMenu(anchor) {
-    const skill = state.skills?.skills.find((x) => x.id === anchor.dataset.skillGear);
-    if (!skill?.gear?.length) return;
-    openDropdown(anchor, T('裝備', 'Gear'), skill.gear.map((g, i) => `<button type="button" class="gear-slot ${g.isEquipped ? '' : 'is-empty'}" data-gear-slot="${i}">
-      <span class="gear-ring">${g.isLocked ? '🔒' : imgTag(g.iconUrl)}</span>
-      <span>${esc(g.name)}${g.stackQuantity == null ? '' : ` <strong>×${fmt(g.stackQuantity)}</strong>`}</span>
-    </button>`).join(''), true);
-    document.querySelectorAll('#dropdown [data-gear-slot]').forEach((b) => {
-      b.onclick = () => { closeDropdown(); openSkillGear(skill.id, Number(b.dataset.gearSlot)); };
-    });
+    return `<button type="button" class="h-tab gear-btn" data-key="gear:${esc(skill.id)}" data-skill-gear="${esc(skill.id)}" aria-haspopup="dialog" aria-label="${T('裝備', 'Gear')}">${HELMET_ICON}</button>`;
   }
 
   // Stays open after a change, so several slots can be filled in one go.
-  async function openSkillGear(skillId, slotIndex = 0) {
+  async function openSkillGear(skillId) {
     const skill = state.skills?.skills.find((x) => x.id === skillId);
     const title = `${skill?.name || ''} · ${T('裝備', 'Gear')}`;
     openModal(title, `<div class="muted">${T('讀取中...', 'Loading...')}</div>`);
@@ -1484,10 +1471,7 @@
       body.querySelectorAll('[data-equip]').forEach((b) => act(b, 'skill_equip', b.dataset.equip));
       body.querySelectorAll('[data-unequip]').forEach((b) => act(b, 'skill_unequip', b.dataset.unequip));
     };
-    try {
-      await load();
-      if (slotIndex > 0) body.querySelectorAll('.section-label')[slotIndex]?.scrollIntoView({ block: 'start' });
-    } catch { closeModal(); }
+    await load().catch(closeModal);
   }
 
   // Drawn for this mod after the helmet in the game's equipment column.
@@ -2132,7 +2116,7 @@
     }));
     el.querySelectorAll('[data-fish-priority]').forEach((b) => on(b, 'click', () => openPriorityMenu(b)));
     el.querySelectorAll('[data-hunt-trap]').forEach((b) => on(b, 'click', () => openTrapMenu(b)));
-    el.querySelectorAll('[data-skill-gear]').forEach((b) => on(b, 'click', () => openGearMenu(b)));
+    el.querySelectorAll('[data-skill-gear]').forEach((b) => on(b, 'click', () => openSkillGear(b.dataset.skillGear)));
     el.querySelectorAll('[data-fish-bait]').forEach((b) => on(b, 'click', () => openBaitMenu(b)));
     el.querySelectorAll('[data-agility-path]').forEach((b) => on(b, 'click', () => openPathMenu(b)));
     el.querySelectorAll('[data-node-tab]').forEach((b) => on(b, 'click', () => toggleNodes(b)));
