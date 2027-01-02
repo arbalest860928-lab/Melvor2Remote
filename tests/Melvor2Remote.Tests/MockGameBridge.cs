@@ -452,6 +452,7 @@ public sealed class MockGameBridge : IGameBridge
                 {
                     Id = "wilds",
                     Name = "野外區域",
+                    IsAdvised = true,
                     Areas = new()
                     {
                         new CombatAreaDto
