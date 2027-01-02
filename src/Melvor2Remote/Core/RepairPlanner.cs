@@ -8,7 +8,7 @@ public static class RepairPlanner
 {
     /// <summary>
     /// The game's own line: below 50% an animal's comfort stops counting and it loses 40 of its 100 points of
-    /// satisfaction at once. Above it, wear costs little and can wait.
+    /// satisfaction at once. The smaller loss that starts below 75% is what <see cref="BestMaintenance"/> avoids.
     /// </summary>
     public const double CriticalMaintenance = 0.5;
 
