@@ -211,6 +211,7 @@ public sealed class CombatSnapshotDto
     public List<EquipmentSlotSummaryDto> EquipmentSlots { get; set; } = new();
     public List<BuffGroupDto> BuffGroups { get; set; } = new();
     public List<SlayerMasterDto> SlayerMasters { get; set; } = new();
+    public string MonsterAdvice { get; set; } = ""; // Why no monster is marked: searching, no_food, cannot_attack or none.
     public List<CombatAreaCategoryDto> AreaCategories { get; set; } = new();
 }
 
@@ -442,10 +443,20 @@ public sealed class CombatEnemyDto
     public string? IconUrl { get; set; }
     public int CombatLevel { get; set; }
     public int MaxHp { get; set; }
+    public List<BestForDto> BestFor { get; set; } = new(); // The mod's own advice.
     public bool IsFighting { get; set; }
     public bool IsLocked { get; set; }
     public bool IsMasked { get; set; } // Locked, and the game hides what it is.
     public List<string> UnlockConditions { get; set; } = new();
+}
+
+/// <summary>A combat skill that gains the most XP per hour from this monster, and the stance to use.</summary>
+public sealed class BestForDto
+{
+    public string SkillId { get; set; } = "";
+    public string SkillName { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public string StanceName { get; set; } = "";
 }
 
 public sealed class SkillsSnapshotDto
@@ -897,6 +908,69 @@ public sealed class BankSnapshotDto
     public BankSummaryDto Summary { get; set; } = new();
     public List<BankTabGroupDto> Tabs { get; set; } = new();
     public List<BankItemDto> AllItems { get; set; } = new();
+    /// <summary>What else the game's bank can do with an item than sell it, by item id. Items without a use are left out.</summary>
+    public Dictionary<string, BankItemUseDto> Uses { get; set; } = new();
+}
+
+public sealed class BankItemUseDto
+{
+    public ItemOpenDto? Open { get; set; }
+    public ItemBuryDto? Bury { get; set; }
+    public List<ItemUpgradeDto> Upgrades { get; set; } = new();
+}
+
+public sealed class ItemOpenDto
+{
+    public bool RequirementsMet { get; set; }
+    public List<RequirementLineDto> Requirements { get; set; } = new();
+    public List<ItemDropDto> Drops { get; set; } = new();
+}
+
+public sealed class ItemDropDto
+{
+    public string Name { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public int MinQuantity { get; set; }
+    public int MaxQuantity { get; set; }
+    /// <summary>1 for what is always inside.</summary>
+    public double Chance { get; set; }
+}
+
+public sealed class ItemBuryDto
+{
+    public string CurrencyName { get; set; } = "";
+    public long PerItem { get; set; }
+}
+
+public sealed class ItemUpgradeDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public int QuantityPerUpgrade { get; set; } = 1;
+    public int MaxTimes { get; set; }
+    public bool RequirementsMet { get; set; }
+    public List<RequirementLineDto> Requirements { get; set; } = new();
+    public List<IngredientCostDto> Costs { get; set; } = new();
+}
+
+/// <summary>Sent back with the open_item command.</summary>
+public sealed class ItemOpenResultDto
+{
+    public string Name { get; set; } = "";
+    public int Opened { get; set; }
+    public int Requested { get; set; }
+    public bool IsBankFull { get; set; }
+    public List<ItemFoundDto> Found { get; set; } = new();
+}
+
+public sealed class ItemFoundDto
+{
+    public string Name { get; set; } = "";
+    public string? IconUrl { get; set; }
+    public long Quantity { get; set; }
+    /// <summary>Never found before, which the game highlights.</summary>
+    public bool IsNew { get; set; }
 }
 
 public sealed class BankTabGroupDto

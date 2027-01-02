@@ -87,6 +87,8 @@ public static class ExtraContent
             combat.EnemyMaxHitInclCrit = combat.EnemyMaxHit;
             combat.IsAutoEatRisky = false;
             combat.CanBeOneShot = false;
+            combat.MonsterAdvice = "";
+            foreach (var enemy in combat.AreaCategories.SelectMany(c => c.Areas).SelectMany(a => a.Enemies)) enemy.BestFor.Clear();
             foreach (var stance in combat.Stances)
             {
                 stance.HitChance = null;

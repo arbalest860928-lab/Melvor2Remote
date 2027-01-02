@@ -57,6 +57,7 @@
     lockedQuestsOpen: false,
     completedQuestsOpen: false,
     expandedCompCats: {},
+    openAreas: new Set(), // Combat areas start collapsed.
     openDetails: new Set(), // Ids of the skill cards whose drawer is out. Leaving the page closes them.
     openNodes: {}, // Constellations whose bonuses are open: { [id]: { tab, data, version } }
     soundEnabled: localStorage.getItem(STORAGE_SOUND) === '1',
@@ -377,7 +378,7 @@
       if (!data.snapshot) await refreshAll(true);
       // The open tab's lists are not in the snapshot. Not awaited: the result is already on screen.
       if (state.tab === 'skills' || state.tab === 'hub') fetchTabData(state.tab);
-      return true;
+      return data.data || true;
     } catch (e) {
       if (e.message !== 'Unauthorized') showToast(T('連線中斷，請先確認操作是否已生效', 'Connection lost. Check whether the action took effect.'), true);
       return false;
@@ -1385,14 +1386,13 @@
     </div>`;
   }
 
-  // Several masters can ask for the same enemy, and one kill counts for each.
+  // On the left only: a count at the right edge reads like another health value. Several masters can ask for the same
+  // enemy, and one kill counts for each.
   function renderSlayerProgress(c) {
     if (!c.isFighting || !c.enemyId) return '';
-    return (c.slayerMasters || []).filter((m) => !m.isLocked && m.taskEnemyId === c.enemyId).map((m) => `
-        <div class="slayer-progress">
-          <span class="row">${imgTag(m.iconUrl, 'game-icon xs')}<span class="muted">${T('殺戮者任務', 'Slayer Task')}</span></span>
-          <span class="hp-value">${fmt(m.taskProgress)} / ${fmt(m.taskLength)}</span>
-        </div>`).join('');
+    const tasks = (c.slayerMasters || []).filter((m) => !m.isLocked && m.taskEnemyId === c.enemyId);
+    if (!tasks.length) return '';
+    return `<div class="slayer-progress muted">${T('殺戮者', 'Slayer')} ${tasks.map((m) => `(${fmt(m.taskProgress)}/${fmt(m.taskLength)})`).join(' ')}</div>`;
   }
 
   function renderPlayerHp(c, name) {
@@ -1466,8 +1466,6 @@
   }
 
   const CARET_ICON = '<svg class="caret" viewBox="0 0 8 8" aria-hidden="true"><path d="M1 2.5h6L4 6Z" fill="currentColor"/></svg>';
-  const PLUS_ICON = '<svg viewBox="0 0 12 12" aria-hidden="true"><path stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M1.500 6h9M6 1.500v9"/></svg>';
-  const MINUS_ICON = '<svg viewBox="0 0 12 12" aria-hidden="true"><path stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M1.500 6h9"/></svg>';
   const BEST_ICON = '<svg viewBox="0 0 12 12" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M2.500 6 6 2.500 9.500 6M2.500 10 6 6.500 9.500 10"/></svg>';
   const SWAP_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M2 5.5h11M10.5 3 13 5.5 10.5 8M14 10.5H3M5.5 8 3 10.5 5.5 13"/></svg>';
   const SLIDERS_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M2 5h5M11 5h3M2 11h2M8 11h6"/><circle cx="9" cy="5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="6" cy="11" r="1.8" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>';
@@ -2027,11 +2025,11 @@
             const canOpen = hasDetails(rec);
             const open = canOpen && state.openDetails.has(rec.id);
             const equip = locked ? renderEquipRequired(rec) : '';
-            html += `<div class="card ${locked ? 'is-locked' : ''} ${equip ? 'can-equip' : ''} ${canOpen ? 'can-open' : ''} ${open ? 'is-open' : ''}" data-key="rec:${esc(rec.id)}">
-              ${rec.isBestXp && showsExtra(EXTRA_INFO) ? `<span class="best-xp" title="${T('目前能進行的項目中，平均每秒經驗最多', 'Most XP per second of what you can start now')}">${BEST_ICON}XP</span>` : ''}
+            const bestXp = rec.isBestXp && showsExtra(EXTRA_INFO) ? `<span class="best-xp" title="${T('目前能進行的項目中，平均每秒經驗最多', 'Most XP per second of what you can start now')}">${BEST_ICON}XP</span>` : '';
+            html += `<div class="card skill-card ${locked ? 'is-locked' : ''} ${equip ? 'can-equip' : ''} ${open ? 'is-open' : ''}" data-key="rec:${esc(rec.id)}">
               <div class="recipe-row">
                 <div class="row grow"><span class="icon-tile md">${renderEntryIcon(rec)}</span><div class="grow">
-                  <div class="bold">${esc(rec.name)}</div>
+                  <div class="bold">${esc(rec.name)}${canOpen ? `<button type="button" class="card-toggle" data-open-rec="${esc(rec.id)}" aria-expanded="${open}" aria-label="${esc(rec.name)} ${T('詳細資訊', 'Details')}">${CARET_ICON}</button>` : ''}${bestXp}</div>
                   ${locked ? renderUnlockConditions(rec.unlockConditions) : rec.fishing ? renderFishingSpot(rec) : rec.constellation ? ''
                     : rec.agility ? (rec.itemInfo?.ingredients?.length ? renderRecipeCountLines({ ...rec.itemInfo, owned: null }, T('可跑', 'Runs')) : '')
                     : renderRecipeCountLines(rec.itemInfo)}
@@ -2044,7 +2042,6 @@
                   : `<button type="button" class="pill-btn sm go" data-start-skill="${esc(skill.id)}" data-start-cat="${esc(cat.id)}" data-start-rec="${esc(rec.id)}">${T('開始', 'Start')}</button>`}
               </div>
               ${rec.fishing ? renderPriorityPicker(rec) : ''}${rec.trap ? renderTrapPicker(rec, skill.traps || []) : ''}${rec.agility ? renderCourse(rec) : ''}${rec.constellation ? renderConstellation(rec) : ''}
-              ${canOpen ? `<button type="button" class="drawer-btn" data-open-rec="${esc(rec.id)}" aria-expanded="${open}" aria-label="${T('詳細資訊', 'Details')}">${open ? MINUS_ICON : PLUS_ICON}</button>` : ''}
             </div>${open ? renderDetails(rec) : ''}`;
           }
         }
@@ -2209,12 +2206,33 @@
     </div>`;
   }
 
+  // This mod's own advice: for each combat skill, the monster and stance with the most XP per hour that cannot kill the player.
+  const ADVICE_NOTES = () => ({
+    searching: T('正在尋找推薦怪物……', 'Finding the best monsters...'),
+    no_food: T('選好食物後才會推薦怪物', 'Select food to see the best monsters'),
+    cannot_attack: T('備妥彈藥或咒語後才會推薦怪物', 'Equip ammo or a spell to see the best monsters'),
+    none: T('目前沒有安全的怪物可推薦', 'No monster is safe right now')
+  });
+  const skillIcon = (b) => `<span role="img" title="${esc(b.skillName)}" aria-label="${esc(b.skillName)}">${imgTag(b.iconUrl, 'game-icon xs')}</span>`;
+
+  function renderBestIcons(enemies) {
+    if (!showsExtra(EXTRA_INFO)) return '';
+    const skills = new Map(enemies.flatMap((en) => en.bestFor || []).map((b) => [b.skillId, b]));
+    return skills.size ? `<span class="best-for">${[...skills.values()].map(skillIcon).join('')}</span>` : '';
+  }
+
+  function renderBestFor(en) {
+    if (!showsExtra(EXTRA_INFO)) return '';
+    const stances = new Map();
+    for (const b of en.bestFor || []) stances.set(b.stanceName, [...(stances.get(b.stanceName) || []), b]);
+    return [...stances].map(([name, skills]) => ` <span class="best-for">${skills.map(skillIcon).join('')}<span class="small">${esc(name)}</span></span>`).join('');
+  }
+
   // Left: this mod's own comparison, as the game shows the chance to hit for the stance in use only. Right: the game's bonus.
-  function renderStanceNotes(st) {
-    const hit = st.hitChance == null || !showsExtra(EXTRA_INFO) ? ''
-      : `${st.matchup === 'best' ? '<span class="green">▲</span> ' : st.matchup === 'worst' ? '<span class="red">▼</span> ' : ''}${T('命中機率', 'Chance to Hit')} ${st.hitChance}%`;
-    const bonus = (st.bonusEffects || []).join(' · ');
-    return hit || bonus ? `<div class="stance-notes"><span class="stance-hit">${hit}</span><span class="stance-bonus">${esc(bonus)}</span></div>` : '';
+  function renderStanceHit(st) {
+    if (st.hitChance == null || !showsExtra(EXTRA_INFO)) return '';
+    const arrow = st.matchup === 'best' ? '<span class="green">▲</span> ' : st.matchup === 'worst' ? '<span class="red">▼</span> ' : '';
+    return `<span class="stance-note">${arrow}${T('命中機率', 'Chance to Hit')} ${st.hitChance}%</span>`;
   }
 
   function renderCombat(force) {
@@ -2231,11 +2249,12 @@
 
     if (state.combatSub === 'fight') {
       const detailsOpen = !!c.details && state.openDetails.has(COMBAT_DRAWER);
-      html += `<div class="card ${c.details ? 'can-open' : ''} ${detailsOpen ? 'is-open' : ''}" data-key="fight-card">${renderDualHpBars(c)}${renderEatControls(c)}
-        ${c.details ? `<button type="button" class="drawer-btn" data-combat-drawer aria-expanded="${detailsOpen}" aria-label="${T('詳細資訊', 'Details')}">${detailsOpen ? MINUS_ICON : PLUS_ICON}</button>` : ''}
+      html += `<div class="card fight-card ${detailsOpen ? 'is-open' : ''}" data-key="fight-card">
+        ${c.details ? `<div class="hp-toggle-area">${renderDualHpBars(c)}<button type="button" class="hp-toggle" data-combat-drawer aria-expanded="${detailsOpen}" aria-label="${T('詳細資訊', 'Details')}"></button></div>` : renderDualHpBars(c)}
+        ${renderEatControls(c)}
       </div>${detailsOpen ? renderCombatDetails(c.details) : ''}`;
 
-      // Full-width Stance rows (name left, skill icons + % right, matchup and bonuses below).
+      // Full-width Stance rows (name and matchup left, skill icons + % and bonuses right; a side with one line is centred).
       // Folded, only the stance in use is left. Tapping it unfolds the list instead of choosing it again.
       const stances = c.stances || [];
       const stanceFolded = stances.length > 1 && state.folded.has('stance');
@@ -2245,11 +2264,14 @@
       html += foldHeader('stance', T('攻擊姿態', 'Stance'), stances.length > 1) + '<div class="card stance-card">';
       for (const st of stanceFolded ? stances.filter((x) => x.isSelected) : stances) {
         html += `<button type="button" class="stance-row ${!st.isSelected ? '' : autoStance && !stanceFolded ? 'is-in-use' : 'is-selected'}" ${stanceFolded ? 'data-fold="stance" aria-expanded="false"' : `data-stance="${esc(st.id)}"`}>
-          <div class="stance-top">
+          <div class="stance-side">
             <strong>${stanceFolded && autoStance ? `<span role="img" aria-label="${T('最佳化', 'Optimal')}">${WARN_ICON}</span>` : ''}${esc(st.name)}</strong>
-            <div class="stance-shares">${st.xpShares.map((xs) => `<span class="stance-share-chip">${imgTag(xs.iconUrl, 'game-icon xs')}${xs.percent}%</span>`).join('')}</div>
+            ${renderStanceHit(st)}
           </div>
-          ${renderStanceNotes(st)}
+          <div class="stance-side is-end">
+            <div class="stance-shares">${st.xpShares.map((xs) => `<span class="stance-share-chip">${imgTag(xs.iconUrl, 'game-icon xs')}${xs.percent}%</span>`).join('')}</div>
+            ${st.bonusEffects?.length ? `<span class="stance-note">${esc(st.bonusEffects.join(' · '))}</span>` : ''}
+          </div>
         </button>`;
       }
       // One more choice in the list: the mod picks the stance, and the one it picked keeps a coloured name.
@@ -2262,9 +2284,9 @@
       const xpSkills = (c.combatSkills || []).filter((sk) => !xpFolded || sk.isGaining);
       html += foldHeader('xp', T('戰鬥技能經驗', 'Combat XP'));
       if (xpSkills.length) {
-        html += `<div class="card">`;
+        html += `<div class="card combat-xp-card">`;
         for (const sk of xpSkills) {
-          html += `<div style="margin-bottom:8px">
+          html += `<div>
             <div class="row-between">
               <div class="row">${imgTag(sk.iconUrl, 'game-icon sm')}<span class="${sk.isGaining ? 'bold' : ''}">${esc(sk.name)} Lv.${sk.level}</span></div>
               ${sk.isGaining ? `<span class="small muted">${T('再', '')} ${fmt(sk.xpToNext)} XP ${T('升級', 'to next')}</span>` : ''}
@@ -2281,19 +2303,26 @@
         state.selectedAreaCatId = acats[0]?.id || '';
       const acat = acats.find((a) => a.id === state.selectedAreaCatId) || acats[0];
       if (acats.length > 0) {
-        html += `<div class="section-label">${T('區域與怪物', 'Areas')}</div>`;
+        const advice = showsExtra(EXTRA_INFO) ? ADVICE_NOTES()[c.monsterAdvice] || '' : '';
+        html += `<div class="section-label"><span>${T('區域與怪物', 'Areas')}</span>${advice ? `<span>${advice}</span>` : ''}</div>`;
         html += `<div class="h-tabs">${acats.map((a) => `<button type="button" class="h-tab ${a.id === acat?.id ? 'is-active' : ''}" data-acat="${esc(a.id)}">${esc(a.name)}</button>`).join('')}</div>`;
         for (const area of acat?.areas || []) {
-          html += `<div class="card ${area.isLocked ? 'is-locked' : ''}">
-            <div class="row-between" style="margin-bottom:6px">
+          const enemies = area.enemies || [];
+          const canFold = enemies.length > 0;
+          const open = !canFold || state.openAreas.has(area.id);
+          html += `<div class="card area-card ${canFold ? 'can-fold' : ''} ${open && canFold ? 'is-unfolded' : ''} ${area.isLocked ? 'is-locked' : ''}">
+            ${canFold ? `<button type="button" class="area-head" data-area="${esc(area.id)}" aria-expanded="${open}">
+              <strong>${esc(area.name)}</strong>${renderBestIcons(enemies)}
+              <span class="area-side">${!open && enemies.some((en) => en.isFighting) ? `<span class="green">${T('戰鬥中', 'Fighting')}</span>` : ''}<span class="area-caret" aria-hidden="true">${open ? '▲' : '▼'}</span></span>
+            </button>` : `<div class="row-between" style="margin-bottom:6px">
               <strong>${esc(area.name)} ${area.isLocked ? '🔒' : ''}</strong>
               ${area.isDungeon && !area.isLocked ? `<button type="button" class="pill-btn sm go" data-dungeon="${esc(area.id)}">${T('開始挑戰地下城', 'Start Dungeon')}</button>` : ''}
-            </div>
+            </div>`}
             ${area.isLocked ? renderUnlockConditions(area.unlockConditions) : ''}
-            ${(area.enemies || []).map((en) => `
+            ${(open ? enemies : []).map((en) => `
               <div class="row-between" style="padding:6px 0;border-top:1px solid var(--border);opacity:${en.isLocked ? 0.6 : 1}">
                 <div class="row grow">${renderEntryIcon(en, 'game-icon sm')}<div class="grow">
-                  <div>${esc(en.name)}${en.isMasked ? '' : ` <span class="tiny muted">Lv.${en.combatLevel} · HP ${fmt(en.maxHp)}</span>`}</div>
+                  <div>${esc(en.name)}${en.isMasked ? '' : ` <span class="tiny muted">Lv.${en.combatLevel}${showsExtra(EXTRA_INFO) ? '' : ` · HP ${fmt(en.maxHp)}`}</span>${renderBestFor(en)}`}</div>
                   ${en.isLocked ? renderUnlockConditions(en.unlockConditions) : ''}
                 </div></div>
                 ${en.isLocked ? ''
@@ -2372,6 +2401,11 @@
       const id = b.dataset.fold;
       if (!state.folded.delete(id)) state.folded.add(id);
       localStorage.setItem(STORAGE_FOLDED, [...state.folded].join(','));
+      renderCombat(true);
+    }));
+    el.querySelectorAll('[data-area]').forEach((b) => on(b, 'click', () => {
+      const id = b.dataset.area;
+      if (!state.openAreas.delete(id)) state.openAreas.add(id);
       renderCombat(true);
     }));
     el.querySelectorAll('[data-acat]').forEach((b) => on(b, 'click', () => { state.selectedAreaCatId = b.dataset.acat; renderCombat(true); }));
@@ -2533,7 +2567,7 @@
     }));
     el.querySelectorAll('[data-sell-id]').forEach((b) => on(b, 'click', () => {
       const it = state.bank?.allItems?.find((x) => x.itemId === b.dataset.sellId);
-      if (it) openQuantityModal('sell', it);
+      if (it) openItemModal(it);
     }));
 
     // Shop events
@@ -2574,6 +2608,13 @@
     }));
   }
 
+  // "Other" is this mod's own group, so the game has no icon for it. Drawn in the flat style of the game's skill icons.
+  const POUCH_ICON = `<svg class="game-icon xs" viewBox="0 0 32 32" aria-hidden="true">
+    <path fill="#a8703a" d="M11 11h10c5 4 8 9 8 13 0 4-4 6-13 6S3 28 3 24c0-4 3-9 8-13z"/>
+    <path fill="#c98d4e" d="M11 11h5c-5 4-8 9-8 14 0 2 1 4 2 5-5-1-7-3-7-6 0-4 3-9 8-13z"/>
+    <path fill="#c98d4e" d="M9 3c2 1 3 1 4 0 2 1 4 1 6 0 1 1 2 1 4 0l-3 6h-8z"/>
+    <rect fill="#f2c14e" x="9" y="8" width="14" height="4" rx="2"/></svg>`;
+
   function renderBankBody() {
     const b = state.bank;
     if (!b) return `<div class="card muted">${T('載入倉庫中...', 'Loading bank...')}</div>`;
@@ -2597,7 +2638,7 @@
 
     html += `<div class="h-tabs hub-h-tabs">
       <button type="button" class="h-tab ${selected === 'all' ? 'is-active' : ''}" data-btab="all">${T('全部', 'All')}</button>
-      ${tabs.map((t) => `<button type="button" class="h-tab ${t.id === selected ? 'is-active' : ''}" data-btab="${esc(t.id)}">${imgTag(t.iconUrl, `game-icon ${t.name ? 'xs' : 'sm'}`)}${esc(t.name)}</button>`).join('')}
+      ${tabs.map((t) => `<button type="button" class="h-tab ${t.id === selected ? 'is-active' : ''}" data-btab="${esc(t.id)}">${t.id === 'other' ? POUCH_ICON : imgTag(t.iconUrl, `game-icon ${t.name ? 'xs' : 'sm'}`)}${esc(t.name)}</button>`).join('')}
     </div>`;
 
     if (selected === 'all') {
@@ -2721,37 +2762,102 @@
     return html;
   }
 
-  // ---- Cumulative Sell & Shop Buy Modal ----
-  function openQuantityModal(mode, target) {
-    const isSell = mode === 'sell';
-    const maxQty = isSell ? target.quantity : target.maxAffordable;
-    if (isSell && target.isLocked) {
+  // ---- Bank item: the actions the game's own bank offers for it, then selling ----
+  function openItemModal(item) {
+    const use = state.bank?.uses?.[item.itemId];
+    const actions = [];
+    if (use?.open) actions.push(['open', T('開啟', 'Open')]);
+    if (use?.bury) actions.push(['bury', T('埋葬', 'Bury')]);
+    if (use?.upgrades?.length) actions.push(['upgrade', T('升級', 'Upgrade')]);
+    // The game's lock only prevents selling.
+    if (!item.isLocked) actions.push(['sell', T('出售', 'Sell')]);
+    if (!actions.length) {
       showToast(T('此物品已在倉庫鎖定', 'Item is locked in bank'), true);
       return;
     }
+    // Upgrading uses up other materials too, so it is never the first choice.
+    const first = actions.find(([id]) => id !== 'upgrade') || actions[0];
+    let upgradeId = use?.upgrades?.length === 1 ? use.upgrades[0].id : null;
+
+    const show = (action) => {
+      if (action === 'upgrade') openQuantityModal('upgrade', item, { use, upgrade: use.upgrades.find((u) => u.id === upgradeId), actions });
+      else openQuantityModal(action, item, { use, actions });
+      document.querySelectorAll('[data-item-action]').forEach((b) => on(b, 'click', () => show(b.dataset.itemAction)));
+      document.querySelectorAll('[data-upgrade-id]').forEach((b) => on(b, 'click', () => { upgradeId = b.dataset.upgradeId; show('upgrade'); }));
+    };
+    show(first[0]);
+  }
+
+  const renderRequirementLines = (list) => (list || []).map((r) =>
+    `<div class="small ${r.isMet ? 'green' : 'red'}">${r.isMet ? '✓' : '✗'} ${esc(r.text)}</div>`).join('');
+
+  const dropQuantity = (d) => (d.minQuantity === d.maxQuantity ? fmt(d.minQuantity) : `${fmt(d.minQuantity)}–${fmt(d.maxQuantity)}`);
+
+  function renderUseDetails(mode, { use, upgrade }) {
+    if (mode === 'open') {
+      const rows = (label, drops, chance) => drops.map((d, n) => `<span class="need-label">${n === 0 ? label : ''}</span>${imgTag(d.iconUrl, 'game-icon xs')}
+        <span class="need-body"><span>${esc(d.name)} <strong>×${dropQuantity(d)}</strong></span>${chance ? `<strong class="need-right">${fmtChance(d.chance)}</strong>` : ''}</span>`).join('');
+      const always = use.open.drops.filter((d) => d.chance >= 1);
+      return `${use.open.requirementsMet ? '' : renderRequirementLines(use.open.requirements)}
+        <div class="recipe-info item-use"><div class="need-grid">${rows(T('必定獲得', 'Always'), always, false)}${rows(T('可能獲得', 'Possible'), use.open.drops.filter((d) => d.chance < 1), true)}</div></div>`;
+    }
+    if (mode !== 'upgrade') return '';
+    const choices = use.upgrades.length === 1 ? '' : use.upgrades.map((u) =>
+      `<button type="button" class="pill-btn upgrade-choice ${u === upgrade ? 'on' : ''}" data-upgrade-id="${esc(u.id)}">${imgTag(u.iconUrl, 'game-icon sm')}<span>${esc(u.name)}</span></button>`).join('');
+    if (!upgrade) return `<div class="section-label">${T('選擇升級', 'Select upgrade')}</div>${choices}`;
+    const costs = upgrade.costs.map((c, n) => `<span class="need-label">${n === 0 ? T('材料', 'Needs') : ''}</span>${imgTag(c.iconUrl, 'game-icon xs')}
+      <span class="need-body"><span>${esc(c.name)} <strong>×${fmt(c.required)}</strong></span><span class="need-right ${c.insufficient ? 'short' : 'enough'}">${T('持有', 'Owned')} ${fmt(c.available)}</span></span>`).join('');
+    return `${choices}${upgrade.requirementsMet ? '' : renderRequirementLines(upgrade.requirements)}
+      <div class="recipe-info item-use"><div class="need-grid"><span class="need-label">${T('升級為', 'Into')}</span>${imgTag(upgrade.iconUrl, 'game-icon xs')}
+        <span class="need-body"><span>${esc(upgrade.name)} <strong>×${fmt(upgrade.quantityPerUpgrade)}</strong></span></span>${costs}</div></div>`;
+  }
+
+  function showOpenResult(result) {
+    const left = result.requested - result.opened;
+    const note = result.isBankFull ? T(`倉庫空間不足，未開啟 ×${fmtFull(left)}`, `Not enough bank space. ${fmtFull(left)} left unopened.`)
+      : left > 0 ? T(`尚未開啟 ×${fmtFull(left)}`, `${fmtFull(left)} left unopened.`) : '';
+    openModal(T(`已開啟 ×${fmtFull(result.opened)}`, `Opened ${fmtFull(result.opened)}`), `
+      <div class="small muted" style="margin-bottom:10px">${esc(result.name)}</div>
+      ${note ? `<div class="small amber" style="margin-bottom:10px">${note}</div>` : ''}
+      <div class="item-grid">${result.found.map((f) => `<div class="item-tile found-item ${f.isNew ? 'is-new' : ''}">
+        <span class="icon-tile md">${imgTag(f.iconUrl)}</span>
+        <div class="grow" style="min-width:0"><div class="bold">${esc(f.name)}</div>
+          <div class="tiny muted">×${fmtFull(f.quantity)}${f.isNew ? ` <span class="on">${T('新物品', 'New')}</span>` : ''}</div></div></div>`).join('')}</div>`,
+      `<button type="button" class="pill-btn full" id="open-done">${T('關閉', 'Close')}</button>`);
+    on(document.getElementById('open-done'), 'click', closeModal);
+  }
+
+  // ---- Choosing a quantity: use or sell a bank item, or buy from the shop ----
+  function openQuantityModal(mode, target, { use, upgrade, actions = [] } = {}) {
+    const isSell = mode === 'sell';
+    const isBuy = mode === 'buy';
+    const requirementsMet = mode === 'open' ? use.open.requirementsMet : mode === 'upgrade' ? !!upgrade?.requirementsMet : true;
+    const maxQty = !requirementsMet ? 0 : isBuy ? target.maxAffordable : mode === 'upgrade' ? upgrade.maxTimes : target.quantity;
     let qty = maxQty > 0 ? 1 : 0;
     // A purchase can cost several things at once (e.g. bars and GP), so list every one of them.
-    const prices = isSell
-      ? [{ required: target.unitSellPrice, name: target.sellCurrencyName || 'GP' }]
-      : (target.unitCosts || []);
-    const priceText = (n) => prices.map((c) => `${fmtFull(n * c.required)} ${c.name}`).join(' + ');
-    const confirmLabel = (n) => [`${isSell ? T('出售', 'Sell') : T('購買', 'Buy')}${single ? '' : ' ' + fmtFull(n)}`, priceText(n)].filter(Boolean).join(' · ');
-    // Upgrades (or anything only one more of can be bought) leave no quantity to choose.
-    const single = !isSell && maxQty <= 1;
+    const prices = isSell ? [{ required: target.unitSellPrice, name: target.sellCurrencyName || 'GP' }]
+      : mode === 'bury' ? [{ required: use.bury.perItem, name: use.bury.currencyName }]
+      : isBuy ? (target.unitCosts || []) : [];
+    const priceText = (n) => prices.map((c) => `${mode === 'bury' ? '+' : ''}${fmtFull(n * c.required)} ${c.name}`).join(' + ');
+    const verb = { open: T('開啟', 'Open'), bury: T('埋葬', 'Bury'), upgrade: T('升級', 'Upgrade'), sell: T('出售', 'Sell'), buy: T('購買', 'Buy') }[mode];
+    const confirmLabel = (n) => [`${verb}${single ? '' : ' ' + fmtFull(n)}`, priceText(n)].filter(Boolean).join(' · ');
+    // Nothing to choose: upgrades (or anything only one more of can be bought), or a use that is not possible yet.
+    const single = (isBuy && maxQty <= 1) || (!isBuy && !isSell && maxQty <= 0);
 
     const increments = [10, 100, 1000, 10000].filter((n) => n <= maxQty);
 
-    const renderBody = () => `
+    const renderBody = () => `${actions.length < 2 ? '' : `<div class="seg-bar">${actions.map(([id, name]) =>
+        `<button type="button" class="seg-btn ${id === mode ? 'is-active' : ''}" data-item-action="${id}">${name}</button>`).join('')}</div>`}
       <div class="row" style="margin-bottom:12px">
         ${imgTag(target.iconUrl, 'game-icon lg')}
         <div>
           <div class="bold">${esc(target.name)}</div>
           <div class="small muted">${esc([
-            single ? '' : `${isSell ? T('持有', 'Owned') : T('最多可買', 'Max affordable')}: ${fmtFull(maxQty)}`,
+            !isBuy ? `${T('持有', 'Owned')}: ${fmtFull(target.quantity)}` : single ? '' : `${T('最多可買', 'Max affordable')}: ${fmtFull(maxQty)}`,
             priceText(1),
           ].filter(Boolean).join(' · '))}</div>
         </div>
-      </div>` + (single ? '' : `
+      </div>${renderUseDetails(mode, { use, upgrade })}` + (single ? '' : `
       <div class="qty-row">
         <button type="button" class="qty-step-btn" id="q-minus">−</button>
         <input type="number" class="qty-input" id="q-val" min="0" max="${maxQty}" value="${qty}" />
@@ -2760,8 +2866,8 @@
       <div class="qty-quick-grid">
         ${increments.map((n) => `<button type="button" class="pill-btn sm" data-q-add="${n}">+${fmtFull(n)}</button>`).join('')}
         <button type="button" class="pill-btn sm" id="q-zero">${T('歸零', 'Clear')}</button>
-        ${isSell && maxQty > 1 ? `<button type="button" class="pill-btn sm" id="q-keep1">${T('全部（保留 1 個）', 'All but 1')}</button>` : ''}
-        <button type="button" class="pill-btn sm" id="q-all">${isSell ? T('全部', 'All') : T('最大', 'Max')}</button>
+        ${!isBuy && mode !== 'upgrade' && maxQty > 1 ? `<button type="button" class="pill-btn sm" id="q-keep1">${T('全部（保留 1）', 'All but 1')}</button>` : ''}
+        <button type="button" class="pill-btn sm" id="q-all">${!isBuy && mode !== 'upgrade' ? T('全部', 'All') : T('最大', 'Max')}</button>
       </div>`);
 
     const renderFooter = () =>
@@ -2778,7 +2884,7 @@
       }
     };
 
-    openModal(isSell ? T('出售物品', 'Sell Item') : T('購買物品', 'Buy Item'), renderBody(), renderFooter());
+    openModal(actions.length > 1 ? T('物品', 'Item') : isBuy ? T('購買物品', 'Buy Item') : `${verb}${T('物品', ' Item')}`, renderBody(), renderFooter());
 
     document.getElementById('q-confirm').addEventListener('click', async () => {
       const typed = single ? qty : parseInt(document.getElementById('q-val').value, 10) || qty;
@@ -2786,6 +2892,11 @@
       if (clamped <= 0) return;
       closeModal();
       if (isSell) await sendCommand({ action: 'sell_item', itemId: target.itemId, quantity: clamped });
+      else if (mode === 'open') {
+        const result = await sendCommand({ action: 'open_item', itemId: target.itemId, quantity: clamped }, true);
+        if (result) showOpenResult(result);
+      } else if (mode === 'bury') await sendCommand({ action: 'bury_item', itemId: target.itemId, quantity: clamped });
+      else if (mode === 'upgrade') await sendCommand({ action: 'upgrade_item', itemId: target.itemId, recipeId: upgrade.id, quantity: clamped });
       else await sendCommand({ action: 'buy_shop', purchaseId: target.id, quantity: clamped });
     });
     if (single) return;
