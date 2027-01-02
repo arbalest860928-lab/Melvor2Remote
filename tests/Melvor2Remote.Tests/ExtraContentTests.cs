@@ -126,6 +126,12 @@ public class ExtraContentTests : IDisposable
         Assert.All(gameOnly.ActiveActivities, a => Assert.Null(a.ItemInfo?.CraftableTimes));
         Assert.DoesNotContain(gameOnly.Alerts, a => a.ActionCommand != "");
 
+        // Watering and composting are the game's own buttons, so they work at every level.
+        Assert.Equal(HttpStatusCode.OK, await Send(new { action = "farm_water", plotId = "plot_2" }));
+        Assert.Equal(HttpStatusCode.BadRequest, await Send(new { action = "farm_water", plotId = "plot_2" }));
+        Assert.Equal(HttpStatusCode.OK, await Send(new { action = "farm_compost", plotId = "plot_3", compostId = "compost" }));
+        Assert.Equal(HttpStatusCode.BadRequest, await Send(new { action = "farm_compost", plotId = "plot_3", compostId = "compost" }));
+
         foreach (int level in new[] { 0, 1 })
         {
             Assert.Equal(HttpStatusCode.OK, await Send(new { action = "extra_level", level }));

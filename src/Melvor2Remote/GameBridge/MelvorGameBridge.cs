@@ -248,7 +248,7 @@ public sealed class MelvorGameBridge : IGameBridge
                     case SlayerEntity sl: _slayer = sl; break;
                 }
 
-                if (HasActiveSkillAction(entity) || entity is FarmingEntity)
+                if (HasActiveSkillAction(entity) || entity is FarmingEntity or RanchingEntity)
                     _skillEntities.Add(entity);
             }
 
@@ -513,7 +513,7 @@ public sealed class MelvorGameBridge : IGameBridge
             foreach (var entity in _skillEntities)
             {
                 if (!IsSkillDisplayed(entity)) continue;
-                var entry = entity is FarmingEntity ? BuildFarmingSkillEntry(entity, zh) : BuildSkillListEntry(game, entity, zh, rate);
+                var entry = entity is FarmingEntity or RanchingEntity ? BuildPassiveSkillEntry(entity) : BuildSkillListEntry(game, entity, zh, rate);
                 if (entry == null) continue;
                 if (!entry.IsLocked)
                 {
@@ -527,6 +527,7 @@ public sealed class MelvorGameBridge : IGameBridge
 
             result.StatIcons = BuildStatIcons();
             result.Farming = BuildFarmingDetail(zh);
+            result.Ranching = BuildRanchingDetail(zh);
             return result;
         }, label: "GetSkillsSnapshot");
     }
@@ -1187,6 +1188,7 @@ public sealed class MelvorGameBridge : IGameBridge
                     "farm_water" => CmdFarmPlotAction(req.PlotId, "water"),
                     "farm_buy" => CmdFarmPlotAction(req.PlotId, "buy"),
                     "farm_plant" => CmdFarmPlant(req.PlotId, req.RecipeId, req.CompostId),
+                    "farm_compost" => CmdFarmCompost(req.PlotId, req.CompostId),
                     "sell_item" => CmdSellItem(game, req.ItemId, req.Quantity),
                     "open_item" => CmdOpenItem(req.ItemId, req.Quantity),
                     "bury_item" => CmdBuryItem(req.ItemId, req.Quantity),
@@ -2023,10 +2025,11 @@ public sealed class MelvorGameBridge : IGameBridge
         if (!IsSkillUnlocked(_farming)) return CommandResult.Fail("Skill is locked.");
         var plot = _farming.Passive.ActivePlots.Values.FirstOrDefault(p => p.Plot.Id == plotId);
         if (plot == null) return CommandResult.Fail("Plot not found.");
+        bool zh = IsChinese(GetLocale());
         switch (op)
         {
             case "harvest": if (!plot.CanHarvest) return CommandResult.Fail("Nothing ready to harvest."); plot.Harvest(); return CommandResult.Success("Harvested.");
-            case "water": if (!plot.CanWater) return CommandResult.Fail("Cannot water."); plot.Water(); return CommandResult.Success("Watered.");
+            case "water": if (!plot.CanWater) return CommandResult.Fail(zh ? "目前不能澆水" : "Cannot water."); plot.Water(); return CommandResult.Success(zh ? "已澆水" : "Watered.");
             case "buy": if (plot.IsPurchased) return CommandResult.Fail("Already purchased."); plot.Purchase(); return CommandResult.Success("Plot purchased.");
             default: return CommandResult.Fail("Invalid plot action.");
         }
@@ -2034,25 +2037,54 @@ public sealed class MelvorGameBridge : IGameBridge
 
     private CommandResult CmdFarmPlant(string? plotId, string? recipeId, string? compostId)
     {
-        if (_farming == null || _boundGame == null || string.IsNullOrEmpty(plotId) || string.IsNullOrEmpty(recipeId))
+        if (_farming == null || string.IsNullOrEmpty(plotId) || string.IsNullOrEmpty(recipeId))
             return CommandResult.Fail("Invalid plant request.");
         if (!IsSkillUnlocked(_farming)) return CommandResult.Fail("Skill is locked.");
+        bool zh = IsChinese(GetLocale());
         var plot = _farming.Passive.ActivePlots.Values.FirstOrDefault(p => p.Plot.Id == plotId);
         if (plot == null) return CommandResult.Fail("Plot not found.");
+        if (!plot.State.CanPlant) return CommandResult.Fail(zh ? "田地不是空的" : "The plot is not empty.");
         var cat = _farming.Passive.ActiveCategories.Values.FirstOrDefault(c => c.Data == plot.Plot.Category);
         var recipe = cat?.Recipes.FirstOrDefault(r => r.Id == recipeId);
         if (recipe == null) return CommandResult.Fail("Seed recipe not found.");
         if (!AreConditionsMet(recipe.Requirements)) return CommandResult.Fail("Seed is locked.");
 
-        if (!string.IsNullOrEmpty(compostId) && _boundGame.Data.GetDataRegistryOutput<Item>().TryGetObjectById(compostId, out var compItem) && compItem != null)
-        {
-            plot.SelectCompost(compItem);
-            if (plot.CanCompost) plot.Compost();
-        }
+        // Compost is used up at once, so only spend it when the seeds are there. The chance to keep it depends on the seed.
         plot.SelectRecipe(recipe);
-        if (!plot.CanAffordSelectedRecipe()) return CommandResult.Fail("Not enough seeds.");
+        if (!plot.CanAffordSelectedRecipe()) return CommandResult.Fail(zh ? "種子不足，物品未使用" : "Not enough seeds. Nothing was used.");
+        if (!string.IsNullOrEmpty(compostId) && ApplyCompost(plot, compostId, zh) is { } problem) return CommandResult.Fail(problem);
         plot.Plant();
-        return CommandResult.Success($"Planted {recipe.DisplayName?.Text}.");
+        string name = recipe.DisplayName?.Text ?? recipe.LocalId;
+        return plot.PlantedRecipe == null
+            ? CommandResult.Fail(zh ? $"無法種植{name}" : $"Could not plant {name}.")
+            : CommandResult.Success(zh ? $"已種植 {name}" : $"Planted {name}.");
+    }
+
+    private CommandResult CmdFarmCompost(string? plotId, string? compostId)
+    {
+        if (_farming == null || string.IsNullOrEmpty(plotId) || string.IsNullOrEmpty(compostId)) return CommandResult.Fail("Invalid compost request.");
+        if (!IsSkillUnlocked(_farming)) return CommandResult.Fail("Skill is locked.");
+        bool zh = IsChinese(GetLocale());
+        var plot = _farming.Passive.ActivePlots.Values.FirstOrDefault(p => p.Plot.Id == plotId);
+        if (plot == null) return CommandResult.Fail("Plot not found.");
+        if (ApplyCompost(plot, compostId, zh) is { } problem) return CommandResult.Fail(problem);
+        string name = SafePlural(plot.CurrentCompost!.Value.Item1.DisplayName, 1);
+        return CommandResult.Success(zh ? $"已施肥：{name}" : $"Applied {name}.");
+    }
+
+    private static bool CanTakeCompost(ActiveFarmingPlot plot) =>
+        plot.State.CanCompost && plot.Plot.Category.CanCompost && !plot.CurrentCompost.HasValue;
+
+    /// <summary>Uses one compost on an empty plot, as the game's own button does. Returns what went wrong, or null.</summary>
+    private string? ApplyCompost(ActiveFarmingPlot plot, string compostId, bool zh)
+    {
+        if (!CanTakeCompost(plot)) return zh ? "這塊田地目前不能施肥" : "This plot cannot take compost now.";
+        var compost = _farming!.Passive.CompostItems.FirstOrDefault(i => i.Id == compostId);
+        if (compost == null) return "Compost not found.";
+        if (GetItemQty(compost) < 1) return zh ? "堆肥不足，物品未使用" : "Not enough compost. Nothing was used.";
+        plot.SelectCompost(compost);
+        plot.Compost();
+        return plot.CurrentCompost.HasValue ? null : zh ? "無法施肥" : "Could not apply the compost.";
     }
 
     private CommandResult CmdSellItem(Game game, string? itemId, int quantity)
@@ -2901,21 +2933,23 @@ public sealed class MelvorGameBridge : IGameBridge
         return picks.Count == 0 ? "none" : "";
     }
 
-    private SkillListEntryDto BuildFarmingSkillEntry(GameEntity entity, bool zh)
+    /// <summary>Farming and Ranching have no action to start. Their own pages come separately.</summary>
+    private SkillListEntryDto BuildPassiveSkillEntry(GameEntity entity)
     {
         var xp = (entity as ILeveledEntity<ExperienceComponent>)?.Experience;
         bool unlocked = IsSkillUnlocked(entity);
         return new SkillListEntryDto
         {
             Id = entity.Id,
-            Name = entity.DisplayName?.Text ?? (zh ? "農耕" : "Farming"),
+            Name = entity.DisplayName?.Text ?? entity.LocalId,
             IconUrl = _icons.Register("entity_" + entity.Id, entity.Icon),
             Level = xp?.Level ?? 1,
             LevelCap = xp?.LevelCap ?? 120,
             Progress = ComputeLevelProgress(xp),
             XpToNext = ComputeXpToNext(xp),
             IsAtLevelCap = xp?.IsAtLevelCap ?? false,
-            IsFarming = true,
+            IsFarming = entity is FarmingEntity,
+            IsRanching = entity is RanchingEntity,
             IsLocked = !unlocked,
             UnlockConditions = unlocked ? new() : GetSkillUnlockConditions(entity)
         };
@@ -3533,8 +3567,11 @@ public sealed class MelvorGameBridge : IGameBridge
                     Progress = Math.Clamp(prog, 0, 1),
                     CompostName = p.CurrentCompost?.Item1 != null ? SafePlural(p.CurrentCompost.Value.Item1.DisplayName, 1) : null,
                     CanHarvest = p.CanHarvest,
-                    CanPlant = p.CanPlant,
-                    CanWater = p.CanWater
+                    // The plot's own CanPlant stays false until a seed has been chosen once, which the phone does while planting.
+                    CanPlant = p.State?.CanPlant ?? false,
+                    CanWater = p.CanWater,
+                    IsWatered = p.IsWatered && p.State?.CanWater == true,
+                    CanCompost = CanTakeCompost(p)
                 });
             }
 
@@ -3558,6 +3595,47 @@ public sealed class MelvorGameBridge : IGameBridge
             dto.Categories.Add(catDto);
         }
 
+        return dto;
+    }
+
+    private RanchingDetailDto BuildRanchingDetail(bool zh)
+    {
+        var dto = new RanchingDetailDto();
+        if (_ranching == null || !IsSkillUnlocked(_ranching)) return dto;
+        foreach (var land in _ranching.Passive.CustomLandDisplayOrder)
+        {
+            if (!AreConditionsMet(land.Land.DisplayRequirements)) continue;
+            bool unlocked = land.IsPurchased || AreConditionsMet(land.Land.Requirements);
+            var item = new RanchingLandDto
+            {
+                Id = land.Land.Id,
+                Name = unlocked ? land.Land.DisplayName?.Text ?? land.Land.LocalId : LockedMask.Name(zh),
+                IsLocked = !unlocked,
+                UnlockConditions = unlocked ? new() : ExtractConditions(land.Land.Requirements),
+                IsPurchased = land.IsPurchased
+            };
+            dto.Lands.Add(item);
+            if (unlocked && !land.IsPurchased)
+                item.PurchaseCostText = string.Join(", ", ExtractCosts(land.Land.Costs).Select(c => $"{ShortNumber.Format(c.Required)} {c.Name}"));
+            if (!land.IsPurchased || land.ActiveEnclosure is not { } enclosure) continue;
+
+            item.EnclosureName = enclosure.CurrentEnclosure.DisplayName?.Text ?? enclosure.CurrentEnclosure.LocalId;
+            item.EnclosureIconUrl = _icons.Register("enclosure_" + enclosure.CurrentEnclosure.Id, enclosure.CurrentEnclosure.Icon);
+            item.AnimalCount = enclosure.ActiveAnimals.Count;
+            item.AnimalLimit = enclosure.CurrentEnclosure.AnimalLimit;
+            item.Maintenance = enclosure.Maintenance;
+            if (item.AnimalCount == 0) continue;
+            item.Happiness = enclosure.AvgHappiness;
+            item.Hunger = enclosure.AvgHunger;
+            item.Satisfaction = enclosure.AvgSatisfaction;
+            item.AnimalsWantingPets = enclosure.AnimalsWantingPets;
+            item.Animals = enclosure.ActiveAnimals.GroupBy(a => a.Recipe).Select(g => new RanchingAnimalCountDto
+            {
+                Name = SafePlural(g.Key.DisplayName, g.Count()),
+                IconUrl = _icons.Register("animal_" + g.Key.Id, g.Key.Icon),
+                Count = g.Count()
+            }).ToList();
+        }
         return dto;
     }
 

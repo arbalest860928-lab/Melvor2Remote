@@ -530,6 +530,8 @@ html, body {
 }
 .passive-value { font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .passive-next { margin-top: 14px; }
+.animal-list { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 12px; }
+.animal-count { display: inline-flex; align-items: center; gap: 6px; }
 .passive-next .prog-track { margin-top: 6px; }
 .passive-crop { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .passive-note { margin-top: 8px; font-size: 13px; color: var(--text-muted); }
