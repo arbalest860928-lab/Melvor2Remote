@@ -1439,9 +1439,9 @@
     </div>`;
   }
 
-  // The cog and the round slots below it look like the game's own equipment column.
+  // The helmet and the round slots below it look like the game's own equipment column.
   function renderGearButton(skill) {
-    return `<button type="button" class="h-tab gear-btn" data-key="gear:${esc(skill.id)}" data-skill-gear="${esc(skill.id)}" aria-haspopup="true" aria-label="${T('裝備', 'Gear')}">${COG_ICON}</button>`;
+    return `<button type="button" class="h-tab gear-btn" data-key="gear:${esc(skill.id)}" data-skill-gear="${esc(skill.id)}" aria-haspopup="true" aria-label="${T('裝備', 'Gear')}">${HELMET_ICON}</button>`;
   }
 
   function openGearMenu(anchor) {
@@ -1488,7 +1488,8 @@
     } catch { closeModal(); }
   }
 
-  const COG_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" stroke="currentColor" stroke-width="1" stroke-linejoin="round" d="M10.1 5.1L10.0 1.8L14.0 1.8L13.9 5.1L15.5 5.7L17.8 3.4L20.6 6.2L18.3 8.5L18.9 10.1L22.2 10.0L22.2 14.0L18.9 13.9L18.3 15.5L20.6 17.8L17.8 20.6L15.5 18.3L13.9 18.9L14.0 22.2L10.0 22.2L10.1 18.9L8.5 18.3L6.2 20.6L3.4 17.8L5.7 15.5L5.1 13.9L1.8 14.0L1.8 10.0L5.1 10.1L5.7 8.5L3.4 6.2L6.2 3.4L8.5 5.7ZM12 8.7a3.3 3.3 0 1 0 0 6.6a3.3 3.3 0 1 0 0-6.600Z"/></svg>';
+  // Drawn for this mod after the helmet in the game's equipment column.
+  const HELMET_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#8f99b3" d="M12 1.8Q8.5 1.8 4 4.4L4.7 16.2 12 22.4Z"/><path fill="#6d7691" d="M12 1.8Q15.5 1.8 20 4.4L19.3 16.2 12 22.4Z"/><path fill="#b9c2d8" d="M12 1.8Q8.5 1.8 4 4.4L4.1 6.3Q8.5 4 12 4Q15.5 4 19.9 6.3L20 4.4Q15.5 1.8 12 1.8Z"/><path fill="#1b1a19" d="M6 9.6 11 12.2 10.7 14.3Q7.8 14.3 6.5 12.7ZM18 9.6 13 12.2 13.3 14.3Q16.2 14.3 17.5 12.7ZM12 15.6 13.1 21.4 12 22.4 10.9 21.4Z"/></svg>';
   const CARET_ICON = '<svg class="caret" viewBox="0 0 8 8" aria-hidden="true"><path d="M1 2.5h6L4 6Z" fill="currentColor"/></svg>';
   const BEST_ICON = '<svg viewBox="0 0 12 12" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M2.500 6 6 2.500 9.500 6M2.500 10 6 6.500 9.500 10"/></svg>';
   const SWAP_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M2 5.5h11M10.5 3 13 5.5 10.5 8M14 10.5H3M5.5 8 3 10.5 5.5 13"/></svg>';
@@ -1914,8 +1915,9 @@
     const percent = s.isAtLevelCap || s.level >= (s.levelCap || 99) ? 100 : Math.floor((s.progress || 0) * 100);
     return `<button type="button" class="h-tab is-active is-open" data-key="skill:${esc(s.id)}" data-skill-id="${esc(s.id)}" aria-expanded="${!!state.isXpOpen}">
         ${imgTag(s.iconUrl, 'game-icon sm')}<span class="tab-level">
-          <span class="tab-level-head">${label}<span class="tab-xp">${state.isXpOpen ? `${fmtFull(s.xp)} / ${fmtFull(s.nextLevelXp)}` : `${percent}%`}</span></span>
+          <span class="tab-level-head">${label}<span class="tab-xp">${percent}%</span></span>
           <span class="prog-track"><span class="prog-fill" style="width:${percent}%"></span></span>
+          ${state.isXpOpen ? `<span class="tab-xp">${fmtFull(s.xp)} / ${fmtFull(s.nextLevelXp)}</span>` : ''}
         </span>
       </button>`;
   }

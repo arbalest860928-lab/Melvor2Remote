@@ -676,6 +676,7 @@ a.pill-btn { flex: none; display: inline-flex; align-items: center; text-decorat
 .tab-xp { font-size: 12px; font-weight: 500; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .tab-level .prog-track { display: block; height: 4px; }
 .tab-level .prog-fill { display: block; }
+.tab-level > .tab-xp { line-height: 1; text-align: center; }
 
 /* ---- Skill and category tabs: separate buttons of the navigation bar's glass, floating over the list ----
    Nothing is drawn behind or between them, and only the buttons themselves take taps, so the cards stay visible and usable. */
@@ -704,10 +705,10 @@ a.pill-btn { flex: none; display: inline-flex; align-items: center; text-decorat
   color: #45ddd3;
 }
 .skill-bar .h-tab.is-locked { opacity: 1; color: var(--text-muted); }
-.skill-bar .h-tab.is-open { border-radius: var(--pill); }
+.skill-bar .h-tab.is-open { border-radius: 22px; }
 .skill-bar .tab-xp { color: var(--text); }
-.skill-bar .gear-btn { width: 42px; min-height: 42px; padding: 0; justify-content: center; color: #7cc4b8; }
-.gear-btn svg { width: 22px; height: 22px; }
+.skill-bar .gear-btn { width: 42px; min-height: 42px; padding: 0; justify-content: center; }
+.gear-btn svg { width: 25px; height: 25px; }
 .gear-slot {
   display: flex;
   align-items: center;
