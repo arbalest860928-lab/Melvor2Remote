@@ -144,6 +144,9 @@ public sealed class ActiveActivityDto
     public double LevelProgress { get; set; } // 0..1
     public long XpToNext { get; set; }
     public bool IsAtLevelCap { get; set; }
+    /// <summary>All experience so far, and the total that the next level takes, as the game shows them.</summary>
+    public long Xp { get; set; }
+    public long NextLevelXp { get; set; }
     public double Progress { get; set; } // 0..1
     public double RemainingSeconds { get; set; }
     public double IntervalSeconds { get; set; }
@@ -495,6 +498,9 @@ public sealed class SkillListEntryDto
     public double Progress { get; set; }
     public long XpToNext { get; set; }
     public bool IsAtLevelCap { get; set; }
+    /// <summary>All experience so far, and the total that the next level takes, as the game shows them.</summary>
+    public long Xp { get; set; }
+    public long NextLevelXp { get; set; }
     public bool IsActive { get; set; }
     public bool IsLocked { get; set; }
     public bool IsFarming { get; set; }

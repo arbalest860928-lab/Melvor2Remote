@@ -2684,6 +2684,8 @@ public sealed class MelvorGameBridge : IGameBridge
                 LevelProgress = levelProgress,
                 XpToNext = xpToNext,
                 IsAtLevelCap = atCap,
+                Xp = (long)Math.Floor(xp?.Xp ?? 0),
+                NextLevelXp = NextLevelXp(xp),
                 Progress = Math.Clamp(progress, 0, 1),
                 RemainingSeconds = Math.Round(remSec, 1),
                 IntervalSeconds = Math.Round(waitSec, 2),
@@ -3233,6 +3235,8 @@ public sealed class MelvorGameBridge : IGameBridge
             Progress = ComputeLevelProgress(xp),
             XpToNext = ComputeXpToNext(xp),
             IsAtLevelCap = xp?.IsAtLevelCap ?? false,
+            Xp = (long)Math.Floor(xp?.Xp ?? 0),
+            NextLevelXp = NextLevelXp(xp),
             IsFarming = entity is FarmingEntity,
             IsRanching = entity is RanchingEntity,
             IsLocked = !unlocked,
@@ -3254,6 +3258,8 @@ public sealed class MelvorGameBridge : IGameBridge
             Progress = ComputeLevelProgress(xp),
             XpToNext = ComputeXpToNext(xp),
             IsAtLevelCap = xp?.IsAtLevelCap ?? false,
+            Xp = (long)Math.Floor(xp?.Xp ?? 0),
+            NextLevelXp = NextLevelXp(xp),
             IsLocked = !skillUnlocked,
             UnlockConditions = skillUnlocked ? new() : GetSkillUnlockConditions(entity)
         };
@@ -4266,6 +4272,10 @@ public sealed class MelvorGameBridge : IGameBridge
         double next = xp.Table.GetXpForLevel(xp.Level + 1);
         return next > cur ? Math.Clamp((xp.Xp - cur) / (next - cur), 0, 1) : 1;
     }
+
+    // As the game's own experience label: at the level cap it shows what the cap took.
+    private static long NextLevelXp(ExperienceComponent? xp) =>
+        xp == null ? 0 : (long)xp.Table.GetXpForLevel(xp.IsAtLevelCap ? xp.LevelCap : xp.Level + 1);
 
     private static long ComputeXpToNext(ExperienceComponent? xp)
     {

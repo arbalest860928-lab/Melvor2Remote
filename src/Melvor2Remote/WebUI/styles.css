@@ -673,25 +673,45 @@ a.pill-btn { flex: none; display: inline-flex; align-items: center; text-decorat
 /* The chosen skill: icon, name and level, XP left and a progress line in one tab. */
 .h-tab.is-open { gap: 9px; padding: 7px 16px 7px 10px; border-radius: 18px; }
 .h-tab.is-open .game-icon { width: 26px; height: 26px; background: none; }
-.tab-level { display: flex; flex-direction: column; gap: 5px; min-width: 136px; }
+.tab-level { display: flex; flex-direction: column; gap: 5px; }
 .tab-level-head { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; line-height: 1.2; }
 .tab-xp { font-size: 12px; font-weight: 500; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .tab-level .prog-track { display: block; height: 4px; }
 .tab-level .prog-fill { display: block; }
+.tab-level > .tab-xp { line-height: 1; text-align: center; }
 
-/* ---- Skill and category tabs: separate buttons that stay on top ----
-   The list fades out behind them. Without that, its text would show between the buttons, which have the colour of the cards. */
+/* ---- Skill and category tabs: separate buttons of the navigation bar's glass, floating over the list ----
+   Nothing is drawn behind or between them. The bar lets taps through and each row is only as wide as its buttons, so the
+   cards stay visible and usable. */
 .skill-bar {
   position: sticky;
   z-index: 3;
   top: var(--top-clear);
   margin: 0 -16px;
-  padding: 6px 16px 14px;
-  background: linear-gradient(var(--bg) calc(100% - 20px), transparent);
+  padding-bottom: 2px;
   pointer-events: none;
 }
-.skill-bar .h-tabs { margin: 0 -16px; padding: 0 16px; pointer-events: auto; }
-.skill-bar .skill-cat-tabs { margin-top: 6px; }
+/* A row must take touches itself: iOS turns off the scrolling of an element with pointer-events: none, even when what is
+   in it takes touches. The room above and below is for the shadows, which the sideways scrolling would cut off. */
+.skill-bar .h-tabs { width: fit-content; max-width: 100%; padding: 6px 16px 10px; pointer-events: auto; }
+.skill-bar .skill-cat-tabs { margin-top: -10px; }
+.skill-bar .h-tab {
+  border: 1px solid var(--glass-edge);
+  background: var(--glass);
+  color: var(--text);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 4px 10px rgba(0, 0, 0, 0.35);
+  -webkit-backdrop-filter: blur(18px) saturate(1.7);
+  backdrop-filter: blur(18px) saturate(1.7);
+}
+.skill-bar .h-tab.is-active {
+  background: radial-gradient(circle at 50% 55%, rgba(69, 221, 211, 0.19), transparent 68%), linear-gradient(rgba(0, 0, 0, 0.3), rgba(0, 0, 0, 0.3)), var(--glass);
+  color: #45ddd3;
+}
+.skill-bar .h-tab.is-locked { opacity: 1; color: var(--text-muted); }
+.skill-bar .h-tab.is-open { border-radius: 22px; }
+.skill-bar .tab-xp { color: var(--text); }
+.skill-bar .gear-btn { width: 42px; min-height: 42px; padding: 0; justify-content: center; }
+.gear-btn svg { width: 25px; height: 25px; }
 
 /* ---- Segmented bar ---- */
 .seg-bar {
@@ -1215,13 +1235,9 @@ a.pill-btn { flex: none; display: inline-flex; align-items: center; text-decorat
 .node-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; font-size: 13px; color: var(--text-muted); }
 .node-row > :last-child { text-align: right; }
 .node-name { flex: 0 0 auto; font-weight: 600; color: var(--text); }
-.picker[data-fish-bait], .picker.skill-gear { min-height: 44px; margin-bottom: 12px; padding: 0 18px; background: var(--surface); }
-.gear-icons { flex: 1 1 0; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 6px 0; }
-.gear-icon { width: 26px; height: 26px; display: flex; align-items: center; justify-content: center; font-size: 13px; }
-.gear-icon.is-empty { opacity: 0.35; }
+.picker[data-fish-bait] { min-height: 44px; margin-bottom: 12px; padding: 0 18px; background: var(--surface); }
 .gear-count { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .gear-count strong, strong.gear-count { color: var(--text); }
-.gear-icons .gear-count { margin-left: -4px; }
 .gear-none { margin-bottom: 12px; }
 .skill-food .hp-block { margin-bottom: 0; }
 .skill-food .eat-group { margin-top: 14px; }

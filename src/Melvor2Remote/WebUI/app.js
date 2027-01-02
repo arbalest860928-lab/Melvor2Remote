@@ -1440,15 +1440,9 @@
     </div>`;
   }
 
-  function renderSkillGear(skill) {
-    const slots = skill.gear;
-    const usable = slots.filter((g) => !g.isLocked);
-    return `<button type="button" class="picker skill-gear" data-skill-gear="${esc(skill.id)}" aria-haspopup="true">
-      <span class="picker-label">${T('裝備', 'Gear')}</span>
-      <span class="gear-icons">${slots.map((g) => `<span class="gear-icon ${g.isEquipped ? '' : 'is-empty'}" role="img" aria-label="${esc(g.name)}">${g.isLocked ? '🔒' : imgTag(g.iconUrl, 'game-icon sm')}</span>${g.stackQuantity == null ? '' : `<span class="tiny gear-count">×${fmt(g.stackQuantity)}</span>`}`).join('')}</span>
-      <span class="picker-qty">${usable.filter((g) => g.isEquipped).length}/${usable.length}</span>
-      ${CARET_ICON}
-    </button>`;
+  // The helmet and the round slots below it look like the game's own equipment column.
+  function renderGearButton(skill) {
+    return `<button type="button" class="h-tab gear-btn" data-key="gear:${esc(skill.id)}" data-skill-gear="${esc(skill.id)}" aria-haspopup="dialog" aria-label="${T('裝備', 'Gear')}">${HELMET_ICON}</button>`;
   }
 
   // Stays open after a change, so several slots can be filled in one go.
@@ -1477,9 +1471,11 @@
       body.querySelectorAll('[data-equip]').forEach((b) => act(b, 'skill_equip', b.dataset.equip));
       body.querySelectorAll('[data-unequip]').forEach((b) => act(b, 'skill_unequip', b.dataset.unequip));
     };
-    try { await load(); } catch { closeModal(); }
+    await load().catch(closeModal);
   }
 
+  // Drawn for this mod after the helmet in the game's equipment column.
+  const HELMET_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#8f99b3" d="M12 1.8Q8.5 1.8 4 4.4L4.7 16.2 12 22.4Z"/><path fill="#6d7691" d="M12 1.8Q15.5 1.8 20 4.4L19.3 16.2 12 22.4Z"/><path fill="#b9c2d8" d="M12 1.8Q8.5 1.8 4 4.4L4.1 6.3Q8.5 4 12 4Q15.5 4 19.9 6.3L20 4.4Q15.5 1.8 12 1.8Z"/><path fill="#1b1a19" d="M6 9.6 11 12.2 10.7 14.3Q7.8 14.3 6.5 12.7ZM18 9.6 13 12.2 13.3 14.3Q16.2 14.3 17.5 12.7ZM12 15.6 13.1 21.4 12 22.4 10.9 21.4Z"/></svg>';
   const CARET_ICON = '<svg class="caret" viewBox="0 0 8 8" aria-hidden="true"><path d="M1 2.5h6L4 6Z" fill="currentColor"/></svg>';
   const BEST_ICON = '<svg viewBox="0 0 12 12" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M2.500 6 6 2.500 9.500 6M2.500 10 6 6.500 9.500 10"/></svg>';
   const SWAP_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M2 5.5h11M10.5 3 13 5.5 10.5 8M14 10.5H3M5.5 8 3 10.5 5.5 13"/></svg>';
@@ -1888,6 +1884,8 @@
         skill.progress = act.levelProgress;
         skill.xpToNext = act.xpToNext;
         skill.isAtLevelCap = act.isAtLevelCap;
+        skill.xp = act.xp;
+        skill.nextLevelXp = act.nextLevelXp;
       }
       for (const cat of skill.categories || []) {
         for (const sub of cat.subcategories || []) {
@@ -1901,7 +1899,7 @@
     }
   }
 
-  // The chosen skill's tab opens up to show how far the next level is, so no separate level card is needed.
+  // The chosen skill's tab shows how far the next level is. Pressed again, it shows the experience as the game does.
   function renderSkillTab(s, selected) {
     const label = `<span>${esc(s.name)} ${s.isLocked ? '🔒' : s.level}</span>`;
     if (!selected || s.isLocked) {
@@ -1909,11 +1907,13 @@
         ${imgTag(s.iconUrl, 'game-icon sm')}${label}
       </button>`;
     }
-    const atCap = s.isAtLevelCap || s.level >= (s.levelCap || 99);
-    return `<button type="button" class="h-tab is-active is-open" data-key="skill:${esc(s.id)}" data-skill-id="${esc(s.id)}">
+    // Rounded down, so it never says 100% before the level is reached.
+    const percent = s.isAtLevelCap || s.level >= (s.levelCap || 99) ? 100 : Math.floor((s.progress || 0) * 100);
+    return `<button type="button" class="h-tab is-active is-open" data-key="skill:${esc(s.id)}" data-skill-id="${esc(s.id)}" aria-expanded="${!!state.isXpOpen}">
         ${imgTag(s.iconUrl, 'game-icon sm')}<span class="tab-level">
-          <span class="tab-level-head">${label}<span class="tab-xp">${atCap ? T('已滿級', 'Max') : T(`還差 ${fmt(s.xpToNext)} XP`, `${fmt(s.xpToNext)} XP left`)}</span></span>
-          <span class="prog-track"><span class="prog-fill" style="width:${atCap ? 100 : Math.round((s.progress || 0) * 100)}%"></span></span>
+          <span class="tab-level-head">${label}<span class="tab-xp">${percent}%</span></span>
+          <span class="prog-track"><span class="prog-fill" style="width:${percent}%"></span></span>
+          ${state.isXpOpen ? `<span class="tab-xp">${fmtFull(s.xp)} / ${fmtFull(s.nextLevelXp)}</span>` : ''}
         </span>
       </button>`;
   }
@@ -2019,11 +2019,9 @@
         <div class="lock-conditions">${esc(skill.unlockConditions.join(' · '))}</div>
       </div>`;
     } else if (skill.isFarming) {
-      if (skill.gear?.length) html += renderSkillGear(skill);
       catTabs = renderFarmingTabs(data.farming);
       html += renderFarmingContent(data.farming);
     } else if (skill.isRanching) {
-      if (skill.gear?.length) html += renderSkillGear(skill);
       html += renderRanchingContent(data.ranching);
     } else {
       const cats = skill.categories || [];
@@ -2032,7 +2030,6 @@
       }
       const cat = cats.find((c) => c.id === state.selectedSkillCatId) || cats[0];
       if (skill.food) html += renderSkillFood(skill);
-      if (skill.gear?.length) html += renderSkillGear(skill);
       if (skill.bait) html += renderBaitPicker(skill.bait);
       if (skill.astrologyBonus) html += renderAstrologyBonus(skill.astrologyBonus);
       if (cats.length > 1) {
@@ -2076,7 +2073,8 @@
       }
     }
 
-    const skillTabs = data.skills.map((s) => renderSkillTab(s, s.id === skill.id)).join('');
+    const skillTabs = data.skills.map((s) => renderSkillTab(s, s.id === skill.id)
+      + (s.id === skill.id && !s.isLocked && s.gear?.length ? renderGearButton(s) : '')).join('');
     patchHtml(el, `<div class="skill-bar" data-key="skill-bar"><div class="h-tabs skill-list-tabs">${skillTabs}</div>${catTabs}</div>${html}`);
     const newSkillBar = el.querySelector('.skill-list-tabs');
     // Setting it again, even to the same value, would stop a smooth scroll halfway.
@@ -2087,7 +2085,15 @@
 
     el.querySelectorAll('[data-skill-id]').forEach((b) => {
       on(b, 'click', () => {
-        if (state.selectedSkillId !== b.dataset.skillId) state.openDetails.clear();
+        if (skill.id === b.dataset.skillId) {
+          // Pressed again: show or hide the experience, and keep the tab in the middle as it grows or shrinks.
+          state.isXpOpen = !state.isXpOpen;
+          state.centeredSkillId = 'again';
+          renderSkills(true);
+          return;
+        }
+        state.openDetails.clear();
+        state.isXpOpen = false;
         state.selectedSkillId = b.dataset.skillId;
         state.selectedSkillCatId = '';
         renderSkills(true);

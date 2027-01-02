@@ -231,6 +231,8 @@ public sealed class MockGameBridge : IGameBridge
                         LevelCap = 99,
                         LevelProgress = 0.54,
                         XpToNext = 2450,
+                        Xp = 43096,
+                        NextLevelXp = 45529,
                         Progress = 0.45,
                         RemainingSeconds = 1.6,
                         IntervalSeconds = 3.0,
@@ -518,6 +520,8 @@ public sealed class MockGameBridge : IGameBridge
                         LevelCap = 99,
                         Progress = 0.54,
                         XpToNext = 2450,
+                        Xp = 43096,
+                        NextLevelXp = 45529,
                         IsActive = _activeSkill == "smithing",
                         ActiveCategoryId = "armor",
                         Categories = new()
@@ -982,7 +986,7 @@ public sealed class MockGameBridge : IGameBridge
             new() { Id = id, Name = name, Subcategories = new() { new SkillSubcategoryDto { Id = "default", Recipes = rocks.ToList() } } };
         return new SkillListEntryDto
         {
-            Id = "mining", Name = "採礦", IconUrl = "/api/icon/ore_iron", Level = 41, LevelCap = 99, Progress = 0.62, ActiveCategoryId = "ore",
+            Id = "mining", Name = "採礦", IconUrl = "/api/icon/ore_iron", Level = 41, LevelCap = 99, Progress = 0.62, Xp = 1_250_000, NextLevelXp = 1_336_443, Gear = BuildGear(), ActiveCategoryId = "ore",
             Categories = new()
             {
                 Category("ore", "礦石", Rock("ore", "copper", "銅礦石", 0.3, 6, 4), Rock("ore", "iron", "鐵礦石", 0.24, 10, 8), Rock("ore", "coal", "煤", 0.33, 10, 9), BuildGearRock("fallen_star"), BuildGearRock("meteorite"), BuildGearRock("golden_star")),
